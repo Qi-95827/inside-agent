@@ -2,7 +2,6 @@ import { Box, Button, Chip, Divider, Stack, Typography } from '@mui/material';
 import AddRounded from '@mui/icons-material/AddRounded';
 import FolderOpenOutlined from '@mui/icons-material/FolderOpenOutlined';
 import SmartToyOutlined from '@mui/icons-material/SmartToyOutlined';
-import BuildOutlined from '@mui/icons-material/BuildOutlined';
 import ErrorOutlineRounded from '@mui/icons-material/ErrorOutlineRounded';
 import WarningAmberRounded from '@mui/icons-material/WarningAmberRounded';
 import { googleTokens } from '../../theme/googleTheme';
