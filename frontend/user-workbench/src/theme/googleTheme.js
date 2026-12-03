@@ -35,6 +35,31 @@ export const googleTokens = {
   mono: "'JetBrains Mono', 'Roboto Mono', 'Cascadia Code', monospace"
 };
 
+/**
+ * 语法高亮语义令牌（Step 2B）。
+ *
+ * <p>统一以 `--wb-syn-*` CSS 变量注入 `:root`，高亮类只消费变量；Phase 3A 接入深色主题时
+ * 只需在对应主题作用域覆盖这些变量，无需改任何 Markdown/高亮业务代码。
+ * 具体色值全部复用既有 Material 令牌，不新增一次性色号。
+ */
+export const syntaxTokens = {
+  keyword: googleTokens.primary,
+  string: googleTokens.successFg,
+  number: googleTokens.warningFg,
+  comment: googleTokens.textDisabled,
+  function: googleTokens.infoFg,
+  class: googleTokens.primaryText,
+  property: googleTokens.textSecondary,
+  tag: googleTokens.errorFg,
+  punctuation: googleTokens.textSecondary,
+  regex: googleTokens.warningFg,
+  builtin: googleTokens.infoFg,
+  namespace: googleTokens.textSecondary,
+  deleted: googleTokens.errorFg,
+  inserted: googleTokens.successFg,
+  plain: googleTokens.text
+};
+
 const theme = createTheme({
   palette: {
     mode: 'light',
@@ -79,6 +104,16 @@ const theme = createTheme({
   components: {
     MuiCssBaseline: {
       styleOverrides: {
+        // 主题令牌唯一出口：语法高亮变量与语义类都在这里定义，便于 Phase 3A 覆盖。
+        ':root': Object.fromEntries(
+          Object.entries(syntaxTokens).map(([name, color]) => [`--wb-syn-${name}`, color])
+        ),
+        ...Object.fromEntries(
+          Object.keys(syntaxTokens).map(name => [
+            `.wb-tok-${name}`,
+            { color: `var(--wb-syn-${name})` }
+          ])
+        ),
         body: {
           backgroundColor: googleTokens.canvas,
           color: googleTokens.text,

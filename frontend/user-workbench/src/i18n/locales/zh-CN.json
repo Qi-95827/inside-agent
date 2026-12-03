@@ -2393,5 +2393,15 @@
   "workspaceFile.currentFile": "当前文件",
   "workspaceFile.readFirst": "先读取一个现有文件，再开始编辑。",
   "workspaceFile.keptOldWorkspace": "已取消切换，仍在编辑原工作区的文件。",
-  "workspaceFile.switchToSelected": "切到当前工作区"
+  "workspaceFile.switchToSelected": "切到当前工作区",
+  "markdown.copy": "复制代码",
+  "markdown.copied": "已复制",
+  "markdown.copyFailed": "复制失败",
+  "markdown.codeBlock": "代码块",
+  "markdown.tooLong": "代码过长，已切换纯文本",
+  "markdown.plainFallback": "该语言未启用本地高亮，已按纯文本展示。",
+  "markdown.imageBlocked": "外部图片已默认屏蔽",
+  "markdown.imageAltFallback": "图片",
+  "markdown.openImage": "在新标签页打开图片",
+  "markdown.blockedLink": "该链接协议不受支持，已阻止跳转。"
 }

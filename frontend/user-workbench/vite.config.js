@@ -14,6 +14,38 @@ export default defineConfig({
           mui: ['@mui/material', '@mui/icons-material', '@emotion/react', '@emotion/styled'],
           flow: ['@xyflow/react', '@dagrejs/dagre'],
           query: ['@tanstack/react-query'],
+          // 2B：Markdown 渲染与本地语法高亮。仅运行页子组件按需引用，
+          // 入口与首页的静态依赖图必须零引用本 chunk。
+          markdown: [
+            'react-markdown',
+            'remark-gfm',
+            'refractor/core',
+            'refractor/javascript',
+            'refractor/jsx',
+            'refractor/typescript',
+            'refractor/tsx',
+            'refractor/java',
+            'refractor/python',
+            'refractor/json',
+            'refractor/bash',
+            'refractor/sql',
+            'refractor/yaml',
+            'refractor/markup',
+            'refractor/css',
+            'refractor/markdown',
+            'refractor/diff',
+            'hast-util-to-jsx-runtime',
+            'unified',
+            'remark-parse',
+            'remark-rehype',
+            'mdast-util-to-hast',
+            'mdast-util-from-markdown',
+            'micromark',
+            'micromark-extension-gfm',
+            'unist-util-visit',
+            'property-information',
+            'html-url-attributes'
+          ],
           // CodeMirror 6 全部本地语言包与差异视图：只在懒加载封装真正挂载时下载，
           // 首屏 `/` 与 `HomePage` 依赖图必须零引用本 chunk（Step 2A 门禁）。
           editor: [

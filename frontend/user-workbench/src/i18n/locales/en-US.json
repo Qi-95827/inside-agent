@@ -2393,5 +2393,15 @@
   "workspaceFile.currentFile": "Current file",
   "workspaceFile.readFirst": "Read an existing file before editing.",
   "workspaceFile.keptOldWorkspace": "Switch cancelled; still editing the previous workspace file.",
-  "workspaceFile.switchToSelected": "Switch to selected workspace"
+  "workspaceFile.switchToSelected": "Switch to selected workspace",
+  "markdown.copy": "Copy code",
+  "markdown.copied": "Copied",
+  "markdown.copyFailed": "Copy failed",
+  "markdown.codeBlock": "Code block",
+  "markdown.tooLong": "Code too long; plain text",
+  "markdown.plainFallback": "Local highlighting is unavailable for this language; showing plain text.",
+  "markdown.imageBlocked": "External image blocked",
+  "markdown.imageAltFallback": "Image",
+  "markdown.openImage": "Open image in a new tab",
+  "markdown.blockedLink": "This link protocol is not supported; navigation was blocked."
 }
