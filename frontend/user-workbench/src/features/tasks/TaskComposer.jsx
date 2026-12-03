@@ -41,6 +41,13 @@ import NewWorkspaceDialog from '../workspaces/NewWorkspaceDialog';
 import BugVerifyDialog from '../bug/BugVerifyDialog';
 import { googleTokens } from '../../theme/googleTheme';
 import { useI18n } from '../../i18n/I18nProvider';
+import {
+  countCustomizedAdvancedFields,
+  scopePayload,
+  summarizeWorkspaceScope
+} from './composerSummary';
+
+export { scopePayload } from './composerSummary';
 
 const entryOptions = ['GENERAL', 'REQUIREMENT', 'DESIGN', 'CODE', 'TEST', 'BUG'];
 
@@ -81,26 +88,6 @@ const initialDraft = {
   toolBudgets: {},
   nodeBudgets: {}
 };
-
-/**
- * 把三档授权模式翻译成创建任务请求体。
- *
- * <p>整个工作区固定发送 {@code directoryScopes: ['.']} 与空文件列表，由服务端展开并排除噪音目录。
- */
-export function scopePayload(draft) {
-  if (!draft.workspaceId) return { fileScopes: null, directoryScopes: null, excludedPaths: null };
-  if (draft.authMode === SCOPE_DIRECTORY) {
-    return {
-      fileScopes: [],
-      directoryScopes: splitLines(draft.directories),
-      excludedPaths: splitLines(draft.exclusions)
-    };
-  }
-  if (draft.authMode === SCOPE_FILES) {
-    return { fileScopes: splitLines(draft.fileScopes), directoryScopes: [], excludedPaths: [] };
-  }
-  return { fileScopes: [], directoryScopes: ['.'], excludedPaths: [] };
-}
 
 function draftReducer(state, action) {
   return { ...state, ...action };
@@ -149,6 +136,8 @@ export default function TaskComposer({ onCreated, onModelChange }) {
   const policies = useEntryPolicies();
   const connections = useModelConnections();
   const goalRef = useRef(null);
+  const directoriesRef = useRef(null);
+  const fileScopesRef = useRef(null);
   const focusGoal = searchParams.get('new') === '1';
   const [draft, update] = useReducer(draftReducer, initialDraft);
   const [sending, setSending] = useState(false);
@@ -158,6 +147,10 @@ export default function TaskComposer({ onCreated, onModelChange }) {
   const [bugOpen, setBugOpen] = useState(false);
   const [modelMenu, setModelMenu] = useState(null);
   const [workspaceMenu, setWorkspaceMenu] = useState(null);
+  // 高级面板完全受控：折叠/展开只切换呈现，不触碰草稿与提交载荷。
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  // 最近一次提交失败的授权字段，用于就地标红并聚焦。
+  const [scopeError, setScopeError] = useState(null);
 
   const workspaceList = workspaces.data ?? [];
   const connectionList = connections.data?.connections ?? [];
@@ -172,6 +165,9 @@ export default function TaskComposer({ onCreated, onModelChange }) {
   const constraints = splitLines(draft.constraints);
   const acceptanceCriteria = splitLines(draft.acceptance);
   const scope = scopePayload(draft);
+  // 常显摘要与「已调整项」计数都从同一份草稿推导，和下面的提交载荷同源。
+  const summary = summarizeWorkspaceScope(draft, workspace);
+  const customizedCount = countCustomizedAdvancedFields(draft);
   const workspaceState = {
     hasWorkspace: Boolean(draft.workspaceId),
     hasBug: Boolean(draft.bugId) || draft.entryKind === 'BUG',
@@ -208,10 +204,14 @@ export default function TaskComposer({ onCreated, onModelChange }) {
       scope.directoryScopes.length === 0
     ) {
       toast.warning(t('composer.scopeDirectoryRequired'));
+      setScopeError(SCOPE_DIRECTORY);
+      directoriesRef.current?.focus();
       return;
     }
     if (draft.workspaceId && draft.authMode === SCOPE_FILES && scope.fileScopes.length === 0) {
       toast.warning(t('composer.scopeFilesRequired'));
+      setScopeError(SCOPE_FILES);
+      fileScopesRef.current?.focus();
       return;
     }
     setSending(true);
@@ -382,7 +382,17 @@ export default function TaskComposer({ onCreated, onModelChange }) {
           </Stack>
         </Stack>
 
-        {draft.workspaceId && <WorkspaceAuthorizationBar draft={draft} patch={patch} />}
+        {draft.workspaceId && (
+          <WorkspaceAuthorizationBar
+            draft={draft}
+            patch={patch}
+            summary={summary}
+            scopeError={scopeError}
+            directoriesRef={directoriesRef}
+            fileScopesRef={fileScopesRef}
+            onScopeChange={() => setScopeError(null)}
+          />
+        )}
       </Box>
 
       <Menu
@@ -521,6 +531,9 @@ export default function TaskComposer({ onCreated, onModelChange }) {
         policy={policy}
         onOpenBug={() => setBugOpen(true)}
         onOpenPlan={() => setPlanOpen(true)}
+        expanded={advancedOpen}
+        onExpandedChange={setAdvancedOpen}
+        customizedCount={customizedCount}
       />
 
       <TaskIdeaDialog

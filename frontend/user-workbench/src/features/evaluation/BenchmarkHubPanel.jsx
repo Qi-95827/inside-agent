@@ -21,6 +21,7 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography
 } from '@mui/material';
 import CloudDownloadOutlined from '@mui/icons-material/CloudDownloadOutlined';
@@ -398,15 +399,25 @@ export default function BenchmarkHubPanel({ meta, onRun }) {
                 >
                   {t('evalLab.hub.import')}
                 </Button>
-                {pack.previewOnly ? (
+                {/* 预览样题对所有已下载/导入的题库开放；本地没有样题时才禁用并给出原因。 */}
+                {pack.sampleCount > 0 ? (
                   <Button
                     size="small"
-                    disabled={!pack.sampleCount || busy === pack.packId}
+                    disabled={busy === pack.packId}
                     onClick={() => openPreview(pack)}
                   >
                     {t('evalLab.hub.preview')}
                   </Button>
                 ) : (
+                  <Tooltip title={t('evalLab.hub.previewRequiresLocal')}>
+                    <span>
+                      <Button size="small" disabled>
+                        {t('evalLab.hub.preview')}
+                      </Button>
+                    </span>
+                  </Tooltip>
+                )}
+                {!pack.previewOnly && (
                   <Button
                     size="small"
                     variant="contained"

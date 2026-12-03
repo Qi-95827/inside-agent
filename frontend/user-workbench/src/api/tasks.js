@@ -33,5 +33,17 @@ export const tasksApi = {
   previewEntryRoute: payload => post('/entry-routes/preview', payload),
   draftIdea: payload => post('/task-ideas/draft', payload),
   create: payload => post('/tasks', payload),
-  archive: (taskId, archived) => post(`/tasks/${taskId}/archive`, { archived })
+  archive: (taskId, archived) => post(`/tasks/${taskId}/archive`, { archived }),
+  /**
+   * 回看任务的入口路由决策。
+   *
+   * <p>早期任务没有路由记录时后端返回 `null`，而 `client.js` 会把 200 空体解析为 `{}`；
+   * 这里统一归一为 `null`，让界面能明确显示「早期任务未记录」，而不是渲染一张空卡片。
+   * 非 2xx 的 HTTP 错误已由 `client.js` 抛出 `ApiError`，此处不再吞掉。
+   */
+  entryRoute: async taskId => {
+    const raw = await get(`/tasks/${encodeURIComponent(taskId)}/entry-route`);
+    if (!raw || typeof raw !== 'object' || !raw.TASK_ID) return null;
+    return raw;
+  }
 };

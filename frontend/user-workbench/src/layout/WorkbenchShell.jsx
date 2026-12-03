@@ -7,16 +7,26 @@ import RouteFallback from './RouteFallback';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { PageChromeProvider } from './pageChrome';
 import { googleTokens } from '../theme/googleTheme';
+import { readSidebarCollapsed, writeSidebarCollapsed } from './navPreferences';
 
 /**
- * 极简双栏应用壳：左侧 240px 导航 + 56px 扁平顶栏。
+ * 极简双栏应用壳：左侧导航（240px，可折叠为 64px）+ 56px 扁平顶栏。
  *
  * <p>路由内容外面套了「错误边界 → Suspense」：单个页面渲染失败或懒加载 chunk 报错时，
  * 只有主区域降级，导航与顶栏仍然可用；边界以 `location.key` 复位，切换即可重试。
  */
 export default function WorkbenchShell() {
   const [navOpen, setNavOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => readSidebarCollapsed());
   const location = useLocation();
+
+  const handleToggleCollapsed = () => {
+    setCollapsed(previous => {
+      const next = !previous;
+      writeSidebarCollapsed(next);
+      return next;
+    });
+  };
 
   return (
     <PageChromeProvider>
@@ -31,13 +41,14 @@ export default function WorkbenchShell() {
         <Box
           component="aside"
           sx={{
-            width: { md: 200, lg: 240 },
+            width: { md: collapsed ? 64 : 240 },
             flexShrink: 0,
             display: { xs: 'none', md: 'block' },
-            bgcolor: googleTokens.sidebar
+            bgcolor: googleTokens.sidebar,
+            transition: 'width 150ms ease'
           }}
         >
-          <Sidebar />
+          <Sidebar collapsed={collapsed} onToggleCollapsed={handleToggleCollapsed} />
         </Box>
 
         <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>

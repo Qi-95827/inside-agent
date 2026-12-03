@@ -26,6 +26,7 @@ import { Readout, TraceSection } from '../../components/WorkbenchDialog';
 import { useRunDelivery } from '../../hooks/useRunExecution';
 import { runsApi, reportUrl } from '../../api/runs';
 import RunIterationCard from './RunIterationCard';
+import TaskEntryRouteCard from './TaskEntryRouteCard';
 import { useToast } from '../../components/ToastProvider';
 import { checkStatusLabel, planRoleLabel, statusLabel } from '../../constants/labels';
 import { oneLine, parseJson, shortId } from '../../utils/format';
@@ -500,6 +501,8 @@ export default function RunOutputsPanel({
                 })}
               </Typography>
             </Box>
+
+            <TaskEntryRouteCard taskId={taskId ?? task?.ID} />
           </Stack>
         </Box>
       </Stack>

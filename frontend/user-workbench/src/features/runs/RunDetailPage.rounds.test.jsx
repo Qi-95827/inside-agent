@@ -45,7 +45,6 @@ vi.mock('../../components/ToastProvider', () => ({
 vi.mock('./RunHeader', () => ({
   default: ({ onTab }) => <div data-testid="run-header" onClick={() => onTab?.('flow')} />
 }));
-vi.mock('./RunTraceActions', () => ({ default: () => <div data-testid="run-trace-actions" /> }));
 vi.mock('./ToolApprovalDrawer', () => ({ default: () => null }));
 vi.mock('./RunDiagnosticsDrawer', () => ({ default: () => null }));
 vi.mock('./NodeInspector', () => ({ default: () => null }));

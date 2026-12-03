@@ -16,6 +16,7 @@ import { statusTone, nodeTitle } from '../../constants/labels';
 import { nodeDuration } from '../../utils/format';
 import { googleTokens } from '../../theme/googleTheme';
 import { useI18n } from '../../i18n/I18nProvider';
+import HandoffLabeledEdge from '../runs/HandoffLabeledEdge';
 
 const handleStyle = { opacity: 0, pointerEvents: 'none' };
 
@@ -214,6 +215,7 @@ const FlowNode = memo(
 );
 
 const nodeTypes = { trace: FlowNode };
+const edgeTypes = { handoff: HandoffLabeledEdge };
 
 function layout(nodes, edges, width, height, gap) {
   const graph = new dagre.graphlib.Graph()
@@ -254,12 +256,13 @@ function FlowCanvas({
   viewportKey,
   activityByNode,
   streamingNodeId,
+  showHandoffCapsule = false,
   onSelectNode,
   onSelectEdge,
   onSelectRevisionEdge,
   onOpenHandoff
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const theme = useTheme();
   const compact = useMediaQuery(theme.breakpoints.down('lg'));
   const width = compact ? 150 : 224;
@@ -278,8 +281,13 @@ function FlowCanvas({
   const handleEdgeDoubleClick = useCallback(
     (_, edge) => {
       const picked = edgeSelection(edge);
-      if (picked.edge) onOpenHandoff?.(picked.edge);
+      if (picked.edge) onOpenHandoff?.(picked.edge, null);
     },
+    [onOpenHandoff]
+  );
+  // 胶囊按钮自带触发元素引用：抽屉关闭后用于归还键盘焦点。
+  const handleCapsuleOpen = useCallback(
+    (edge, trigger) => onOpenHandoff?.(edge, trigger ?? null),
     [onOpenHandoff]
   );
 
@@ -349,18 +357,27 @@ function FlowCanvas({
             : hasFocus
               ? '#9DB3C8'
               : '#B6C2D2';
+        const fromLabel = nodeTitle(byId.get(edge.fromNodeId), edge.fromNodeId, locale);
+        const toLabel = nodeTitle(byId.get(edge.toNodeId), edge.toNodeId, locale);
         return {
           id,
           source: edge.fromNodeId,
           target: edge.toNodeId,
-          type: 'default',
+          // 依赖边统一走 handoff 边组件：边线仍由 BaseEdge 绘制，胶囊按档位显隐。
+          type: 'handoff',
           interactionWidth: 24,
           style: {
             stroke,
             strokeWidth: selectedEdge ? 2.75 : highlighted ? 2 : 1.6,
             opacity: highlighted || selectedEdge ? 1 : 0.9
           },
-          data: { edge },
+          data: {
+            edge,
+            fromLabel,
+            toLabel,
+            showHandoffCapsule,
+            onOpenHandoff: handleCapsuleOpen
+          },
           ariaLabel: t('run.flowDependency')
         };
       });
@@ -390,7 +407,18 @@ function FlowCanvas({
       });
 
     return [...dependencyEdges, ...reflectionEdges];
-  }, [edges, byId, selectedEdgeId, selectedId, focusIds, revisionEdges, t]);
+  }, [
+    edges,
+    byId,
+    selectedEdgeId,
+    selectedId,
+    focusIds,
+    revisionEdges,
+    t,
+    locale,
+    showHandoffCapsule,
+    handleCapsuleOpen
+  ]);
 
   return (
     <Box
@@ -407,6 +435,7 @@ function FlowCanvas({
         nodes={graphNodes}
         edges={graphEdges}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
         onNodeClick={(_, node) => handleSelect(node.id)}
         onEdgeDoubleClick={handleEdgeDoubleClick}
         onEdgeClick={(_, edge) => {

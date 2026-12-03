@@ -24,6 +24,7 @@ import PsychologyOutlined from '@mui/icons-material/PsychologyOutlined';
 import WidgetsOutlined from '@mui/icons-material/WidgetsOutlined';
 import ChevronRightRounded from '@mui/icons-material/ChevronRightRounded';
 import FiberManualRecordRounded from '@mui/icons-material/FiberManualRecordRounded';
+import SavingsOutlined from '@mui/icons-material/SavingsOutlined';
 import StatusChip from '../../components/StatusChip';
 import EmptyState from '../../components/EmptyState';
 import NodeGlassboxDialog from './NodeGlassboxDialog';
@@ -140,6 +141,8 @@ export default function NodeInspector({
   liveStream = null,
   hasBreakpoint = false,
   onToggleBreakpoint,
+  // 由运行页按当前视角档位计算：L1/L2 只允许取消既有断点，未设断点时入口隐藏。
+  breakpointPolicy = { visible: true, canAdd: true, canRemove: true },
   cancelAction,
   onClose,
   onCancelRun,
@@ -153,7 +156,7 @@ export default function NodeInspector({
   // 由运行详情页的 URL Query（nodeId + glassbox）驱动，自动展开目标节点的宽屏透视 Tab。
   useEffect(() => {
     if (!glassboxRequest || glassboxRequest.nodeId !== node?.id) return;
-    const allowed = ['result', 'handoff', 'gateway', 'llm', 'assembly'];
+    const allowed = ['react', 'result', 'handoff', 'gateway', 'llm', 'assembly'];
     setDialogSection(
       allowed.includes(glassboxRequest.section) ? glassboxRequest.section : 'result'
     );
@@ -219,6 +222,18 @@ export default function NodeInspector({
   const grantedToolCount = Object.keys(latestAssembly?.components?.tools ?? {}).length;
   const deniedToolCount = tools.filter(call => call.status === 'FAILED').length;
   const totalOutTokens = models.reduce((sum, call) => sum + (Number(call.outputTokens) || 0), 0);
+  // 长文瘦身：逐次模型调用累计节省的 Token，以及单次最高节省比例（不是节点整体压缩率）。
+  const compactionSaved = models.reduce(
+    (acc, call) => {
+      const savedTokens = Number(call?.payload?.context?.savedTokens) || 0;
+      const savedPercent = Number(call?.payload?.context?.savedPercent) || 0;
+      return {
+        tokens: acc.tokens + savedTokens,
+        percent: Math.max(acc.percent, savedPercent)
+      };
+    },
+    { tokens: 0, percent: 0 }
+  );
   const cleanResultPreview = detail?.result ? stripMarkdownNoise(detail.result).slice(0, 150) : '';
 
   return (
@@ -258,7 +273,7 @@ export default function NodeInspector({
               label={`#${shortId(taskId) || '—'}`}
               sx={{ bgcolor: '#F1F3F4', color: '#5F6368', fontFamily: googleTokens.mono }}
             />
-            {node && onToggleBreakpoint && (
+            {node && onToggleBreakpoint && breakpointPolicy?.visible && (
               <Tooltip title={t('glassboxDialog.breakpointHint')}>
                 <Chip
                   size="small"
@@ -279,6 +294,22 @@ export default function NodeInspector({
                     color: hasBreakpoint ? '#C5221F' : '#5F6368',
                     fontWeight: 500
                   }}
+                />
+              </Tooltip>
+            )}
+            {compactionSaved.tokens > 0 && (
+              <Tooltip title={t('inspector.openHint')}>
+                <Chip
+                  size="small"
+                  clickable
+                  data-testid="inspector-compaction-saved"
+                  onClick={() => openGlassbox('llm')}
+                  icon={<SavingsOutlined sx={{ fontSize: 13 }} />}
+                  label={t('inspector.compactionSaved', {
+                    tokens: compactionSaved.tokens,
+                    percent: compactionSaved.percent
+                  })}
+                  sx={{ bgcolor: 'action.hover', color: 'text.secondary', fontWeight: 500 }}
                 />
               </Tooltip>
             )}
@@ -727,6 +758,7 @@ export default function NodeInspector({
         elapsed={elapsed}
         hasBreakpoint={hasBreakpoint}
         onToggleBreakpoint={onToggleBreakpoint}
+        breakpointPolicy={breakpointPolicy}
         liveStream={liveStream}
       />
 

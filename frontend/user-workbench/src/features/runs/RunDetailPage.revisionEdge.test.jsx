@@ -65,7 +65,6 @@ vi.mock('./RunHeader', () => ({
     </div>
   )
 }));
-vi.mock('./RunTraceActions', () => ({ default: () => null }));
 vi.mock('./RunRoundsBar', () => ({ default: () => null }));
 vi.mock('./ToolApprovalDrawer', () => ({ default: () => null }));
 vi.mock('./RunDiagnosticsDrawer', () => ({ default: () => null }));

@@ -24,8 +24,22 @@ import RunDiagnosticsDrawer from './RunDiagnosticsDrawer';
 import ExecutionTimelinePanel from '../checkpoints/ExecutionTimelinePanel';
 import CheckpointTimeTravelPanel from '../checkpoints/CheckpointTimeTravelPanel';
 import RunCompareDiffView from '../checkpoints/RunCompareDiffView';
-import RunTraceActions from './RunTraceActions';
+import RunShareMenu from './RunShareMenu';
+import RunDiagnosticsBanner from './RunDiagnosticsBanner';
+import RunSimpleSummaryBar from './RunSimpleSummaryBar';
 import RunRoundsBar from './RunRoundsBar';
+import {
+  ensureValidTab,
+  highestRunViewMode,
+  isTabVisible,
+  minimumModeForTab,
+  normalizeRunViewMode,
+  readRunViewMode,
+  resolveBreakpointPolicy,
+  resolveDeepLinkMode,
+  visibleTabsForMode,
+  writeRunViewMode
+} from './runViewMode';
 import EmptyState from '../../components/EmptyState';
 import ErrorBoundary from '../../components/ErrorBoundary';
 import { useToast } from '../../components/ToastProvider';
@@ -44,8 +58,9 @@ import { usePageChrome } from '../../layout/pageChrome';
 import { googleTokens } from '../../theme/googleTheme';
 import { useI18n } from '../../i18n/I18nProvider';
 import { translate } from '../../i18n';
+import { useAuth } from '../auth/AuthGate';
 
-/** 运行详情：流程 / 回放 / 交付 / 列表四视图 + 右侧节点抽屉。 */
+/** 运行详情：三档视角 + 流程 / 回放 / 时间轴 / 对照 / 交付 / 列表六视图 + 右侧节点抽屉。 */
 export default function RunDetailPage() {
   const { t, locale } = useI18n();
   const { runId } = useParams();
@@ -54,13 +69,22 @@ export default function RunDetailPage() {
   const [searchParams] = useSearchParams();
   const toast = useToast();
   const queryClient = useQueryClient();
+  const auth = useAuth();
+  // 只有管理员会话能调用 `/api/monitoring/**`；普通用户绝不发诊断请求。
+  const canUseDiagnostics = auth?.user?.role === 'ADMIN';
   const [tab, setTab] = useState('flow');
+  // 视角偏好持久化；深链升档只写内存态，绝不覆盖这里。
+  const [preferredMode, setPreferredMode] = useState(() => readRunViewMode());
+  const [deepLinkOverrideMode, setDeepLinkOverrideMode] = useState(null);
+  const effectiveMode = deepLinkOverrideMode ?? preferredMode;
   const [selectedId, setSelectedId] = useState(null);
   const [selectedEdge, setSelectedEdge] = useState(null);
   const [selectedRevisionEdge, setSelectedRevisionEdge] = useState(null);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [busyAction, setBusyAction] = useState(false);
-  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  // 诊断抽屉打开态绑定到发起它的 runId：跨运行切换首帧即判定关闭，绝不对新运行发出瞬态诊断请求。
+  const [diagnosticsRunId, setDiagnosticsRunId] = useState(null);
+  const diagnosticsOpen = Boolean(runId && diagnosticsRunId === runId);
   const [glassboxRequest, setGlassboxRequest] = useState(null);
   // 交接透视：保存被点开的边端点，抽屉自己负责取 occurrences 与三列。
   const [handoffEdge, setHandoffEdge] = useState(null);
@@ -70,13 +94,63 @@ export default function RunDetailPage() {
   const selectNode = (nodeId, { switchToFlow = false } = {}) => {
     setSelectedEdge(null);
     setSelectedRevisionEdge(null);
+    setGlassboxRequest(null);
     setSelectedId(nodeId);
     setInspectorOpen(true);
     if (switchToFlow) setTab('flow');
   };
   const [compareTargetRunId, setCompareTargetRunId] = useState('');
   const consumedQueryRequest = useRef('');
+  // 画布稳定容器：胶囊按钮因切档被卸载时，把键盘焦点还到这里而不是丢到 body。
+  const canvasFocusRef = useRef(null);
+  // 打开交接抽屉的触发按钮，关闭时优先还焦。
+  const handoffTriggerRef = useRef(null);
+  // 标记「抽屉刚刚被关闭」，用于在 DOM 提交后归还焦点。
+  const pendingHandoffFocusRef = useRef(false);
+  // 上一次导航的 location.key：用于识别「同 runId 的无深链新导航」。
+  const lastLocationKeyRef = useRef(location.key);
   const inlineInspector = useMediaQuery('(min-width:1024px)');
+
+  /** 手动切档：写入偏好、清空深链瞬态覆写，并把不再合法的 Tab 收敛回 flow。 */
+  const handleModeChange = nextMode => {
+    const normalized = normalizeRunViewMode(nextMode);
+    setPreferredMode(normalized);
+    writeRunViewMode(normalized);
+    setDeepLinkOverrideMode(null);
+    setGlassboxRequest(null);
+    setTab(current => ensureValidTab(current, normalized));
+    // L1 默认收起右侧检查器，回到「简洁使用」。
+    if (normalized === 'simple') setInspectorOpen(false);
+  };
+
+  /** 页内跳 Tab：目标不在当前档位时，临时升到能容纳它的最低档位（不覆盖用户偏好）。 */
+  const handleTabChange = nextTab => {
+    if (!isTabVisible(effectiveMode, nextTab)) {
+      const required = minimumModeForTab(nextTab);
+      setDeepLinkOverrideMode(current => {
+        const base = current ?? preferredMode;
+        const next = highestRunViewMode(base, required);
+        return next === preferredMode ? null : next;
+      });
+    }
+    setTab(nextTab);
+  };
+
+  /** 深链升档：只升不降；目标不高于用户偏好时不写瞬态覆写。 */
+  const promoteForDeepLink = nextMode => {
+    if (!nextMode) return;
+    setDeepLinkOverrideMode(current => {
+      const base = current ?? preferredMode;
+      const next = highestRunViewMode(base, nextMode);
+      return next === preferredMode ? null : next;
+    });
+  };
+
+  /** 关闭交接抽屉：焦点归还延后到 DOM 提交后执行（见下方 effect）。 */
+  const closeHandoffDrawer = () => {
+    pendingHandoffFocusRef.current = true;
+    setHandoffEdge(null);
+  };
   // 新链接用 nodeId；历史外链可能仍是 node，读取端做一次兼容，写入端只输出 nodeId。
   const requestedNodeId = searchParams.get('nodeId') ?? searchParams.get('node');
   const requestedGlassbox = searchParams.get('glassbox');
@@ -159,22 +233,27 @@ export default function RunDetailPage() {
     setSelectedEdge(null);
     setSelectedRevisionEdge(null);
     setInspectorOpen(false);
+    setDiagnosticsRunId(null);
     setTab('flow');
     setGlassboxRequest(null);
     setCompareTargetRunId('');
     setHandoffEdge(null);
+    handoffTriggerRef.current = null;
+    setDeepLinkOverrideMode(null);
     consumedQueryRequest.current = '';
   }, [runId]);
 
   useEffect(() => {
     if (!view || selectedId || requestedNodeId) return;
+    // L1 默认收起检查器：只有用户点节点/步骤胶囊时才打开。
+    if (effectiveMode === 'simple') return;
     const active = view.focus?.active?.[0]?.nodeId;
     const running = view.nodes?.find(item => item.status === 'RUNNING')?.id;
     const next = active || running || null;
     if (next) {
       selectNode(next);
     }
-  }, [view, selectedId, requestedNodeId]);
+  }, [view, selectedId, requestedNodeId, effectiveMode]);
 
   // 支持诊断向导与慢节点排行通过 URL 直接定位节点并打开指定玻璃盒 Tab。
   useEffect(() => {
@@ -186,12 +265,40 @@ export default function RunDetailPage() {
     consumedQueryRequest.current = requestKey;
     const allowed = ['react', 'result', 'handoff', 'gateway', 'llm', 'assembly'];
     selectNode(target.id, { switchToFlow: true });
+    // 升档只写内存态：react/result/handoff 或仅 nodeId → 至少 L2；llm/gateway/assembly → L3。
+    promoteForDeepLink(resolveDeepLinkMode(target.id, requestedGlassbox));
     setGlassboxRequest({
       nodeId: target.id,
       section: allowed.includes(requestedGlassbox) ? requestedGlassbox : 'result',
       nonce: Date.now()
     });
-  }, [view, requestedNodeId, requestedGlassbox, location.key]);
+    // consumedQueryRequest 保证同一 location.key 下后续 SSE 刷新不会重复消费。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, requestedNodeId, requestedGlassbox, location.key, preferredMode]);
+
+  // 同 runId、且不含 nodeId/node/glassbox 的新导航：清除瞬态升档并把非法 Tab 收敛回 flow。
+  useEffect(() => {
+    if (lastLocationKeyRef.current === location.key) return;
+    lastLocationKeyRef.current = location.key;
+    if (requestedNodeId || requestedGlassbox) return;
+    setDeepLinkOverrideMode(null);
+    setTab(current => ensureValidTab(current, preferredMode));
+  }, [location.key, requestedNodeId, requestedGlassbox, preferredMode]);
+
+  // 防御：任何路径（手动切档、深链升档、跨运行重置）导致档位变化后，当前 Tab 都必须合法。
+  useEffect(() => {
+    setTab(current => ensureValidTab(current, effectiveMode));
+  }, [effectiveMode]);
+
+  // 交接抽屉关闭后的焦点归还：原胶囊按钮仍在 DOM 则还给它，否则回退到稳定画布容器。
+  useEffect(() => {
+    if (handoffEdge || !pendingHandoffFocusRef.current) return;
+    pendingHandoffFocusRef.current = false;
+    const trigger = handoffTriggerRef.current;
+    handoffTriggerRef.current = null;
+    if (trigger?.isConnected) trigger.focus();
+    else canvasFocusRef.current?.focus();
+  }, [handoffEdge]);
 
   const goal = detail?.task?.GOAL || t('run.title');
   const goalTitle = oneLine(String(goal).split(/[。:：]/)[0], 18);
@@ -357,9 +464,19 @@ export default function RunDetailPage() {
   );
 
   const breakpoints = new Set(view.breakpoints ?? []);
+  // 双入口（检查器 + 玻璃盒弹窗）共用的断点权限：L1/L2 仅可取消既有断点。
+  const breakpointPolicy = resolveBreakpointPolicy(
+    effectiveMode,
+    Boolean(node && breakpoints.has(node.id))
+  );
+  const isAbnormal =
+    ['FAILED', 'BLOCKED', 'LIMITED', 'INTERRUPTED'].includes(view.runStatus) || blocking.length > 0;
   const toggleBreakpoint = async nodeId => {
+    const alreadySet = breakpoints.has(nodeId);
+    const policy = resolveBreakpointPolicy(effectiveMode, alreadySet);
+    if (alreadySet ? !policy.canRemove : !policy.canAdd) return;
     const next = new Set(breakpoints);
-    if (next.has(nodeId)) next.delete(nodeId);
+    if (alreadySet) next.delete(nodeId);
     else next.add(nodeId);
     try {
       await runsApi.updateDebugControl(runId, {
@@ -391,10 +508,16 @@ export default function RunDetailPage() {
         // 只把当前选中节点的实时缓冲传下去：并行节点的增量互不干扰。
         liveStream={selectedId ? (streamsByNode?.[selectedId] ?? null) : null}
         hasBreakpoint={Boolean(node && breakpoints.has(node.id))}
-        onToggleBreakpoint={() => node && toggleBreakpoint(node.id)}
+        breakpointPolicy={breakpointPolicy}
+        onToggleBreakpoint={
+          breakpointPolicy.visible ? () => node && toggleBreakpoint(node.id) : undefined
+        }
         cancelAction={(view.availableActions ?? []).find(action => action.actionCode === 'CANCEL')}
         executor={node?.agentName || t('run.executor')}
-        onClose={() => setInspectorOpen(false)}
+        onClose={() => {
+          setInspectorOpen(false);
+          setGlassboxRequest(null);
+        }}
         onCancelRun={() => {
           const cancel = (view.availableActions ?? []).find(
             action => action.actionCode === 'CANCEL'
@@ -402,7 +525,7 @@ export default function RunDetailPage() {
           if (cancel) handleAction(cancel);
         }}
         onOpenLogs={() => {
-          setTab('replay');
+          handleTabChange('replay');
           setInspectorOpen(false);
         }}
       />
@@ -417,38 +540,71 @@ export default function RunDetailPage() {
         onSelect={id => navigate(`/runs/${id}`)}
         onComparePrevious={previousRunId => {
           setCompareTargetRunId(previousRunId);
-          setTab('compare');
-        }}
-      />
-
-      <RunTraceActions
-        runId={runId}
-        taskId={taskId}
-        onOpenEvalLab={() => navigate('/evaluations')}
-        onOpenMonitoring={id => {
-          if (id) navigate(`/monitoring?taskId=${encodeURIComponent(id)}`);
+          handleTabChange('compare');
         }}
       />
 
       <RunHeader
         view={view}
         tab={tab}
-        onTab={setTab}
+        onTab={handleTabChange}
         onAction={handleAction}
         busy={busyAction}
+        mode={effectiveMode}
+        onModeChange={handleModeChange}
+        visibleTabs={visibleTabsForMode(effectiveMode)}
+        shareMenu={
+          <RunShareMenu
+            runId={runId}
+            taskId={taskId}
+            onOpenEvalLab={() => navigate('/evaluations')}
+            onOpenMonitoring={id => {
+              if (id) navigate(`/monitoring?taskId=${encodeURIComponent(id)}`);
+            }}
+          />
+        }
         workspaceId={detail?.task?.WORKSPACE_ID}
         onOpenWorkspace={() => {
           const wsId = detail?.task?.WORKSPACE_ID;
           if (wsId) navigate(`/workspaces?id=${wsId}`);
         }}
-        diagnoseVisible={
-          ['FAILED', 'BLOCKED', 'LIMITED', 'INTERRUPTED'].includes(view.runStatus) ||
-          blocking.length > 0
-        }
-        onDiagnose={() => setDiagnosticsOpen(true)}
+        // 诊断抽屉在服务端是管理员专属：普通用户不展示入口，避免点开必吃 403。
+        diagnoseVisible={canUseDiagnostics && isAbnormal}
+        onDiagnose={() => setDiagnosticsRunId(runId)}
       />
 
-      <Box sx={{ flex: 1, minHeight: 0, display: 'flex', bgcolor: googleTokens.canvas }}>
+      <RunDiagnosticsBanner
+        runId={runId}
+        view={view}
+        blocking={blocking}
+        workspaceDelivered={workspaceDelivered}
+        isAbnormal={isAbnormal}
+        canUseDiagnostics={canUseDiagnostics}
+        onOpenDrawer={() => setDiagnosticsRunId(runId)}
+        onSelectNode={id => selectNode(id, { switchToFlow: true })}
+      />
+
+      {effectiveMode === 'simple' && (
+        <RunSimpleSummaryBar
+          view={view}
+          blockingCount={blocking.length}
+          onSelectNode={id => selectNode(id)}
+          onOpenOutput={() => handleTabChange('output')}
+        />
+      )}
+
+      <Box
+        ref={canvasFocusRef}
+        tabIndex={-1}
+        data-testid="run-canvas"
+        sx={{
+          flex: 1,
+          minHeight: 0,
+          display: 'flex',
+          bgcolor: googleTokens.canvas,
+          outline: 'none'
+        }}
+      >
         <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative' }}>
           {tab === 'flow' && (
             <Box sx={{ height: '100%', position: 'relative' }}>
@@ -468,6 +624,8 @@ export default function RunDetailPage() {
                   viewportKey={inspectorOpen}
                   activityByNode={activityByNode}
                   streamingNodeId={streamNodeId}
+                  // L1 隐藏边中点胶囊与右上边清单，减少首屏噪音；L2/L3 显性化交接入口。
+                  showHandoffCapsule={effectiveMode !== 'simple'}
                   onSelectNode={id => {
                     selectNode(id);
                   }}
@@ -484,24 +642,30 @@ export default function RunDetailPage() {
                     setSelectedId(revision?.targetNodeId ?? null);
                     setInspectorOpen(true);
                   }}
-                  onOpenHandoff={edge =>
+                  onOpenHandoff={(edge, trigger) => {
+                    // 记录触发按钮：关闭抽屉后据此归还键盘焦点。
+                    handoffTriggerRef.current = trigger ?? null;
                     setHandoffEdge({
                       fromNodeId: edge.fromNodeId,
                       toNodeId: edge.toNodeId
-                    })
-                  }
+                    });
+                  }}
                 />
               </ErrorBoundary>
 
-              <HandoffEdgePanel
-                edges={view.edges ?? []}
-                nodes={view.nodes ?? []}
-                onOpen={edge =>
-                  setHandoffEdge({ fromNodeId: edge.fromNodeId, toNodeId: edge.toNodeId })
-                }
-              />
+              {effectiveMode !== 'simple' && (
+                <HandoffEdgePanel
+                  edges={view.edges ?? []}
+                  nodes={view.nodes ?? []}
+                  onOpen={edge =>
+                    setHandoffEdge({ fromNodeId: edge.fromNodeId, toNodeId: edge.toNodeId })
+                  }
+                />
+              )}
 
-              {(focusItems.length > 0 || view.reason) && (
+              {/* 未交付异常态的原因已由顶部 RunDiagnosticsBanner 展示，画布角不再重复叠一层相同 Alert。 */}
+              {(focusItems.length > 0 ||
+                (Boolean(view.reason) && (workspaceDelivered || !isAbnormal))) && (
                 <Box
                   sx={{
                     position: 'absolute',
@@ -540,11 +704,11 @@ export default function RunDetailPage() {
                           status: statusLabel(view.runStatus, locale)
                         })}
                       </Alert>
-                    ) : (
+                    ) : !isAbnormal ? (
                       <Alert severity="warning" sx={{ py: 0.25 }}>
                         {view.reason}
                       </Alert>
-                    ))}
+                    ) : null)}
                 </Box>
               )}
 
@@ -709,7 +873,10 @@ export default function RunDetailPage() {
       <Drawer
         anchor="right"
         open={Boolean(inspectorOpen && node && !inlineInspector)}
-        onClose={() => setInspectorOpen(false)}
+        onClose={() => {
+          setInspectorOpen(false);
+          setGlassboxRequest(null);
+        }}
         slotProps={{ paper: { sx: { width: '100%', maxWidth: 440, backgroundImage: 'none' } } }}
       >
         {inspectorOpen && node ? inspector : null}
@@ -718,7 +885,7 @@ export default function RunDetailPage() {
       <RunDiagnosticsDrawer
         open={diagnosticsOpen}
         runId={runId}
-        onClose={() => setDiagnosticsOpen(false)}
+        onClose={() => setDiagnosticsRunId(null)}
       />
 
       <ErrorBoundary
@@ -740,7 +907,7 @@ export default function RunDetailPage() {
             '',
             locale
           )}
-          onClose={() => setHandoffEdge(null)}
+          onClose={closeHandoffDrawer}
         />
       </ErrorBoundary>
 

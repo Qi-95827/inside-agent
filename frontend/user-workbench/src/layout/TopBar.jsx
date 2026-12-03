@@ -6,6 +6,7 @@ import {
   ButtonBase,
   Divider,
   IconButton,
+  List,
   Menu,
   MenuItem,
   Stack,
@@ -28,24 +29,19 @@ import { googleTokens } from '../theme/googleTheme';
 import { useI18n } from '../i18n/I18nProvider';
 import { tasksApi } from '../api/tasks';
 import useDocumentVisible from '../hooks/useDocumentVisible';
-
-/**
- * 需要用户处理的任务状态。
- *
- * <p>通知红点不能只是一个常亮的装饰：它必须来自服务端真实任务状态，
- * 否则菜单里写着「暂无通知」而红点一直亮着，反而会训练用户忽略它。
- */
-const ATTENTION_STATUSES = new Set([
-  'WAITING_TOOL_APPROVAL',
-  'PAUSED',
-  'BLOCKED',
-  'AWAITING_REVIEW',
-  'FAILED',
-  'LIMITED',
-  'INTERRUPTED'
-]);
+import { splitAttentionTasks } from './attentionTasks';
+import { timeAgo } from '../utils/format';
 
 const NOTIFICATION_POLL_MS = 60_000;
+
+/** 查询未就绪或失败时的空清单：红点与列表都按“无待处理”处理，不制造假告警。 */
+const EMPTY_ATTENTION = {
+  actionRequired: [],
+  abnormal: [],
+  totalCount: 0,
+  visibleCount: 0,
+  truncated: false
+};
 
 const sectionKeys = {
   '/': 'nav.home',
@@ -116,6 +112,39 @@ function Breadcrumb({ trail }) {
   );
 }
 
+/** 下拉清单的分组小标题；分组内条数由截断规则决定，这里不重复计数以免口径分叉。 */
+function AttentionGroupLabel({ label }) {
+  return (
+    <Typography
+      component="div"
+      sx={{ px: 2, pt: 1.25, pb: 0.5, fontSize: 11.5, fontWeight: 600, color: 'text.secondary' }}
+    >
+      {label}
+    </Typography>
+  );
+}
+
+/** 单条需关注任务：状态徽标 + 目标摘要 + 相对时间，整行可点击直达具体运行。 */
+function AttentionMenuItem({ task, locale, label, onOpen }) {
+  return (
+    <MenuItem
+      data-testid={`attention-task-${task.id}`}
+      onClick={() => onOpen(task)}
+      sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', py: 0.9 }}
+    >
+      <StatusChip value={task.status} />
+      <Box sx={{ minWidth: 0, flex: 1 }}>
+        <Typography noWrap sx={{ fontSize: 12.5, lineHeight: 1.5 }}>
+          {task.goal || label}
+        </Typography>
+        <Typography variant="caption" color="text.secondary">
+          {task.updatedAt ? timeAgo(new Date(task.updatedAt).toISOString(), locale) : '—'}
+        </Typography>
+      </Box>
+    </MenuItem>
+  );
+}
+
 export default function TopBar({ onOpenNav }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -132,12 +161,19 @@ export default function TopBar({ onOpenNav }) {
     queryFn: tasksApi.list,
     enabled: Boolean(user),
     refetchInterval: visible ? NOTIFICATION_POLL_MS : false,
-    select: rows => rows.filter(row => ATTENTION_STATUSES.has(row.taskStatus ?? row.status)).length
+    // 计数与清单来自同一次分类结果，避免角标与列表对不上。
+    select: rows => splitAttentionTasks(rows)
   });
-  const attentionCount = attention.data ?? 0;
+  const attentionGroups = attention.data ?? EMPTY_ATTENTION;
+  const attentionCount = attentionGroups.totalCount;
 
   const trail = page?.trail?.length ? page.trail : fallbackTrail(location.pathname, t);
   const initial = (user?.displayName || user?.username || 'A').slice(0, 1).toUpperCase();
+
+  const openAttentionTask = task => {
+    setNotifyAnchor(null);
+    navigate(task.route);
+  };
 
   return (
     <Box
@@ -223,18 +259,62 @@ export default function TopBar({ onOpenNav }) {
         open={Boolean(notifyAnchor)}
         onClose={() => setNotifyAnchor(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        slotProps={{ paper: { sx: { width: 360, maxWidth: '94vw' } } }}
       >
-        <Box sx={{ px: 2, py: 1.2, width: 260 }}>
-          <Typography sx={{ fontSize: 13, fontWeight: 500 }}>
-            {t('topbar.notificationsTitle')}
+        <Box sx={{ px: 2, py: 1.2 }}>
+          <Typography sx={{ fontSize: 13, fontWeight: 600 }}>
+            {t('topbar.attention.title')}
           </Typography>
           <Typography variant="caption" color="text.secondary">
             {attentionCount > 0
               ? t('topbar.notificationsPending', { count: attentionCount })
-              : t('topbar.notificationsEmpty')}
+              : t('topbar.attention.empty')}
           </Typography>
         </Box>
         <Divider />
+        {attentionGroups.truncated && (
+          <Box sx={{ px: 2, pt: 1 }}>
+            <Typography variant="caption" color="text.secondary">
+              {t('topbar.attention.showingTop', {
+                shown: attentionGroups.visibleCount,
+                total: attentionCount
+              })}
+            </Typography>
+          </Box>
+        )}
+        {attentionGroups.actionRequired.length > 0 && (
+          <>
+            <AttentionGroupLabel label={t('topbar.attention.actionRequired')} />
+            <List dense disablePadding>
+              {attentionGroups.actionRequired.map(task => (
+                <AttentionMenuItem
+                  key={task.id}
+                  task={task}
+                  locale={locale}
+                  label={t('topbar.attention.untitled')}
+                  onOpen={openAttentionTask}
+                />
+              ))}
+            </List>
+          </>
+        )}
+        {attentionGroups.abnormal.length > 0 && (
+          <>
+            <AttentionGroupLabel label={t('topbar.attention.abnormal')} />
+            <List dense disablePadding>
+              {attentionGroups.abnormal.map(task => (
+                <AttentionMenuItem
+                  key={task.id}
+                  task={task}
+                  locale={locale}
+                  label={t('topbar.attention.untitled')}
+                  onOpen={openAttentionTask}
+                />
+              ))}
+            </List>
+          </>
+        )}
+        <Divider sx={{ mt: 0.5 }} />
         <MenuItem
           onClick={() => {
             setNotifyAnchor(null);
@@ -242,7 +322,7 @@ export default function TopBar({ onOpenNav }) {
           }}
         >
           <FactCheckOutlined fontSize="small" sx={{ mr: 1 }} />
-          {t('topbar.openRuns')}
+          {t('topbar.attention.viewRuns')}
         </MenuItem>
       </Menu>
 

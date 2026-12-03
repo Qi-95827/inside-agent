@@ -157,6 +157,8 @@ export default function NodeGlassboxDialog({
   elapsed,
   hasBreakpoint,
   onToggleBreakpoint,
+  // 与右侧检查器共用同一份断点策略：L1/L2 未设断点时隐藏，已设断点只允许取消。
+  breakpointPolicy = { visible: true, canAdd: true, canRemove: true },
   liveStream = null
 }) {
   const { t, locale } = useI18n();
@@ -253,7 +255,7 @@ export default function NodeGlassboxDialog({
                 sx={{ bgcolor: '#F1F3F4', color: '#3C4043' }}
               />
             )}
-            {node && onToggleBreakpoint && (
+            {node && onToggleBreakpoint && breakpointPolicy?.visible && (
               <Tooltip title={t('glassboxDialog.breakpointHint')}>
                 <Chip
                   size="small"

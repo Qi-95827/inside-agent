@@ -86,12 +86,18 @@ export default function HomePage() {
       <Box sx={{ maxWidth: 920, mx: 'auto', px: { xs: 2, sm: 3 }, py: { xs: 3, md: 5 } }}>
         <Stack spacing={0.75} sx={{ mb: 3 }}>
           <Typography
+            variant="caption"
+            sx={{ color: 'primary.main', fontWeight: 600, letterSpacing: '0.06em' }}
+          >
+            {t('home.quickStart')}
+          </Typography>
+          <Typography
             component="h1"
-            sx={{ fontSize: 22, fontWeight: 500, letterSpacing: '-0.01em' }}
+            sx={{ fontSize: 24, fontWeight: 600, letterSpacing: '-0.01em' }}
           >
             {t('home.title')}
           </Typography>
-          <Typography variant="body2" color="text.secondary">
+          <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 680 }}>
             {t('home.description')}
           </Typography>
         </Stack>

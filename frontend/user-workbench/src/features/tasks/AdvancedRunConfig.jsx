@@ -6,6 +6,7 @@ import {
   Box,
   Button,
   Checkbox,
+  Chip,
   FormControlLabel,
   MenuItem,
   Stack,
@@ -48,9 +49,28 @@ const limits = [
  * 高级运行配置：工作流、约束、验收条件与低频预算。
  *
  * <p>授权范围与写入开关在主卡片下方的状态条，这里不再重复；8 个数值限额和三类预算编辑收进二级折叠，
- * 默认收起，展开高级配置时也保持清爽。
+ * 默认收起。展开状态完全受控于 `TaskComposer`，保证折叠/展开不会重建草稿，提交载荷保持一致。
+ *
+ * @param {object} props
+ * @param {object} props.draft 任务草稿。
+ * @param {(patch: object) => void} props.patch 草稿更新。
+ * @param {object} [props.policy] 入口策略提示。
+ * @param {() => void} [props.onOpenBug] 打开 Bug 选择弹窗。
+ * @param {() => void} [props.onOpenPlan] 打开计划草稿弹窗。
+ * @param {boolean} [props.expanded] 受控展开状态，默认收起。
+ * @param {(expanded: boolean) => void} [props.onExpandedChange] 展开状态变化回调。
+ * @param {number} [props.customizedCount] 已调整字段数，>0 时在标题旁显示徽标。
  */
-export default function AdvancedRunConfig({ draft, patch, policy, onOpenBug, onOpenPlan }) {
+export default function AdvancedRunConfig({
+  draft,
+  patch,
+  policy,
+  onOpenBug,
+  onOpenPlan,
+  expanded = false,
+  onExpandedChange,
+  customizedCount = 0
+}) {
   const { t } = useI18n();
   const directories = splitLines(draft.directories);
   const fileScopes = splitLines(draft.fileScopes);
@@ -76,16 +96,29 @@ export default function AdvancedRunConfig({ draft, patch, policy, onOpenBug, onO
     draft.authMode === SCOPE_WORKSPACE || fileScopes.length > 0 || directories.length > 0;
 
   return (
-    <Accordion sx={{ mt: 1.5, bgcolor: 'transparent', border: 'none' }}>
+    <Accordion
+      expanded={expanded}
+      onChange={(_, next) => onExpandedChange?.(next)}
+      sx={{ mt: 1.5, bgcolor: 'transparent', border: 'none' }}
+    >
       <AccordionSummary
         expandIcon={<ExpandMoreRounded fontSize="small" />}
         sx={{ px: 1, minHeight: 42, '& .MuiAccordionSummary-content': { my: 0.75 } }}
       >
-        <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+        <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
           <TuneRounded sx={{ fontSize: 17, color: googleTokens.textSecondary }} />
           <Typography variant="body2" sx={{ fontWeight: 500 }}>
             {t('advanced.title')}
           </Typography>
+          {customizedCount > 0 && (
+            <Chip
+              size="small"
+              variant="outlined"
+              color="primary"
+              label={t('advanced.customizedCount', { count: customizedCount })}
+              sx={{ height: 20, fontSize: 11 }}
+            />
+          )}
           <Typography variant="caption" color="text.secondary">
             {t('advanced.subtitle')}
           </Typography>

@@ -211,4 +211,97 @@ describe('TaskComposer', () => {
     expect(budget).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByLabelText('最大轮次')).toBeInTheDocument();
   });
+
+  it('选定工作区后常显授权摘要，并随写开关与授权模式实时同步', async () => {
+    workspaces = [workspace];
+    const user = userEvent.setup({ delay: null });
+    setup();
+
+    await chooseWorkspace(user);
+    const summary = await screen.findByTestId('workspace-scope-summary');
+    expect(within(summary).getByText('agent/work-1')).toBeInTheDocument();
+    expect(within(summary).getByText('整个工作区')).toBeInTheDocument();
+    expect(within(summary).getByText('可写')).toBeInTheDocument();
+
+    // CODE 入口默认可写，用户手动关掉后摘要必须立即变成只读。
+    await user.click(screen.getByRole('checkbox', { name: '允许修改授权文件' }));
+    expect(within(summary).getByText('只读')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '指定子目录' }));
+    expect(within(summary).getByText('待填写授权目录')).toBeInTheDocument();
+
+    await user.type(
+      screen.getByLabelText('目录范围（每行一个）'),
+      'backend/src{enter}frontend/src'
+    );
+    await user.type(screen.getByLabelText('排除路径（每行一个，可选）'), 'backend/src/generated');
+    expect(within(summary).getByText('2 个指定目录，排除 1 项')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '指定文件' }));
+    expect(within(summary).getByText('待选择授权文件')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('授权文件（每行一个相对路径）'), 'src/a.js');
+    expect(within(summary).getByText('1 个指定文件')).toBeInTheDocument();
+  });
+
+  it('高级面板显示已调整项数，折叠不丢草稿且提交载荷完全一致', async () => {
+    workspaces = [workspace];
+    const user = userEvent.setup({ delay: null });
+    setup();
+
+    await chooseWorkspace(user);
+    await user.click(screen.getByRole('button', { name: /高级运行配置/ }));
+    await user.type(screen.getByLabelText('最大轮次'), '3');
+    expect(screen.getByText('已调整 1 项')).toBeInTheDocument();
+
+    // 折叠高级面板后草稿仍在，提交载荷必须带上 maxRounds。
+    await user.click(screen.getByRole('button', { name: /高级运行配置/ }));
+    expect(screen.getByRole('button', { name: /高级运行配置/ })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+    await fillGoal(user);
+    await user.click(screen.getByRole('button', { name: '生成计划' }));
+
+    await waitFor(() => expect(created).toHaveLength(1));
+    const collapsedPayload = created[0];
+    expect(collapsedPayload).toMatchObject({ maxRounds: 3, workspaceId: 'ws-1' });
+
+    // 再次展开并提交，载荷必须与折叠态完全一致。
+    await user.click(screen.getByRole('button', { name: /高级运行配置/ }));
+    await user.click(screen.getByRole('button', { name: '生成计划' }));
+    await waitFor(() => expect(created).toHaveLength(2));
+    expect(created[1]).toEqual(collapsedPayload);
+  });
+
+  it('目录为空提交失败时自动聚焦目录输入并标红', async () => {
+    workspaces = [workspace];
+    const user = userEvent.setup({ delay: null });
+    setup();
+
+    await chooseWorkspace(user);
+    await user.click(screen.getByRole('button', { name: '指定子目录' }));
+    await fillGoal(user);
+    await user.click(screen.getByRole('button', { name: '生成计划' }));
+
+    const directories = screen.getByLabelText('目录范围（每行一个）');
+    await waitFor(() => expect(directories).toHaveFocus());
+    expect(screen.getByText('请先填写至少一个目录范围。')).toBeInTheDocument();
+    expect(created).toHaveLength(0);
+  });
+
+  it('文件模式为空提交失败时自动聚焦文件输入并标红', async () => {
+    workspaces = [workspace];
+    const user = userEvent.setup({ delay: null });
+    setup();
+
+    await chooseWorkspace(user);
+    await user.click(screen.getByRole('button', { name: '指定文件' }));
+    await fillGoal(user);
+    await user.click(screen.getByRole('button', { name: '生成计划' }));
+
+    const files = screen.getByLabelText('授权文件（每行一个相对路径）');
+    await waitFor(() => expect(files).toHaveFocus());
+    expect(screen.getByText('请先选择至少一个授权文件。')).toBeInTheDocument();
+    expect(created).toHaveLength(0);
+  });
 });
