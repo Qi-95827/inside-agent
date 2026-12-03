@@ -8,6 +8,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useWorkspaces, useWorkspaceStatus } from '../../hooks/useWorkspaces';
 import { usePageChrome } from '../../layout/pageChrome';
 import EmptyState from '../../components/EmptyState';
+import CodeDiffViewer from '../../components/CodeDiffViewer';
 import NewWorkspaceDialog from './NewWorkspaceDialog';
 import WorkspaceFileEditor from './WorkspaceFileEditor';
 import WorkspaceMemoryPanel from './WorkspaceMemoryPanel';
@@ -290,10 +291,11 @@ export default function WorkspacesPage() {
                         </Typography>
                         <Box
                           component="pre"
+                          data-testid="workspace-git-status"
                           sx={{
                             m: 0,
                             p: 1.5,
-                            bgcolor: '#F8F9FA',
+                            bgcolor: 'action.hover',
                             borderRadius: 2.5,
                             fontSize: 12.5,
                             fontFamily: googleTokens.mono,
@@ -311,23 +313,13 @@ export default function WorkspacesPage() {
                         <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
                           {t('workspace.trackedDiff')}
                         </Typography>
-                        <Box
-                          component="pre"
-                          sx={{
-                            m: 0,
-                            p: 1.5,
-                            bgcolor: '#F8F9FA',
-                            borderRadius: 2.5,
-                            fontSize: 12.5,
-                            fontFamily: googleTokens.mono,
-                            whiteSpace: 'pre-wrap',
-                            overflowWrap: 'anywhere',
-                            maxHeight: 320,
-                            overflowY: 'auto'
-                          }}
-                        >
-                          {status.data?.diff || t('workspace.noDiff')}
-                        </Box>
+                        <CodeDiffViewer
+                          mode="patch"
+                          patch={status.data?.diff ?? ''}
+                          emptyText={t('workspace.noDiff')}
+                          maxHeight={320}
+                          testId="workspace-tracked-diff"
+                        />
                       </Box>
                       <Alert severity="info">{t('workspace.untrackedNote')}</Alert>
                     </Stack>

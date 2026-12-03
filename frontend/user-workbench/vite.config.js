@@ -13,7 +13,45 @@ export default defineConfig({
           react: ['react', 'react-dom', 'react-router-dom'],
           mui: ['@mui/material', '@mui/icons-material', '@emotion/react', '@emotion/styled'],
           flow: ['@xyflow/react', '@dagrejs/dagre'],
-          query: ['@tanstack/react-query']
+          query: ['@tanstack/react-query'],
+          // CodeMirror 6 全部本地语言包与差异视图：只在懒加载封装真正挂载时下载，
+          // 首屏 `/` 与 `HomePage` 依赖图必须零引用本 chunk（Step 2A 门禁）。
+          editor: [
+            '@codemirror/view',
+            '@codemirror/state',
+            '@codemirror/language',
+            '@codemirror/merge',
+            '@codemirror/commands',
+            '@codemirror/search',
+            '@codemirror/autocomplete',
+            '@codemirror/lint',
+            '@lezer/highlight',
+            '@lezer/common',
+            '@lezer/lr',
+            '@codemirror/lang-javascript',
+            '@codemirror/lang-java',
+            '@codemirror/lang-python',
+            '@codemirror/lang-json',
+            '@codemirror/lang-markdown',
+            '@codemirror/lang-html',
+            '@codemirror/lang-css',
+            '@codemirror/lang-sql',
+            '@codemirror/lang-yaml',
+            '@codemirror/lang-xml',
+            '@lezer/javascript',
+            '@lezer/java',
+            '@lezer/python',
+            '@lezer/json',
+            '@lezer/markdown',
+            '@lezer/html',
+            '@lezer/css',
+            '@lezer/xml',
+            '@lezer/yaml',
+            'style-mod',
+            'w3c-keyname',
+            'crelt',
+            '@marijn/find-cluster-break'
+          ]
         }
       }
     }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -22,6 +22,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import StatusChip from '../../components/StatusChip';
 import EmptyState from '../../components/EmptyState';
 import MarkdownView from '../../components/MarkdownView';
+import CodeEditor from '../../components/CodeEditor';
 import { Readout, TraceSection } from '../../components/WorkbenchDialog';
 import { useRunDelivery } from '../../hooks/useRunExecution';
 import { runsApi, reportUrl } from '../../api/runs';
@@ -54,21 +55,44 @@ function writtenFiles(detail) {
   return [...files.values()];
 }
 
-function FileRow({ file, runId, onPreview }) {
+function FileRow({
+  file,
+  runId,
+  onPreview,
+  onInvalidate,
+  previewSeqRef,
+  runVisitEpochRef,
+  activeRunIdRef
+}) {
   const { t } = useI18n();
   const toast = useToast();
   const [loading, setLoading] = useState(false);
 
   const load = async download => {
+    const targetRunId = runId;
+    const visitEpoch = runVisitEpochRef.current;
+    // 仅预览走「最后一次请求生效」序号；同一次进入运行期间的多个下载共享 visitEpoch 互不取消，
+    // 切换运行（含离开后返回同一 runId）或卸载时递增 visitEpoch 作废旧响应。
+    const previewSeq = download ? null : ++previewSeqRef.current;
     setLoading(true);
     try {
-      const payload = await runsApi.deliveryFile(runId, file.path);
+      const payload = await runsApi.deliveryFile(targetRunId, file.path);
+      if (runVisitEpochRef.current !== visitEpoch || activeRunIdRef.current !== targetRunId) return;
+      if (!download && previewSeqRef.current !== previewSeq) return;
       const matches = payload.currentMatches ?? payload.sha256 === file.sha256;
-      if (!matches) {
+      // M1 双失败路径：摘要变化或正文缺失一律拒绝预览/复制/下载，且必须清空旧预览，
+      // 绝不能用上一份缓存内容兜底；合法空文件（content === ''）不走这里。
+      if (
+        payload.currentMatches === false ||
+        payload.content === null ||
+        payload.content === undefined ||
+        !matches
+      ) {
+        onInvalidate?.();
         toast.warning(t('outputs.versionChanged'));
         return;
       }
-      const text = payload.content ?? '';
+      const text = String(payload.content);
       if (download) {
         const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
         const anchor = document.createElement('a');
@@ -77,12 +101,18 @@ function FileRow({ file, runId, onPreview }) {
         anchor.click();
         setTimeout(() => URL.revokeObjectURL(url), 4000);
       } else {
-        onPreview({ path: file.path, text });
+        onPreview({ runId: targetRunId, path: file.path, text });
       }
     } catch (error) {
+      if (runVisitEpochRef.current !== visitEpoch || activeRunIdRef.current !== targetRunId) return;
+      if (!download && previewSeqRef.current !== previewSeq) return;
+      // 403 撤权或网络失败：同样清空旧预览，避免继续展示过期正文。
+      onInvalidate?.();
       toast.error(error.message);
     } finally {
-      setLoading(false);
+      if (runVisitEpochRef.current === visitEpoch) {
+        setLoading(false);
+      }
     }
   };
 
@@ -173,6 +203,21 @@ export default function RunOutputsPanel({
   const { t, locale } = useI18n();
   const delivery = useRunDelivery(runId);
   const [preview, setPreview] = useState(null);
+  const previewSeqRef = useRef(0);
+  const runVisitEpochRef = useRef(0);
+  const activeRunIdRef = useRef(runId);
+  activeRunIdRef.current = runId;
+
+  useEffect(() => {
+    setPreview(null);
+    return () => {
+      // 切换运行或卸载时递增本次进入运行的标识，作废在途预览与下载。
+      previewSeqRef.current += 1;
+      runVisitEpochRef.current += 1;
+    };
+  }, [runId]);
+
+  const activePreview = preview && preview.runId === runId ? preview : null;
   const run = detail?.run;
   const task = detail?.task;
   const data = delivery.data;
@@ -318,10 +363,14 @@ export default function RunOutputsPanel({
               )}
               {files.map(file => (
                 <FileRow
-                  key={`${file.path}:${file.sha256}`}
+                  key={`${runId}:${file.path}:${file.sha256}`}
                   file={file}
                   runId={runId}
                   onPreview={setPreview}
+                  onInvalidate={() => setPreview(null)}
+                  previewSeqRef={previewSeqRef}
+                  runVisitEpochRef={runVisitEpochRef}
+                  activeRunIdRef={activeRunIdRef}
                 />
               ))}
             </Box>
@@ -507,14 +556,26 @@ export default function RunOutputsPanel({
         </Box>
       </Stack>
 
-      <Dialog open={Boolean(preview)} onClose={() => setPreview(null)} maxWidth="md" fullWidth>
+      <Dialog
+        open={Boolean(activePreview)}
+        onClose={() => setPreview(null)}
+        maxWidth="md"
+        fullWidth
+      >
         <DialogTitle sx={{ fontFamily: googleTokens.mono, fontSize: 15 }}>
-          {preview?.path}
+          {activePreview?.path}
         </DialogTitle>
         <DialogContent dividers>
-          <Readout mono maxHeight={520}>
-            {preview?.text || t('outputs.emptyFile')}
-          </Readout>
+          <CodeEditor
+            readOnly
+            path={activePreview?.path}
+            value={activePreview?.text ?? ''}
+            placeholder={t('outputs.emptyFile')}
+            minHeight={220}
+            maxHeight={520}
+            showCopy
+            testId="run-output-preview"
+          />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setPreview(null)}>{t('common.close')}</Button>
