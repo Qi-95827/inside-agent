@@ -15,13 +15,15 @@ import {
   TextField,
   ToggleButton,
   ToggleButtonGroup,
-  Typography
+  Typography,
+  useMediaQuery
 } from '@mui/material';
 import SaveOutlined from '@mui/icons-material/SaveOutlined';
 import SearchRounded from '@mui/icons-material/SearchRounded';
 import DescriptionOutlined from '@mui/icons-material/DescriptionOutlined';
 import { workspacesApi } from '../../api/workspaces';
 import { useToastMessage } from '../../components/useToastMessage';
+import SplitPane from '../../components/SplitPane';
 import CodeEditor from '../../components/CodeEditor';
 import CodeDiffViewer from '../../components/CodeDiffViewer';
 import { detectLineSeparator, type LineSeparator } from '../../components/code/languages';
@@ -75,6 +77,8 @@ function messageOf(failure: unknown): string {
 export default function WorkspaceFileEditor({ workspaceId }: WorkspaceFileEditorProps) {
   const { t } = useI18n();
   const toast = useToastMessage();
+  // 宽屏才启用可拖拽分屏；窄屏保持单列上下堆叠，绝不挤压代码阅读区。
+  const wideLayout = useMediaQuery('(min-width:900px)');
 
   const [editorWorkspaceId, setEditorWorkspaceId] = useState(workspaceId);
   const editorWorkspaceRef = useRef(workspaceId);
@@ -265,6 +269,183 @@ export default function WorkspaceFileEditor({ workspaceId }: WorkspaceFileEditor
     };
   }, [snapshot]);
 
+  const candidatesPanel = (
+    <Box
+      sx={{
+        border: '1px solid',
+        borderColor: 'divider',
+        borderRadius: '10px',
+        p: 1,
+        minWidth: 0
+      }}
+    >
+      <Typography variant="subtitle2" sx={{ px: 0.5, mb: 0.75 }}>
+        {t('workspaceFile.candidatesTitle')}
+      </Typography>
+      <TextField
+        size="small"
+        fullWidth
+        value={keyword}
+        onChange={event => setKeyword(event.target.value)}
+        placeholder={t('workspaceFile.candidatesSearch')}
+        sx={{ mb: 0.75 }}
+      />
+      <Box sx={{ maxHeight: 420, overflow: 'auto' }}>
+        {candidates.paths.length === 0 && !candidatesLoading ? (
+          <Typography variant="caption" color="text.secondary" sx={{ px: 0.5 }}>
+            {t('workspaceFile.candidatesEmpty')}
+          </Typography>
+        ) : (
+          <List dense disablePadding>
+            {candidates.paths.map(candidate => (
+              <ListItemButton
+                key={candidate}
+                selected={candidate === selectedPath}
+                onClick={() => requestOpen(candidate)}
+              >
+                <DescriptionOutlined sx={{ fontSize: 15, mr: 0.75, color: 'text.secondary' }} />
+                <ListItemText
+                  primary={candidate}
+                  slotProps={{
+                    primary: {
+                      sx: {
+                        fontFamily: googleTokens.mono,
+                        fontSize: 11.5,
+                        overflowWrap: 'anywhere'
+                      }
+                    }
+                  }}
+                />
+              </ListItemButton>
+            ))}
+          </List>
+        )}
+      </Box>
+      {candidates.truncated && (
+        <Typography
+          variant="caption"
+          data-testid="workspace-candidates-truncated"
+          sx={{ display: 'block', px: 0.5, mt: 0.5, color: 'warning.main' }}
+        >
+          {t('workspaceFile.truncated')}
+        </Typography>
+      )}
+    </Box>
+  );
+
+  const editorPanel = (
+    <Stack spacing={1.25} sx={{ minWidth: 0 }}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+        <TextField
+          size="small"
+          label={t('workspaceFile.pathLabel')}
+          value={pathInput}
+          onChange={event => setPathInput(event.target.value)}
+          placeholder={t('workspaceFile.pathPlaceholder')}
+          sx={{ flex: 1 }}
+          slotProps={{
+            htmlInput: {
+              onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
+                if (event.key === 'Enter') requestOpen(pathInput);
+              }
+            }
+          }}
+        />
+        <Button
+          variant="outlined"
+          startIcon={<SearchRounded />}
+          loading={reading}
+          onClick={() => requestOpen(pathInput)}
+          disabled={!pathInput.trim()}
+        >
+          {t('workspaceFile.read')}
+        </Button>
+      </Stack>
+
+      {error && (
+        <Alert severity="error" data-testid="workspace-file-error">
+          {error.kind === 'save' && <strong>{t('workspaceFile.saveFailed')} </strong>}
+          {error.message}
+        </Alert>
+      )}
+
+      {snapshot ? (
+        <>
+          <Stack
+            direction="row"
+            spacing={0.75}
+            sx={{ flexWrap: 'wrap', alignItems: 'center', gap: 0.5 }}
+          >
+            <Typography
+              variant="caption"
+              sx={{ fontFamily: googleTokens.mono, overflowWrap: 'anywhere' }}
+            >
+              {headerMeta?.path}
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              {t('workspaceFile.sha', { hash: headerMeta?.shortHash })}
+            </Typography>
+            {dirty && <Chip size="small" color="warning" label={t('workspaceFile.unsavedTitle')} />}
+          </Stack>
+
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: 'center' }}>
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              value={viewMode}
+              onChange={(_, next) => {
+                if (next) setViewMode(next);
+              }}
+              aria-label={t('workspaceFile.viewModeAria')}
+            >
+              <ToggleButton value="edit">{t('workspaceFile.edit')}</ToggleButton>
+              <ToggleButton value="diff">{t('workspaceFile.diff')}</ToggleButton>
+            </ToggleButtonGroup>
+            <Box sx={{ flex: 1 }} />
+            <Button
+              variant="contained"
+              data-testid="workspace-save"
+              startIcon={<SaveOutlined />}
+              loading={saving}
+              onClick={save}
+              disabled={!dirty || reading}
+            >
+              {t('workspaceFile.save')}
+            </Button>
+          </Stack>
+
+          {viewMode === 'edit' ? (
+            <CodeEditor
+              path={snapshot.path}
+              documentKey={`${snapshot.workspaceId}:${snapshot.path}:${snapshot.loadEpoch}`}
+              lineSeparator={snapshot.lineSeparator}
+              readOnly={reading}
+              value={draft}
+              onChange={next => {
+                // 切文件读取在途期间锁定编辑，防止新输入在未确认的情况下被新文件正文静默覆盖。
+                if (!reading) setDraft(next);
+              }}
+              minHeight={320}
+              maxHeight={560}
+              testId="workspace-code-editor"
+            />
+          ) : (
+            <CodeDiffViewer
+              mode="side-by-side"
+              original={snapshot.content}
+              modified={draft}
+              path={snapshot.path}
+              maxHeight={560}
+              testId="workspace-code-diff"
+            />
+          )}
+        </>
+      ) : (
+        <Alert severity="info">{t('workspaceFile.readFirst')}</Alert>
+      )}
+    </Stack>
+  );
+
   return (
     <Stack spacing={1.5} data-testid="workspace-file-editor">
       <Typography variant="body2" color="text.secondary">
@@ -291,193 +472,18 @@ export default function WorkspaceFileEditor({ workspaceId }: WorkspaceFileEditor
         </Alert>
       )}
 
-      <Box
-        sx={{
-          display: 'grid',
-          gridTemplateColumns: { xs: '1fr', md: '264px minmax(0, 1fr)' },
-          gap: 1.5,
-          alignItems: 'start'
-        }}
-      >
-        <Box
-          sx={{
-            border: '1px solid',
-            borderColor: 'divider',
-            borderRadius: '10px',
-            p: 1,
-            minWidth: 0
-          }}
-        >
-          <Typography variant="subtitle2" sx={{ px: 0.5, mb: 0.75 }}>
-            {t('workspaceFile.candidatesTitle')}
-          </Typography>
-          <TextField
-            size="small"
-            fullWidth
-            value={keyword}
-            onChange={event => setKeyword(event.target.value)}
-            placeholder={t('workspaceFile.candidatesSearch')}
-            sx={{ mb: 0.75 }}
-          />
-          <Box sx={{ maxHeight: 420, overflow: 'auto' }}>
-            {candidates.paths.length === 0 && !candidatesLoading ? (
-              <Typography variant="caption" color="text.secondary" sx={{ px: 0.5 }}>
-                {t('workspaceFile.candidatesEmpty')}
-              </Typography>
-            ) : (
-              <List dense disablePadding>
-                {candidates.paths.map(candidate => (
-                  <ListItemButton
-                    key={candidate}
-                    selected={candidate === selectedPath}
-                    onClick={() => requestOpen(candidate)}
-                  >
-                    <DescriptionOutlined sx={{ fontSize: 15, mr: 0.75, color: 'text.secondary' }} />
-                    <ListItemText
-                      primary={candidate}
-                      slotProps={{
-                        primary: {
-                          sx: {
-                            fontFamily: googleTokens.mono,
-                            fontSize: 11.5,
-                            overflowWrap: 'anywhere'
-                          }
-                        }
-                      }}
-                    />
-                  </ListItemButton>
-                ))}
-              </List>
-            )}
-          </Box>
-          {candidates.truncated && (
-            <Typography
-              variant="caption"
-              data-testid="workspace-candidates-truncated"
-              sx={{ display: 'block', px: 0.5, mt: 0.5, color: 'warning.main' }}
-            >
-              {t('workspaceFile.truncated')}
-            </Typography>
-          )}
-        </Box>
-
-        <Stack spacing={1.25} sx={{ minWidth: 0 }}>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-            <TextField
-              size="small"
-              label={t('workspaceFile.pathLabel')}
-              value={pathInput}
-              onChange={event => setPathInput(event.target.value)}
-              placeholder={t('workspaceFile.pathPlaceholder')}
-              sx={{ flex: 1 }}
-              slotProps={{
-                htmlInput: {
-                  onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
-                    if (event.key === 'Enter') requestOpen(pathInput);
-                  }
-                }
-              }}
-            />
-            <Button
-              variant="outlined"
-              startIcon={<SearchRounded />}
-              loading={reading}
-              onClick={() => requestOpen(pathInput)}
-              disabled={!pathInput.trim()}
-            >
-              {t('workspaceFile.read')}
-            </Button>
-          </Stack>
-
-          {error && (
-            <Alert severity="error" data-testid="workspace-file-error">
-              {error.kind === 'save' && <strong>{t('workspaceFile.saveFailed')} </strong>}
-              {error.message}
-            </Alert>
-          )}
-
-          {snapshot ? (
-            <>
-              <Stack
-                direction="row"
-                spacing={0.75}
-                sx={{ flexWrap: 'wrap', alignItems: 'center', gap: 0.5 }}
-              >
-                <Typography
-                  variant="caption"
-                  sx={{ fontFamily: googleTokens.mono, overflowWrap: 'anywhere' }}
-                >
-                  {headerMeta?.path}
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  {t('workspaceFile.sha', { hash: headerMeta?.shortHash })}
-                </Typography>
-                {dirty && (
-                  <Chip size="small" color="warning" label={t('workspaceFile.unsavedTitle')} />
-                )}
-              </Stack>
-
-              <Stack
-                direction={{ xs: 'column', sm: 'row' }}
-                spacing={1}
-                sx={{ alignItems: 'center' }}
-              >
-                <ToggleButtonGroup
-                  size="small"
-                  exclusive
-                  value={viewMode}
-                  onChange={(_, next) => {
-                    if (next) setViewMode(next);
-                  }}
-                  aria-label={t('workspaceFile.viewModeAria')}
-                >
-                  <ToggleButton value="edit">{t('workspaceFile.edit')}</ToggleButton>
-                  <ToggleButton value="diff">{t('workspaceFile.diff')}</ToggleButton>
-                </ToggleButtonGroup>
-                <Box sx={{ flex: 1 }} />
-                <Button
-                  variant="contained"
-                  data-testid="workspace-save"
-                  startIcon={<SaveOutlined />}
-                  loading={saving}
-                  onClick={save}
-                  disabled={!dirty || reading}
-                >
-                  {t('workspaceFile.save')}
-                </Button>
-              </Stack>
-
-              {viewMode === 'edit' ? (
-                <CodeEditor
-                  path={snapshot.path}
-                  documentKey={`${snapshot.workspaceId}:${snapshot.path}:${snapshot.loadEpoch}`}
-                  lineSeparator={snapshot.lineSeparator}
-                  readOnly={reading}
-                  value={draft}
-                  onChange={next => {
-                    // 切文件读取在途期间锁定编辑，防止新输入在未确认的情况下被新文件正文静默覆盖。
-                    if (!reading) setDraft(next);
-                  }}
-                  minHeight={320}
-                  maxHeight={560}
-                  testId="workspace-code-editor"
-                />
-              ) : (
-                <CodeDiffViewer
-                  mode="side-by-side"
-                  original={snapshot.content}
-                  modified={draft}
-                  path={snapshot.path}
-                  maxHeight={560}
-                  testId="workspace-code-diff"
-                />
-              )}
-            </>
-          ) : (
-            <Alert severity="info">{t('workspaceFile.readFirst')}</Alert>
-          )}
-        </Stack>
-      </Box>
+      {/* 宽屏水平拖拽分屏、窄屏上下堆叠，共享同一 SplitPane 树路径，跨 900px 断点不销毁 EditorView。 */}
+      <SplitPane
+        storageKey="wb.ui.split.workspaceFiles"
+        defaultSizes={[26, 74]}
+        minSizes={[18, 50]}
+        rightVisible
+        stacked={!wideLayout}
+        ariaLabel={t('workspaceFile.splitPane')}
+        testId="workspace-file-split"
+        left={candidatesPanel}
+        right={editorPanel}
+      />
 
       <Dialog
         open={Boolean(pendingFilePath)}

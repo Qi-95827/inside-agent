@@ -42,6 +42,7 @@ import {
 } from './runViewMode';
 import EmptyState from '../../components/EmptyState';
 import ErrorBoundary from '../../components/ErrorBoundary';
+import SplitPane from '../../components/SplitPane';
 import { useToast } from '../../components/ToastProvider';
 import { useNodeDetail, useRunEvents, useRunExecution } from '../../hooks/useRunExecution';
 import { runsApi } from '../../api/runs';
@@ -92,6 +93,7 @@ export default function RunDetailPage() {
   // 统一节点定位：任何「换节点」入口都必须同时清掉旧的边/回边选中态，
   // 否则上一节点的反思回边会串到新节点上，拼出从未发生过的评审关系。
   const selectNode = (nodeId, { switchToFlow = false } = {}) => {
+    rememberInspectorTrigger();
     setSelectedEdge(null);
     setSelectedRevisionEdge(null);
     setGlassboxRequest(null);
@@ -107,9 +109,31 @@ export default function RunDetailPage() {
   const handoffTriggerRef = useRef(null);
   // 标记「抽屉刚刚被关闭」，用于在 DOM 提交后归还焦点。
   const pendingHandoffFocusRef = useRef(false);
+  // 窄屏检查器抽屉的打开来源，与交接抽屉同一套「先记录、提交后归还」模式。
+  const inspectorTriggerRef = useRef(null);
+  const pendingInspectorFocusRef = useRef(false);
   // 上一次导航的 location.key：用于识别「同 runId 的无深链新导航」。
   const lastLocationKeyRef = useRef(location.key);
   const inlineInspector = useMediaQuery('(min-width:1024px)');
+
+  /**
+   * 记录「是谁打开了检查器」。
+   *
+   * <p>窄屏 `<Drawer>` 关闭后必须把键盘焦点还回去：先记下当时的 `document.activeElement`，
+   * 等抽屉关闭、DOM 提交后再归还；`body` 不算有效来源（自动选中节点时常见）。
+   */
+  function rememberInspectorTrigger() {
+    const active = document.activeElement;
+    inspectorTriggerRef.current =
+      active instanceof HTMLElement && active !== document.body ? active : null;
+  }
+
+  /** 关闭窄屏检查器抽屉：焦点归还延后到 DOM 提交后（见下方 effect）。 */
+  const closeInspectorDrawer = () => {
+    pendingInspectorFocusRef.current = true;
+    setInspectorOpen(false);
+    setGlassboxRequest(null);
+  };
 
   /** 手动切档：写入偏好、清空深链瞬态覆写，并把不再合法的 Tab 收敛回 flow。 */
   const handleModeChange = nextMode => {
@@ -239,6 +263,9 @@ export default function RunDetailPage() {
     setCompareTargetRunId('');
     setHandoffEdge(null);
     handoffTriggerRef.current = null;
+    pendingHandoffFocusRef.current = false;
+    inspectorTriggerRef.current = null;
+    pendingInspectorFocusRef.current = false;
     setDeepLinkOverrideMode(null);
     consumedQueryRequest.current = '';
   }, [runId]);
@@ -253,6 +280,8 @@ export default function RunDetailPage() {
     if (next) {
       selectNode(next);
     }
+    // selectNode 只在事件/副作用里调用，依赖变化不应触发重新选点。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, selectedId, requestedNodeId, effectiveMode]);
 
   // 支持诊断向导与慢节点排行通过 URL 直接定位节点并打开指定玻璃盒 Tab。
@@ -299,6 +328,16 @@ export default function RunDetailPage() {
     if (trigger?.isConnected) trigger.focus();
     else canvasFocusRef.current?.focus();
   }, [handoffEdge]);
+
+  // 窄屏检查器抽屉关闭后的焦点归还：触发元素仍在 DOM 则还给它，已卸载则回退画布容器。
+  useEffect(() => {
+    if (inspectorOpen || !pendingInspectorFocusRef.current) return;
+    pendingInspectorFocusRef.current = false;
+    const trigger = inspectorTriggerRef.current;
+    inspectorTriggerRef.current = null;
+    if (trigger?.isConnected) trigger.focus();
+    else canvasFocusRef.current?.focus();
+  }, [inspectorOpen]);
 
   const goal = detail?.task?.GOAL || t('run.title');
   const goalTitle = oneLine(String(goal).split(/[。:：]/)[0], 18);
@@ -514,10 +553,7 @@ export default function RunDetailPage() {
         }
         cancelAction={(view.availableActions ?? []).find(action => action.actionCode === 'CANCEL')}
         executor={node?.agentName || t('run.executor')}
-        onClose={() => {
-          setInspectorOpen(false);
-          setGlassboxRequest(null);
-        }}
+        onClose={closeInspectorDrawer}
         onCancelRun={() => {
           const cancel = (view.availableActions ?? []).find(
             action => action.actionCode === 'CANCEL'
@@ -605,278 +641,297 @@ export default function RunDetailPage() {
           outline: 'none'
         }}
       >
-        <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative' }}>
-          {tab === 'flow' && (
-            <Box sx={{ height: '100%', position: 'relative' }}>
-              <ErrorBoundary scope="canvas" resetKeys={[runId, selectedId]}>
-                <RunFlowGraph
-                  nodes={view.nodes ?? []}
-                  edges={view.edges ?? []}
-                  revisionEdges={view.revisionEdges ?? []}
-                  runId={runId}
-                  selectedId={selectedId}
-                  selectedEdgeId={
-                    selectedEdge ? `${selectedEdge.fromNodeId}:${selectedEdge.toNodeId}` : null
-                  }
-                  focusIds={new Set(focusItems.map(item => item.nodeId))}
-                  breakpoints={breakpoints}
-                  generatedAt={view.generatedAt}
-                  viewportKey={inspectorOpen}
-                  activityByNode={activityByNode}
-                  streamingNodeId={streamNodeId}
-                  // L1 隐藏边中点胶囊与右上边清单，减少首屏噪音；L2/L3 显性化交接入口。
-                  showHandoffCapsule={effectiveMode !== 'simple'}
-                  onSelectNode={id => {
-                    selectNode(id);
-                  }}
-                  onSelectEdge={edge => {
-                    setSelectedId(edge.toNodeId);
-                    setSelectedEdge(edge);
-                    setSelectedRevisionEdge(null);
-                    setInspectorOpen(true);
-                  }}
-                  onSelectRevisionEdge={revision => {
-                    // 反思回边没有 from/to 节点字段：定位到写节点（target）并单独展示这条回边的真实计数。
-                    setSelectedRevisionEdge(revision);
-                    setSelectedEdge(null);
-                    setSelectedId(revision?.targetNodeId ?? null);
-                    setInspectorOpen(true);
-                  }}
-                  onOpenHandoff={(edge, trigger) => {
-                    // 记录触发按钮：关闭抽屉后据此归还键盘焦点。
-                    handoffTriggerRef.current = trigger ?? null;
-                    setHandoffEdge({
-                      fromNodeId: edge.fromNodeId,
-                      toNodeId: edge.toNodeId
-                    });
-                  }}
-                />
-              </ErrorBoundary>
+        <SplitPane
+          storageKey="wb.ui.split.runInspector"
+          defaultSizes={[66, 34]}
+          minSizes={[45, 22]}
+          rightVisible={Boolean(inspectorOpen && node && inlineInspector)}
+          ariaLabel={t('run.splitInspector')}
+          testId="run-inspector-split"
+          left={
+            <Box
+              sx={{
+                height: '100%',
+                width: '100%',
+                minWidth: 0,
+                minHeight: 0,
+                position: 'relative'
+              }}
+            >
+              {tab === 'flow' && (
+                <Box sx={{ height: '100%', position: 'relative' }}>
+                  <ErrorBoundary scope="canvas" resetKeys={[runId, selectedId]}>
+                    <RunFlowGraph
+                      nodes={view.nodes ?? []}
+                      edges={view.edges ?? []}
+                      revisionEdges={view.revisionEdges ?? []}
+                      runId={runId}
+                      selectedId={selectedId}
+                      selectedEdgeId={
+                        selectedEdge ? `${selectedEdge.fromNodeId}:${selectedEdge.toNodeId}` : null
+                      }
+                      focusIds={new Set(focusItems.map(item => item.nodeId))}
+                      breakpoints={breakpoints}
+                      generatedAt={view.generatedAt}
+                      // 开关检查器不再触发 fitView：配合 SplitPane 保持左栏实例稳定，保留用户已调缩放与平移。
+                      viewportKey={runId}
+                      activityByNode={activityByNode}
+                      streamingNodeId={streamNodeId}
+                      // L1 隐藏边中点胶囊与右上边清单，减少首屏噪音；L2/L3 显性化交接入口。
+                      showHandoffCapsule={effectiveMode !== 'simple'}
+                      onSelectNode={id => {
+                        selectNode(id);
+                      }}
+                      onSelectEdge={edge => {
+                        rememberInspectorTrigger();
+                        setSelectedId(edge.toNodeId);
+                        setSelectedEdge(edge);
+                        setSelectedRevisionEdge(null);
+                        setInspectorOpen(true);
+                      }}
+                      onSelectRevisionEdge={revision => {
+                        // 反思回边没有 from/to 节点字段：定位到写节点（target）并单独展示这条回边的真实计数。
+                        rememberInspectorTrigger();
+                        setSelectedRevisionEdge(revision);
+                        setSelectedEdge(null);
+                        setSelectedId(revision?.targetNodeId ?? null);
+                        setInspectorOpen(true);
+                      }}
+                      onOpenHandoff={(edge, trigger) => {
+                        // 记录触发按钮：关闭抽屉后据此归还键盘焦点。
+                        handoffTriggerRef.current = trigger ?? null;
+                        setHandoffEdge({
+                          fromNodeId: edge.fromNodeId,
+                          toNodeId: edge.toNodeId
+                        });
+                      }}
+                    />
+                  </ErrorBoundary>
 
-              {effectiveMode !== 'simple' && (
-                <HandoffEdgePanel
-                  edges={view.edges ?? []}
-                  nodes={view.nodes ?? []}
-                  onOpen={edge =>
-                    setHandoffEdge({ fromNodeId: edge.fromNodeId, toNodeId: edge.toNodeId })
-                  }
-                />
-              )}
+                  {effectiveMode !== 'simple' && (
+                    <HandoffEdgePanel
+                      edges={view.edges ?? []}
+                      nodes={view.nodes ?? []}
+                      onOpen={edge =>
+                        setHandoffEdge({ fromNodeId: edge.fromNodeId, toNodeId: edge.toNodeId })
+                      }
+                    />
+                  )}
 
-              {/* 未交付异常态的原因已由顶部 RunDiagnosticsBanner 展示，画布角不再重复叠一层相同 Alert。 */}
-              {(focusItems.length > 0 ||
-                (Boolean(view.reason) && (workspaceDelivered || !isAbnormal))) && (
-                <Box
-                  sx={{
-                    position: 'absolute',
-                    top: 16,
-                    left: 16,
-                    right: 16,
-                    maxWidth: 620,
-                    zIndex: 2,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 0.75
-                  }}
-                >
-                  {focusItems.map(item => (
+                  {/* 未交付异常态的原因已由顶部 RunDiagnosticsBanner 展示，画布角不再重复叠一层相同 Alert。 */}
+                  {(focusItems.length > 0 ||
+                    (Boolean(view.reason) && (workspaceDelivered || !isAbnormal))) && (
                     <Box
-                      key={`${item.nodeId}:${item.activityId}`}
                       sx={{
-                        px: 1.5,
-                        py: 0.9,
-                        borderRadius: 2.5,
-                        bgcolor: 'rgba(232,240,254,.94)',
-                        border: '1px solid #D2E3FC',
-                        color: '#1967D2',
-                        fontSize: 12
+                        position: 'absolute',
+                        top: 16,
+                        left: 16,
+                        right: 16,
+                        maxWidth: 620,
+                        zIndex: 2,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 0.75
                       }}
                     >
-                      {t('run.currentAction')} · {item.nodeLabel || t('run.node')} ·{' '}
-                      {item.activityKind}
-                      {item.activityLabel ? ` · ${item.activityLabel}` : ''}
+                      {focusItems.map(item => (
+                        <Box
+                          key={`${item.nodeId}:${item.activityId}`}
+                          sx={{
+                            px: 1.5,
+                            py: 0.9,
+                            borderRadius: 2.5,
+                            bgcolor: 'rgba(232,240,254,.94)',
+                            border: '1px solid #D2E3FC',
+                            color: '#1967D2',
+                            fontSize: 12
+                          }}
+                        >
+                          {t('run.currentAction')} · {item.nodeLabel || t('run.node')} ·{' '}
+                          {item.activityKind}
+                          {item.activityLabel ? ` · ${item.activityLabel}` : ''}
+                        </Box>
+                      ))}
+                      {view.reason &&
+                        (workspaceDelivered ? (
+                          <Alert severity="success" sx={{ py: 0.25 }}>
+                            {t('run.deliveredNotice', {
+                              status: statusLabel(view.runStatus, locale)
+                            })}
+                          </Alert>
+                        ) : !isAbnormal ? (
+                          <Alert severity="warning" sx={{ py: 0.25 }}>
+                            {view.reason}
+                          </Alert>
+                        ) : null)}
                     </Box>
-                  ))}
-                  {view.reason &&
-                    (workspaceDelivered ? (
-                      <Alert severity="success" sx={{ py: 0.25 }}>
-                        {t('run.deliveredNotice', {
-                          status: statusLabel(view.runStatus, locale)
-                        })}
-                      </Alert>
-                    ) : !isAbnormal ? (
-                      <Alert severity="warning" sx={{ py: 0.25 }}>
-                        {view.reason}
-                      </Alert>
-                    ) : null)}
+                  )}
+
+                  {blocking.length > 0 && (
+                    <Stack
+                      spacing={0.75}
+                      sx={{
+                        position: 'absolute',
+                        bottom: 14,
+                        left: 16,
+                        right: 16,
+                        maxWidth: 680,
+                        zIndex: 2
+                      }}
+                    >
+                      {blocking.map((item, index) => (
+                        <Alert
+                          key={`${item.code}:${index}`}
+                          severity="warning"
+                          sx={{ boxShadow: '0 2px 10px rgba(60,64,67,.12)' }}
+                        >
+                          <Typography variant="body2" sx={{ fontWeight: 500 }}>
+                            {translate(locale, `run.blocking.${item.code}`) ===
+                            `run.blocking.${item.code}`
+                              ? item.code
+                              : t(`run.blocking.${item.code}`)}
+                            {item.nodeId
+                              ? ` · ${nodeTitle(
+                                  view.nodes?.find(n => n.id === item.nodeId),
+                                  '',
+                                  locale
+                                )}`
+                              : ''}
+                          </Typography>
+                          <Typography variant="caption">{item.message}</Typography>
+                        </Alert>
+                      ))}
+                    </Stack>
+                  )}
                 </Box>
               )}
 
-              {blocking.length > 0 && (
-                <Stack
-                  spacing={0.75}
-                  sx={{
-                    position: 'absolute',
-                    bottom: 14,
-                    left: 16,
-                    right: 16,
-                    maxWidth: 680,
-                    zIndex: 2
-                  }}
-                >
-                  {blocking.map((item, index) => (
-                    <Alert
-                      key={`${item.code}:${index}`}
-                      severity="warning"
-                      sx={{ boxShadow: '0 2px 10px rgba(60,64,67,.12)' }}
-                    >
-                      <Typography variant="body2" sx={{ fontWeight: 500 }}>
-                        {translate(locale, `run.blocking.${item.code}`) ===
-                        `run.blocking.${item.code}`
-                          ? item.code
-                          : t(`run.blocking.${item.code}`)}
-                        {item.nodeId
-                          ? ` · ${nodeTitle(
-                              view.nodes?.find(n => n.id === item.nodeId),
-                              '',
-                              locale
-                            )}`
-                          : ''}
-                      </Typography>
-                      <Typography variant="caption">{item.message}</Typography>
-                    </Alert>
-                  ))}
-                </Stack>
-              )}
-            </Box>
-          )}
-
-          {tab === 'replay' && (
-            <RunReplayPanel
-              view={view}
-              detail={detail}
-              events={eventsQuery.data ?? []}
-              eventsLoading={eventsQuery.isLoading}
-              eventNames={Object.fromEntries(
-                [
-                  'TASK_CREATED',
-                  'PLAN_APPROVED',
-                  'RUN_STARTED',
-                  'DELEGATED',
-                  'AGENT_STARTED',
-                  'NODE_RETRY_SCHEDULED',
-                  'MODEL_STARTED',
-                  'MODEL_FINISHED',
-                  'TOOL_STARTED',
-                  'TOOL_FINISHED',
-                  'TOOL_REJECTED',
-                  'HANDOFF',
-                  'HANDOFF_ACCEPTED',
-                  'CHECK_STARTED',
-                  'CHECK_FINISHED',
-                  'CHECKPOINT_SAVED',
-                  'CHECKPOINT_SKIPPED',
-                  'RUN_COMPLETED',
-                  'CANCEL_REQUESTED',
-                  'PAUSE_REQUESTED',
-                  'PAUSED',
-                  'RESUMED',
-                  'CANCELLED',
-                  'FAILED',
-                  'LIMITED',
-                  'INTERRUPTED',
-                  'SUPPLEMENT_REQUESTED',
-                  'SUPPLEMENT_APPLIED',
-                  'SUPPLEMENT_REJECTED',
-                  'CONTINUED_AFTER_SUPPLEMENT',
-                  'RECOVERY_STARTED',
-                  'MEMORY_LOADED',
-                  'TEST_STARTED',
-                  'TEST_FINISHED',
-                  'BLOCKED'
-                ].map(code => [code, eventNameLabel(code, locale)])
-              )}
-              onLocate={nodeId => selectNode(nodeId, { switchToFlow: true })}
-            />
-          )}
-
-          {tab === 'output' && (
-            <RunOutputsPanel
-              detail={detail}
-              view={view}
-              runId={runId}
-              taskId={taskId}
-              roundIndex={currentRound?.roundIndex ?? 1}
-              workspaceId={detail?.task?.WORKSPACE_ID}
-              onIterateStarted={created => {
-                queryClient.invalidateQueries({ queryKey: ['task-runs', taskId] });
-                queryClient.invalidateQueries({ queryKey: ['tasks'] });
-                navigate(`/runs/${created.runId}`);
-              }}
-            />
-          )}
-
-          {tab === 'timeline' && (
-            <Box sx={{ p: 2, overflow: 'auto', height: '100%' }}>
-              <Stack spacing={2}>
-                <ExecutionTimelinePanel
-                  runId={runId}
-                  onOpenNode={id => selectNode(id, { switchToFlow: true })}
+              {tab === 'replay' && (
+                <RunReplayPanel
+                  view={view}
+                  detail={detail}
+                  events={eventsQuery.data ?? []}
+                  eventsLoading={eventsQuery.isLoading}
+                  eventNames={Object.fromEntries(
+                    [
+                      'TASK_CREATED',
+                      'PLAN_APPROVED',
+                      'RUN_STARTED',
+                      'DELEGATED',
+                      'AGENT_STARTED',
+                      'NODE_RETRY_SCHEDULED',
+                      'MODEL_STARTED',
+                      'MODEL_FINISHED',
+                      'TOOL_STARTED',
+                      'TOOL_FINISHED',
+                      'TOOL_REJECTED',
+                      'HANDOFF',
+                      'HANDOFF_ACCEPTED',
+                      'CHECK_STARTED',
+                      'CHECK_FINISHED',
+                      'CHECKPOINT_SAVED',
+                      'CHECKPOINT_SKIPPED',
+                      'RUN_COMPLETED',
+                      'CANCEL_REQUESTED',
+                      'PAUSE_REQUESTED',
+                      'PAUSED',
+                      'RESUMED',
+                      'CANCELLED',
+                      'FAILED',
+                      'LIMITED',
+                      'INTERRUPTED',
+                      'SUPPLEMENT_REQUESTED',
+                      'SUPPLEMENT_APPLIED',
+                      'SUPPLEMENT_REJECTED',
+                      'CONTINUED_AFTER_SUPPLEMENT',
+                      'RECOVERY_STARTED',
+                      'MEMORY_LOADED',
+                      'TEST_STARTED',
+                      'TEST_FINISHED',
+                      'BLOCKED'
+                    ].map(code => [code, eventNameLabel(code, locale)])
+                  )}
+                  onLocate={nodeId => selectNode(nodeId, { switchToFlow: true })}
                 />
-                <CheckpointTimeTravelPanel runId={runId} onForked={id => navigate(`/runs/${id}`)} />
-              </Stack>
+              )}
+
+              {tab === 'output' && (
+                <RunOutputsPanel
+                  detail={detail}
+                  view={view}
+                  runId={runId}
+                  taskId={taskId}
+                  roundIndex={currentRound?.roundIndex ?? 1}
+                  workspaceId={detail?.task?.WORKSPACE_ID}
+                  onIterateStarted={created => {
+                    queryClient.invalidateQueries({ queryKey: ['task-runs', taskId] });
+                    queryClient.invalidateQueries({ queryKey: ['tasks'] });
+                    navigate(`/runs/${created.runId}`);
+                  }}
+                />
+              )}
+
+              {tab === 'timeline' && (
+                <Box sx={{ p: 2, overflow: 'auto', height: '100%' }}>
+                  <Stack spacing={2}>
+                    <ExecutionTimelinePanel
+                      runId={runId}
+                      onOpenNode={id => selectNode(id, { switchToFlow: true })}
+                    />
+                    <CheckpointTimeTravelPanel
+                      runId={runId}
+                      onForked={id => navigate(`/runs/${id}`)}
+                    />
+                  </Stack>
+                </Box>
+              )}
+
+              {tab === 'compare' && (
+                <Box sx={{ p: 2, overflow: 'auto', height: '100%' }}>
+                  <RunCompareDiffView
+                    runId={runId}
+                    candidates={compareCandidates}
+                    initialOtherRunId={compareTargetRunId || undefined}
+                    onOpenRun={id => navigate(`/runs/${id}`)}
+                  />
+                </Box>
+              )}
+
+              {tab === 'list' && (
+                <RunListView
+                  detail={detail}
+                  view={view}
+                  onAction={handleAction}
+                  onSelectNode={id => selectNode(id, { switchToFlow: true })}
+                  onRecover={id =>
+                    handleAction({ actionCode: 'RECOVER', checkpointId: id, enabled: true })
+                  }
+                  onSwitchRun={id => navigate(`/runs/${id}`)}
+                  onSubmitSupplement={submitSupplement}
+                  onArchiveTask={archiveTask}
+                />
+              )}
             </Box>
-          )}
-
-          {tab === 'compare' && (
-            <Box sx={{ p: 2, overflow: 'auto', height: '100%' }}>
-              <RunCompareDiffView
-                runId={runId}
-                candidates={compareCandidates}
-                initialOtherRunId={compareTargetRunId || undefined}
-                onOpenRun={id => navigate(`/runs/${id}`)}
-              />
+          }
+          right={
+            <Box
+              sx={{
+                height: '100%',
+                minWidth: 0,
+                overflowY: 'auto',
+                bgcolor: googleTokens.surface
+              }}
+            >
+              {inspector}
             </Box>
-          )}
-
-          {tab === 'list' && (
-            <RunListView
-              detail={detail}
-              view={view}
-              onAction={handleAction}
-              onSelectNode={id => selectNode(id, { switchToFlow: true })}
-              onRecover={id =>
-                handleAction({ actionCode: 'RECOVER', checkpointId: id, enabled: true })
-              }
-              onSwitchRun={id => navigate(`/runs/${id}`)}
-              onSubmitSupplement={submitSupplement}
-              onArchiveTask={archiveTask}
-            />
-          )}
-        </Box>
-
-        {inspectorOpen && node && inlineInspector && (
-          <Box
-            sx={{
-              width: { xs: 340, lg: 440 },
-              flexShrink: 0,
-              height: '100%',
-              borderLeft: `1px solid ${googleTokens.outline}`,
-              bgcolor: '#FFFFFF'
-            }}
-          >
-            {inspector}
-          </Box>
-        )}
+          }
+        />
       </Box>
 
       <Drawer
         anchor="right"
         open={Boolean(inspectorOpen && node && !inlineInspector)}
-        onClose={() => {
-          setInspectorOpen(false);
-          setGlassboxRequest(null);
-        }}
+        onClose={closeInspectorDrawer}
         slotProps={{ paper: { sx: { width: '100%', maxWidth: 440, backgroundImage: 'none' } } }}
       >
         {inspectorOpen && node ? inspector : null}

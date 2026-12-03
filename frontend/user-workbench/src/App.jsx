@@ -3,6 +3,7 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Box, Button, Typography } from '@mui/material';
 import WorkbenchShell from './layout/WorkbenchShell';
 import AuthGate from './features/auth/AuthGate';
+import MotionProvider from './components/MotionProvider';
 import { ToastProvider } from './components/ToastProvider';
 import { useI18n } from './i18n/I18nProvider';
 
@@ -43,31 +44,36 @@ function NotFound() {
 /**
  * 使用 HashRouter：后端未配置 SPA fallback 时，刷新任意深链也不会 404。
  * 路由只负责页面选择，运行与任务状态仍由服务端 API 决定。
+ *
+ * <p>`MotionProvider` 包住整棵树：全仓动效只在 `LazyMotion(domAnimation, strict)` 下用 `m.*` 渲染，
+ * 系统「减少动态效果」由 `MotionConfig reducedMotion="user"` 统一降级。
  */
 export default function App() {
   return (
     <HashRouter>
-      <AuthGate>
-        <ToastProvider>
-          <Routes>
-            <Route element={<WorkbenchShell />}>
-              <Route index element={<HomePage />} />
-              <Route path="runs" element={<RunHistoryPage />} />
-              <Route path="runs/:runId" element={<RunDetailPage />} />
-              <Route path="studio" element={<StudioPage />} />
-              <Route path="agents" element={<AgentsPage />} />
-              <Route path="workspaces" element={<WorkspacesPage />} />
-              <Route path="evaluations" element={<EvaluationsPage />} />
-              <Route path="monitoring" element={<MonitoringPage />} />
-              <Route path="architecture" element={<ArchitecturePage />} />
-              <Route path="settings" element={<SettingsPage />} />
-              <Route path="docs" element={<DocsPage />} />
-              <Route path="workspace" element={<Navigate to="/" replace />} />
-              <Route path="*" element={<NotFound />} />
-            </Route>
-          </Routes>
-        </ToastProvider>
-      </AuthGate>
+      <MotionProvider>
+        <AuthGate>
+          <ToastProvider>
+            <Routes>
+              <Route element={<WorkbenchShell />}>
+                <Route index element={<HomePage />} />
+                <Route path="runs" element={<RunHistoryPage />} />
+                <Route path="runs/:runId" element={<RunDetailPage />} />
+                <Route path="studio" element={<StudioPage />} />
+                <Route path="agents" element={<AgentsPage />} />
+                <Route path="workspaces" element={<WorkspacesPage />} />
+                <Route path="evaluations" element={<EvaluationsPage />} />
+                <Route path="monitoring" element={<MonitoringPage />} />
+                <Route path="architecture" element={<ArchitecturePage />} />
+                <Route path="settings" element={<SettingsPage />} />
+                <Route path="docs" element={<DocsPage />} />
+                <Route path="workspace" element={<Navigate to="/" replace />} />
+                <Route path="*" element={<NotFound />} />
+              </Route>
+            </Routes>
+          </ToastProvider>
+        </AuthGate>
+      </MotionProvider>
     </HashRouter>
   );
 }

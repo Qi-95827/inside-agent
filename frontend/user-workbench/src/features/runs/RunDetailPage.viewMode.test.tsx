@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
@@ -31,7 +32,9 @@ interface MockHandoffDrawerProps {
 
 interface MockFlowGraphProps {
   showHandoffCapsule?: boolean;
+  viewportKey?: unknown;
   onOpenHandoff: (edge: { fromNodeId: string; toNodeId: string }, trigger: Element | null) => void;
+  onSelectNode: (id: string) => void;
 }
 
 interface MockInspectorProps {
@@ -141,22 +144,50 @@ vi.mock('../checkpoints/CheckpointTimeTravelPanel', () => ({ default: () => null
 vi.mock('../checkpoints/RunCompareDiffView', () => ({ default: () => null }));
 vi.mock('./RunReplayPanel', () => ({ default: () => null }));
 
+let flowMountCount = 0;
+let flowFitViewCount = 0;
+
 vi.mock('../workflows/RunFlowGraph', () => ({
-  default: (props: MockFlowGraphProps) => (
-    <div data-testid="run-flow-graph" data-capsule={String(props.showHandoffCapsule)}>
-      {props.showHandoffCapsule && <button type="button" data-testid="capsule-trigger" />}
-      <button
-        type="button"
-        data-testid="open-handoff"
-        onClick={() =>
-          props.onOpenHandoff(
-            { fromNodeId: 'write', toNodeId: 'review' },
-            document.querySelector('[data-testid="capsule-trigger"]')
-          )
-        }
-      />
-    </div>
-  )
+  default: function MockRunFlowGraph(props: MockFlowGraphProps) {
+    // 复现真实 RunFlowGraph 的视口生命周期：挂载或 viewportKey 变化时触发 fitView 重置视口。
+    const [viewport, setViewport] = useState('fit:0,0,1');
+    useEffect(() => {
+      flowMountCount += 1;
+    }, []);
+    useEffect(() => {
+      flowFitViewCount += 1;
+      setViewport('fit:0,0,1');
+    }, [props.viewportKey]);
+    return (
+      <div
+        data-testid="run-flow-graph"
+        data-capsule={String(props.showHandoffCapsule)}
+        data-viewport={viewport}
+      >
+        <button
+          type="button"
+          data-testid="pan-zoom-canvas"
+          onClick={() => setViewport('custom:120,-40,1.5')}
+        />
+        {props.showHandoffCapsule && <button type="button" data-testid="capsule-trigger" />}
+        <button
+          type="button"
+          data-testid="node-trigger"
+          onClick={() => props.onSelectNode('write')}
+        />
+        <button
+          type="button"
+          data-testid="open-handoff"
+          onClick={() =>
+            props.onOpenHandoff(
+              { fromNodeId: 'write', toNodeId: 'review' },
+              document.querySelector('[data-testid="capsule-trigger"]')
+            )
+          }
+        />
+      </div>
+    );
+  }
 }));
 
 vi.mock('./NodeInspector', () => ({
@@ -257,6 +288,8 @@ describe('RunDetailPage 三档视角状态机', () => {
   beforeEach(() => {
     setModuleLocale('zh-CN');
     window.localStorage.clear();
+    flowMountCount = 0;
+    flowFitViewCount = 0;
     mockedUseAuth.mockReturnValue({ user: { role: 'USER' } });
     useRunExecution.mockReturnValue(executionState());
     useRunEvents.mockReturnValue({ data: [], isLoading: false });
@@ -493,5 +526,91 @@ describe('RunDetailPage 三档视角状态机', () => {
     fireEvent.click(screen.getByTestId('mode-debug'));
     await waitFor(() => expect(screen.getByTestId('header-mode')).toHaveTextContent('debug'));
     expect(screen.getByTestId('node-inspector')).toHaveAttribute('data-has-toggle', 'true');
+  });
+
+  it('≥1024px 时真实挂载 SplitPane 内联检查器，右侧可拖拽', async () => {
+    (
+      globalThis as unknown as { __wbMedia: { set: (q: string, v: boolean) => void } }
+    ).__wbMedia.set('(min-width:1024px)', true);
+    renderPage('/runs/r1');
+    fireEvent.click(await screen.findByTestId('node-trigger'));
+
+    const split = await screen.findByTestId('run-inspector-split');
+    expect(split).toHaveAttribute('data-split-mode', 'split');
+    expect(screen.getByRole('separator', { name: '调整流程画布与检查器宽度' })).toBeInTheDocument();
+    expect(screen.getByTestId('node-inspector')).toBeInTheDocument();
+  });
+
+  it('≥1024px 调整画布视口后反复开关右侧检查器，画布不重挂载且视口缩放平移保持不变', async () => {
+    (
+      globalThis as unknown as { __wbMedia: { set: (q: string, v: boolean) => void } }
+    ).__wbMedia.set('(min-width:1024px)', true);
+    renderPage('/runs/r1');
+    const graph = await screen.findByTestId('run-flow-graph');
+    expect(flowMountCount).toBe(1);
+    const fitsAfterMount = flowFitViewCount;
+
+    // 模拟用户缩放并平移画布。
+    fireEvent.click(screen.getByTestId('pan-zoom-canvas'));
+    expect(graph).toHaveAttribute('data-viewport', 'custom:120,-40,1.5');
+
+    // 打开右侧检查器（single → split）：画布实例不变、不重新 fitView、自定义视口完整保留。
+    fireEvent.click(screen.getByTestId('node-trigger'));
+    await waitFor(() =>
+      expect(screen.getByTestId('run-inspector-split')).toHaveAttribute('data-split-mode', 'split')
+    );
+    expect(flowMountCount).toBe(1);
+    expect(flowFitViewCount).toBe(fitsAfterMount);
+    expect(screen.getByTestId('run-flow-graph')).toBe(graph);
+    expect(graph).toHaveAttribute('data-viewport', 'custom:120,-40,1.5');
+
+    // 关闭右侧检查器（split → single）：画布仍为同一实例且视口不变。
+    fireEvent.click(screen.getByTestId('inspector-close'));
+    await waitFor(() =>
+      expect(screen.getByTestId('run-inspector-split')).toHaveAttribute('data-split-mode', 'single')
+    );
+    expect(flowMountCount).toBe(1);
+    expect(flowFitViewCount).toBe(fitsAfterMount);
+    expect(screen.getByTestId('run-flow-graph')).toBe(graph);
+    expect(graph).toHaveAttribute('data-viewport', 'custom:120,-40,1.5');
+  });
+
+  it('<1024px 保持 Drawer 抽屉，从检查器内关闭按钮关闭后把焦点还给触发元素', async () => {
+    renderPage('/runs/r1');
+    const trigger = await screen.findByTestId('node-trigger');
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    expect(await screen.findByTestId('node-inspector')).toBeInTheDocument();
+    // 窄屏下内联分屏退化为单栏，检查器不在里侧。
+    expect(screen.getByTestId('run-inspector-split')).toHaveAttribute('data-split-mode', 'single');
+    expect(screen.queryByRole('separator')).toBeNull();
+
+    // 显式把焦点移到抽屉内的关闭按钮，验证关闭后确实由代码归还回原触发元素。
+    const closeButton = screen.getByTestId('inspector-close');
+    closeButton.focus();
+    expect(closeButton).toHaveFocus();
+
+    fireEvent.click(closeButton);
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('<1024px 触发元素卸载后关闭检查器抽屉，焦点回退到稳定画布容器', async () => {
+    renderPage('/runs/r1');
+    // L1 模式下由顶部简洁摘要条里的步骤按钮触发打开检查器抽屉。
+    const summaryStep = await screen.findByRole('button', { name: '1. 修改' });
+    summaryStep.focus();
+    fireEvent.click(summaryStep);
+    expect(await screen.findByTestId('node-inspector')).toBeInTheDocument();
+
+    // 切到 L2 卸载简洁摘要条（原触发元素脱离 DOM）。
+    fireEvent.click(screen.getByTestId('mode-inspect'));
+    await waitFor(() => expect(screen.getByTestId('header-mode')).toHaveTextContent('inspect'));
+    expect(screen.queryByTestId('run-simple-summary')).not.toBeInTheDocument();
+
+    const closeButton = screen.getByTestId('inspector-close');
+    closeButton.focus();
+    fireEvent.click(closeButton);
+    await waitFor(() => expect(screen.getByTestId('run-canvas')).toHaveFocus());
   });
 });

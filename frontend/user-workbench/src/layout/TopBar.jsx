@@ -16,6 +16,7 @@ import {
 import MenuRounded from '@mui/icons-material/MenuRounded';
 import HelpOutlineRounded from '@mui/icons-material/HelpOutlineRounded';
 import NotificationsNoneRounded from '@mui/icons-material/NotificationsNoneRounded';
+import SearchRounded from '@mui/icons-material/SearchRounded';
 import LogoutRounded from '@mui/icons-material/LogoutRounded';
 import SettingsOutlined from '@mui/icons-material/SettingsOutlined';
 import FactCheckOutlined from '@mui/icons-material/FactCheckOutlined';
@@ -33,6 +34,10 @@ import { splitAttentionTasks } from './attentionTasks';
 import { timeAgo } from '../utils/format';
 
 const NOTIFICATION_POLL_MS = 60_000;
+
+/** 快捷键提示的平台判定：只影响展示文案，不改变实际按键绑定。 */
+const isMacPlatform =
+  typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform || '');
 
 /** 查询未就绪或失败时的空清单：红点与列表都按“无待处理”处理，不制造假告警。 */
 const EMPTY_ATTENTION = {
@@ -145,7 +150,7 @@ function AttentionMenuItem({ task, locale, label, onOpen }) {
   );
 }
 
-export default function TopBar({ onOpenNav }) {
+export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, logout, loggingOut } = useAuth();
@@ -200,6 +205,50 @@ export default function TopBar({ onOpenNav }) {
       <Box sx={{ flex: 1, minWidth: 0, pl: { xs: 0, md: 1 } }}>
         <Breadcrumb trail={trail} />
       </Box>
+
+      {/*
+        轻量搜索入口：只有壳层传入回调时才渲染，未接线时不影响既有顶栏断言。
+        快捷键提示按平台显示 Ctrl+K / ⌘K，颜色全部走主题语义令牌。
+      */}
+      {onOpenCommandPalette && (
+        <Tooltip title={t('commandPalette.open')}>
+          <ButtonBase
+            onClick={onOpenCommandPalette}
+            aria-label={t('commandPalette.open')}
+            data-testid="topbar-command-trigger"
+            sx={{
+              height: 32,
+              px: 1.25,
+              gap: 0.75,
+              borderRadius: 9999,
+              border: `1px solid ${googleTokens.outline}`,
+              color: 'text.secondary',
+              display: { xs: 'none', sm: 'inline-flex' },
+              maxWidth: 280,
+              '&:hover': { bgcolor: 'action.hover' }
+            }}
+          >
+            <SearchRounded sx={{ fontSize: 16 }} />
+            <Typography noWrap sx={{ fontSize: 12.5 }}>
+              {t('commandPalette.searchPlaceholder')}
+            </Typography>
+            <Box
+              component="span"
+              sx={{
+                flexShrink: 0,
+                px: 0.5,
+                borderRadius: 1,
+                border: '1px solid',
+                borderColor: 'divider',
+                fontSize: 11,
+                lineHeight: 1.6
+              }}
+            >
+              {t(isMacPlatform ? 'commandPalette.shortcutMac' : 'commandPalette.shortcut')}
+            </Box>
+          </ButtonBase>
+        </Tooltip>
+      )}
 
       {page?.status && <StatusChip value={page.status} />}
 

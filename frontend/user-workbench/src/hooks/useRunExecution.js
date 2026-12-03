@@ -50,7 +50,21 @@ const RUN_TERMINAL_EVENTS = new Set([
   'BLOCKED'
 ]);
 
-const EMPTY_LIVE = { content: '', reasoning: '', gate: null };
+const EMPTY_LIVE = {
+  content: '',
+  reasoning: '',
+  gate: null,
+  /** 本节点当前实时桶的序号：同一节点相邻两轮模型调用必须拿到不同值。 */
+  bucketId: 0,
+  /** 首次收到思考增量的时刻；断线或未拿到轮次边界时为 null。 */
+  reasoningStartedAt: null,
+  /** 首次收到正文增量的时刻；思考尚未开始时为 null。 */
+  reasoningEndedAt: null,
+  /** 实时缓冲是否曾经超过上限（超限后只保留末尾，标记必须一路保留）。 */
+  reasoningTruncated: false,
+  /** 观察计时是否仍然成立；断线重连后为 false，直到新的 MODEL_STARTED。 */
+  timingValid: true
+};
 
 /**
  * 运行级 SSE：优先实时事件；连续三次连接失败后静默关闭，由 1.8s 轮询兜底。
@@ -69,38 +83,110 @@ export function useRunStream(runId, live) {
   const [connected, setConnected] = useState(false);
   const [streamsByNode, setStreamsByNode] = useState({});
   const [streamNodeId, setStreamNodeId] = useState(null);
+  // 桶序号与「节点 → 当前桶」映射只增不减，用于给同一节点的每一轮模型调用分配稳定 ID。
+  const bucketSeqRef = useRef(0);
+  const bucketByNodeRef = useRef(new Map());
+  // 连接是否发生过中断 + 断线后已明确收到 MODEL_STARTED 的节点集合 + 失去连续性证据的旧桶集合：
+  // ① 断线期间可能漏掉轮次边界，按节点追踪恢复资格，避免节点 A 收到 MODEL_STARTED 时误放行并行节点 B；
+  // ② 对断线前已存在的桶记为 stale：重连后若未收到 MODEL_STARTED 就直接收到新增量，
+  //    立即切入全新 bucketId 的独立桶（不把新增量拼进旧正文，且让折叠组件复位回 auto），
+  //    同时仍保持 timingValid=false 直到明确收到该节点的 MODEL_STARTED。
+  const interruptedRef = useRef(false);
+  const resumedNodesRef = useRef(new Set());
+  const staleBucketsRef = useRef(new Set());
+
+  const isTimingAllowed = nodeId => !interruptedRef.current || resumedNodesRef.current.has(nodeId);
+
+  /** 取（或分配）该节点当前轮的桶序号；事件回调里调用，不在 setState 更新器中做副作用。 */
+  const ensureBucketId = (nodeId, forceNew = false) => {
+    const known = bucketByNodeRef.current.get(nodeId);
+    if (!forceNew && known != null) return known;
+    bucketSeqRef.current += 1;
+    bucketByNodeRef.current.set(nodeId, bucketSeqRef.current);
+    return bucketSeqRef.current;
+  };
 
   const applyDelta = (nodeId, channel, text) => {
     if (!nodeId || !text) return;
+    const replaceStale = staleBucketsRef.current.delete(nodeId);
+    const bucketId = ensureBucketId(nodeId, replaceStale);
+    const now = Date.now();
+    const timingAllowed = isTimingAllowed(nodeId);
     setStreamNodeId(nodeId);
     setStreamsByNode(previous => {
-      const current = previous[nodeId] ?? EMPTY_LIVE;
+      const current =
+        replaceStale || !previous[nodeId]
+          ? {
+              ...EMPTY_LIVE,
+              bucketId,
+              timingValid: timingAllowed
+            }
+          : previous[nodeId];
       const merged = (current[channel] ?? '') + text;
-      return {
-        ...previous,
-        [nodeId]: {
-          ...current,
-          [channel]: merged.slice(-LIVE_BUFFER_LIMIT)
+      const next = { ...current, bucketId: replaceStale ? bucketId : current.bucketId || bucketId };
+      if (channel === 'reasoning') {
+        next.reasoning = merged.slice(-LIVE_BUFFER_LIMIT);
+        if (merged.length > LIVE_BUFFER_LIMIT) next.reasoningTruncated = true;
+        // 只有「计时仍然成立且尚未开始」时才记录起点；断线后重连绝不再补记。
+        if (next.timingValid && next.reasoningStartedAt == null) next.reasoningStartedAt = now;
+      } else {
+        next.content = merged.slice(-LIVE_BUFFER_LIMIT);
+        if (next.timingValid && next.reasoningStartedAt != null && next.reasoningEndedAt == null) {
+          next.reasoningEndedAt = now;
         }
-      };
+      }
+      return { ...previous, [nodeId]: next };
     });
   };
 
   const applyGate = (nodeId, gate, tool) => {
     if (!nodeId) return;
+    const bucketId = ensureBucketId(nodeId);
+    const timingAllowed = isTimingAllowed(nodeId);
     setStreamNodeId(nodeId);
     setStreamsByNode(previous => ({
       ...previous,
-      [nodeId]: { ...(previous[nodeId] ?? EMPTY_LIVE), gate: { ...gate, tool } }
+      [nodeId]: {
+        ...(previous[nodeId] ?? { ...EMPTY_LIVE, bucketId, timingValid: timingAllowed }),
+        bucketId: previous[nodeId]?.bucketId || bucketId,
+        gate: { ...gate, tool }
+      }
     }));
   };
 
   /** 新一轮模型调用开始：丢掉该节点的上一轮正文，避免 T1 的尾巴混进 T2。 */
   const clearNode = nodeId => {
+    bucketByNodeRef.current.delete(nodeId);
+    staleBucketsRef.current.delete(nodeId);
     setStreamsByNode(previous => {
       if (!previous[nodeId]) return previous;
       const next = { ...previous };
       delete next[nodeId];
+      return next;
+    });
+  };
+
+  /** 断线：立刻作废所有在途桶的观察计时，并在事件边界统一把在途节点标为失去连续性。 */
+  const stopTiming = () => {
+    interruptedRef.current = true;
+    resumedNodesRef.current.clear();
+    // 所有写入 streamsByNode 的入口都会先调用 ensureBucketId 注册进 bucketByNodeRef；
+    // 标记写入必须集中在事件边界，状态更新器只纯计算下一状态，避免并发重放或 StrictMode 重新加回标记。
+    for (const nodeId of bucketByNodeRef.current.keys()) {
+      staleBucketsRef.current.add(nodeId);
+    }
+    setStreamsByNode(previous => {
+      const entries = Object.entries(previous);
+      if (entries.length === 0) return previous;
+      const next = {};
+      for (const [nodeId, bucket] of entries) {
+        next[nodeId] = {
+          ...bucket,
+          reasoningStartedAt: null,
+          reasoningEndedAt: null,
+          timingValid: false
+        };
+      }
       return next;
     });
   };
@@ -139,8 +225,17 @@ export function useRunStream(runId, live) {
           event?.nodeId &&
           ['MODEL_STARTED', 'MODEL_FINISHED', 'HANDOFF', 'HANDOFF_ACCEPTED'].includes(event?.type)
         ) {
+          // 服务端明确为该节点开启新一轮：只恢复该节点自身的计时资格，不放行未见边界的并行节点。
+          if (event.type === 'MODEL_STARTED' && interruptedRef.current) {
+            resumedNodesRef.current.add(event.nodeId);
+          }
           clearNode(event.nodeId);
-        } else if (RUN_TERMINAL_EVENTS.has(event?.type)) setStreamsByNode({});
+        } else if (RUN_TERMINAL_EVENTS.has(event?.type)) {
+          bucketByNodeRef.current.clear();
+          resumedNodesRef.current.clear();
+          staleBucketsRef.current.clear();
+          setStreamsByNode({});
+        }
       } catch {
         // 事件正文异常不应影响缓存失效；实时缓冲由后续帧自行修正。
       }
@@ -188,6 +283,8 @@ export function useRunStream(runId, live) {
       source.onerror = () => {
         source?.close();
         setConnected(false);
+        // 断线可能漏掉 MODEL_STARTED / MODEL_FINISHED：立即停计，绝不跨轮累加观察时长。
+        stopTiming();
         failures += 1;
         if (!closed && failures < 3) retryTimer = setTimeout(connect, 800 * failures);
       };
@@ -200,12 +297,19 @@ export function useRunStream(runId, live) {
       source?.close();
       setConnected(false);
     };
+    // 事件处理器只读取 runId/live 与稳定的 setState，重建连接不应随每次渲染发生。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId, live, queryClient]);
 
   // 切换运行时必须清空：上一个运行的实时正文不能出现在新运行的节点抽屉里。
   useEffect(() => {
     setStreamsByNode({});
     setStreamNodeId(null);
+    bucketByNodeRef.current.clear();
+    bucketSeqRef.current = 0;
+    interruptedRef.current = false;
+    resumedNodesRef.current.clear();
+    staleBucketsRef.current.clear();
   }, [runId]);
 
   const active = streamNodeId ? streamsByNode[streamNodeId] : null;

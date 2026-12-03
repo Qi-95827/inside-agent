@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react';
-import { Box, Chip, Collapse, Stack, Typography } from '@mui/material';
-import ExpandMoreRounded from '@mui/icons-material/ExpandMoreRounded';
-import ExpandLessRounded from '@mui/icons-material/ExpandLessRounded';
+import { useEffect, useMemo, useState } from 'react';
+import { Box, Chip, Stack, Typography } from '@mui/material';
 import PsychologyOutlined from '@mui/icons-material/PsychologyOutlined';
 import BuildOutlined from '@mui/icons-material/BuildOutlined';
 import GatePipeline, { defaultGateIndex } from './GatePipeline';
 import EmptyState from '../../../components/EmptyState';
+import MarkdownView from '../../../components/MarkdownView';
+import ReasoningCollapsible from '../../../components/ReasoningCollapsible';
 import { Readout } from '../../../components/WorkbenchDialog';
 import { duration } from '../../../utils/format';
 import { googleTokens } from '../../../theme/googleTheme';
@@ -74,7 +74,7 @@ function ToolCallBlock({ call }) {
         p: 1.25,
         borderRadius: 2.5,
         border: `1px solid ${googleTokens.outline}`,
-        bgcolor: '#FFFFFF'
+        bgcolor: 'background.paper'
       }}
     >
       <Stack
@@ -82,7 +82,7 @@ function ToolCallBlock({ call }) {
         spacing={0.75}
         sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 0.75 }}
       >
-        <BuildOutlined sx={{ fontSize: 15, color: '#5F6368' }} />
+        <BuildOutlined sx={{ fontSize: 15, color: 'text.secondary' }} />
         <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{call.name}</Typography>
         {call.version != null && (
           <Chip size="small" label={`v${call.version}`} sx={{ height: 19, fontSize: 10.5 }} />
@@ -124,7 +124,6 @@ function TurnCard({ turn }) {
   const payload = turn.model?.payload;
   const reasoning = payload?.reasoningContent ?? '';
   const content = payload?.responseContent ?? '';
-  const [reasoningOpen, setReasoningOpen] = useState(false);
 
   return (
     <Box
@@ -140,8 +139,8 @@ function TurnCard({ turn }) {
             borderRadius: '50%',
             display: 'grid',
             placeItems: 'center',
-            bgcolor: '#E8F0FE',
-            color: '#1967D2',
+            bgcolor: 'action.selected',
+            color: 'primary.main',
             fontSize: 12.5,
             fontWeight: 700
           }}
@@ -153,7 +152,7 @@ function TurnCard({ turn }) {
 
       <Stack spacing={1} sx={{ flex: 1, minWidth: 0, pb: 1.5 }}>
         <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-          <PsychologyOutlined sx={{ fontSize: 16, color: '#5F6368' }} />
+          <PsychologyOutlined sx={{ fontSize: 16, color: 'text.secondary' }} />
           <Typography sx={{ fontSize: 13.5, fontWeight: 600 }}>
             {turn.model?.name || t('swimlane.noModel')}
           </Typography>
@@ -173,60 +172,35 @@ function TurnCard({ turn }) {
             <Chip
               size="small"
               label={t('swimlane.streamed')}
-              sx={{ height: 19, fontSize: 10.5, bgcolor: '#E6F4EA', color: '#137333' }}
+              sx={{
+                height: 19,
+                fontSize: 10.5,
+                bgcolor: googleTokens.successBg,
+                color: googleTokens.successFg
+              }}
             />
           )}
         </Stack>
 
         {reasoning && (
-          <Box>
-            <Box
-              component="button"
-              type="button"
-              onClick={() => setReasoningOpen(value => !value)}
-              data-testid="swimlane-reasoning-toggle"
-              sx={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 0.4,
-                border: 'none',
-                background: 'none',
-                p: 0,
-                cursor: 'pointer',
-                color: '#5F6368',
-                font: 'inherit'
-              }}
-            >
-              {reasoningOpen ? (
-                <ExpandLessRounded sx={{ fontSize: 16 }} />
-              ) : (
-                <ExpandMoreRounded sx={{ fontSize: 16 }} />
-              )}
-              <Typography variant="caption" sx={{ fontWeight: 600 }}>
-                {t('swimlane.reasoning', { count: reasoning.length })}
-              </Typography>
-            </Box>
-            {/* 默认折叠且不挂载：长思考链常常上万字，折叠时保留 DOM 只会拖慢抽屉打开。 */}
-            <Collapse in={reasoningOpen} unmountOnExit>
-              <Box
-                sx={{
-                  mt: 0.5,
-                  p: 1,
-                  borderRadius: 2,
-                  bgcolor: '#F7F4FD',
-                  border: '1px dashed #D9CCF5',
-                  whiteSpace: 'pre-wrap',
-                  fontSize: 12,
-                  lineHeight: 1.65,
-                  color: '#4A3B6B',
-                  maxHeight: 220,
-                  overflowY: 'auto'
-                }}
-              >
-                {reasoning}
-              </Box>
-            </Collapse>
-          </Box>
+          <ReasoningCollapsible
+            reasoning={reasoning}
+            label={t('swimlane.reasoning', { count: reasoning.length })}
+            toggleTestId="swimlane-reasoning-toggle"
+            panelTestId="swimlane-reasoning"
+          />
+        )}
+
+        {payload?.truncated === true && (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            data-testid="swimlane-payload-truncated"
+            sx={{ display: 'block' }}
+          >
+            {/* 只陈述「整份模型调用载荷」存在截断，独立于思考链呈现，绝不归因于思考链专属截断。 */}
+            {t('swimlane.payloadTruncated')}
+          </Typography>
         )}
 
         {(content || turn.model?.errorMessage) && (
@@ -251,10 +225,26 @@ function TurnCard({ turn }) {
  */
 function LiveStreamBlock({ liveStream }) {
   const { t } = useI18n();
-  const [reasoningOpen, setReasoningOpen] = useState(false);
   const content = liveStream?.content ?? '';
   const reasoning = liveStream?.reasoning ?? '';
   const gate = liveStream?.gate ?? null;
+  // 观察计时：只有「本轮确实观测到起点、且没有经历断线失步」时才展示；否则一个字都不显示。
+  const reasoningStartedAt = liveStream?.reasoningStartedAt ?? null;
+  const reasoningEndedAt = liveStream?.reasoningEndedAt ?? null;
+  const timingLive = reasoningStartedAt != null && reasoningEndedAt == null;
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!timingLive) return undefined;
+    // 思考进行中每 500ms 刷新一次读数：频率足够低，不会和 SSE 正文竞争主线程。
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [timingLive]);
+
+  const observedSeconds =
+    reasoningStartedAt == null
+      ? null
+      : Math.max(0, Math.round(((reasoningEndedAt ?? now) - reasoningStartedAt) / 1000));
 
   return (
     <Box
@@ -263,8 +253,9 @@ function LiveStreamBlock({ liveStream }) {
         mt: 1,
         p: 1.25,
         borderRadius: 2.5,
-        border: '1px dashed #A8C7FA',
-        bgcolor: '#F6F9FF'
+        border: '1px dashed',
+        borderColor: 'primary.light',
+        bgcolor: 'action.hover'
       }}
     >
       <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', mb: 0.6 }}>
@@ -274,7 +265,7 @@ function LiveStreamBlock({ liveStream }) {
             width: 7,
             height: 7,
             borderRadius: '50%',
-            bgcolor: '#1A73E8',
+            bgcolor: 'primary.main',
             animation: 'liveBlink 1.1s ease-in-out infinite',
             '@keyframes liveBlink': {
               '0%, 100%': { opacity: 0.3 },
@@ -282,7 +273,7 @@ function LiveStreamBlock({ liveStream }) {
             }
           }}
         />
-        <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: '#1967D2' }}>
+        <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: 'primary.main' }}>
           {t('swimlane.liveTitle')}
         </Typography>
         {gate?.gate && (
@@ -292,59 +283,53 @@ function LiveStreamBlock({ liveStream }) {
               gate: gate.label || gate.gate,
               status: gate.status ?? ''
             })}
-            sx={{ height: 19, fontSize: 10.5, bgcolor: '#E8F0FE', color: '#1967D2' }}
+            sx={{
+              height: 19,
+              fontSize: 10.5,
+              bgcolor: 'action.selected',
+              color: 'primary.main'
+            }}
           />
         )}
       </Stack>
 
       {reasoning ? (
         <Box sx={{ mb: 0.6 }}>
-          <Box
-            component="button"
-            type="button"
-            onClick={() => setReasoningOpen(value => !value)}
-            data-testid="swimlane-live-reasoning-toggle"
-            sx={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 0.4,
-              border: 'none',
-              background: 'none',
-              p: 0,
-              cursor: 'pointer',
-              color: '#5F6368',
-              font: 'inherit'
-            }}
-          >
-            {reasoningOpen ? (
-              <ExpandLessRounded sx={{ fontSize: 16 }} />
-            ) : (
-              <ExpandMoreRounded sx={{ fontSize: 16 }} />
-            )}
-            <Typography variant="caption" sx={{ fontWeight: 600 }}>
-              {t('swimlane.liveReasoning', { count: reasoning.length })}
-            </Typography>
-          </Box>
-          <Collapse in={reasoningOpen} unmountOnExit>
-            <Box
-              data-testid="swimlane-live-reasoning"
-              sx={{
-                mt: 0.5,
-                p: 1,
-                borderRadius: 2,
-                bgcolor: '#F7F4FD',
-                border: '1px dashed #D9CCF5',
-                whiteSpace: 'pre-wrap',
-                fontSize: 12,
-                lineHeight: 1.65,
-                color: '#4A3B6B',
-                maxHeight: 160,
-                overflowY: 'auto'
-              }}
-            >
-              {reasoning}
-            </Box>
-          </Collapse>
+          <ReasoningCollapsible
+            reasoning={reasoning}
+            label={t('swimlane.liveReasoning', { count: reasoning.length })}
+            // 只输出思考链、还没有正文时自动展开；正文一到就让位收起，除非用户手动干预。
+            autoOpen={Boolean(reasoning) && !content}
+            // 同一节点开启新一轮时桶号变化，折叠偏好随之复位，绝不串到下一轮。
+            resetKey={liveStream?.bucketId ?? null}
+            toggleTestId="swimlane-live-reasoning-toggle"
+            panelTestId="swimlane-live-reasoning"
+            quiet
+            maxHeight={160}
+            meta={
+              observedSeconds == null ? null : (
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  data-testid="swimlane-live-reasoning-duration"
+                >
+                  {t('swimlane.reasoningDuration', { seconds: observedSeconds })}
+                </Typography>
+              )
+            }
+            notice={
+              liveStream?.reasoningTruncated ? (
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  data-testid="swimlane-live-reasoning-truncated"
+                  sx={{ display: 'block', mt: 0.5 }}
+                >
+                  {t('swimlane.reasoningTruncated')}
+                </Typography>
+              ) : null
+            }
+          />
         </Box>
       ) : null}
 
@@ -352,22 +337,19 @@ function LiveStreamBlock({ liveStream }) {
         <Box
           data-testid="swimlane-live-content"
           sx={{
-            whiteSpace: 'pre-wrap',
-            fontFamily: googleTokens.mono,
-            fontSize: 12,
-            lineHeight: 1.65,
-            color: googleTokens.text,
             maxHeight: 200,
             overflowY: 'auto',
+            color: 'text.primary',
             '&::after': {
               content: '"▍"',
-              color: '#1A73E8',
+              color: 'primary.main',
               animation: 'caretBlink 1s steps(1) infinite'
             },
             '@keyframes caretBlink': { '50%': { opacity: 0 } }
           }}
         >
-          {content}
+          {/* 流式正文走 2B 的安全 Markdown：未闭合围栏会自动退化为纯文本，闭合后再高亮。 */}
+          <MarkdownView text={content} dense streaming />
         </Box>
       ) : (
         <Typography variant="caption" color="text.secondary">

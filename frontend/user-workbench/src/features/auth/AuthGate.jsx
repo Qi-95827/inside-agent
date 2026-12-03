@@ -1,4 +1,12 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import {
+  createContext,
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState
+} from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
@@ -19,6 +27,15 @@ import { googleTokens } from '../../theme/googleTheme';
 import { useI18n } from '../../i18n/I18nProvider';
 
 const AuthContext = createContext(null);
+
+/** 提取稳定的账号身份指纹；用于识别任何途径（登录、失效、跨标签刷新）导致的换号。 */
+function identityKey(account) {
+  if (!account) return null;
+  const id = account.id != null ? String(account.id) : '';
+  const name = account.username != null ? String(account.username) : '';
+  if (!id && !name) return null;
+  return `${id}:${name}`;
+}
 
 export function useAuth() {
   return useContext(AuthContext);
@@ -60,17 +77,103 @@ export default function AuthGate({ children }) {
   const [claim, setClaim] = useState(true);
 
   const status = session.data;
-  const user = status?.currentUser ?? null;
+  const incomingUser = status?.currentUser ?? null;
+  const incomingKey = identityKey(incomingUser);
+
+  // 已获准向业务子树发布的身份：所有实际身份变化（含跨标签页会话刷新从 A 直接变为 B）
+  // 都必须先清空非 auth 业务缓存，再把新身份发布给子树；同用户正常刷新则保留全部缓存。
+  const [publishedUser, setPublishedUser] = useState(() => incomingUser);
+  const lastNonNullIdentityRef = useRef(incomingKey);
+  const publishedKey = identityKey(publishedUser);
+
+  /**
+   * 清空全部非 `auth` 业务缓存。
+   *
+   * <p>顺序不能反：先 `cancelQueries` 掐掉在途请求，再 `removeQueries` 丢弃已落库结果。
+   * 少了取消这一步，旧账号的响应仍可能在换号之后回写，把上一位用户的任务/工作区带进新会话。
+   * `auth` 键本身保留，由调用方决定何时发布新身份。
+   */
+  const clearBusinessCache = useCallback(async () => {
+    const predicate = query => query.queryKey[0] !== 'auth';
+    await queryClient.cancelQueries({ predicate });
+    queryClient.removeQueries({ predicate });
+  }, [queryClient]);
+
+  /**
+   * 同步清空业务缓存（401 同步回调与跨标签登出专用）。
+   *
+   * <p>`cancelQueries` 会先同步触发所有在途 fetch 的 AbortSignal，紧接着同步 `removeQueries`
+   * 保证在置空 `['auth', 'status']` 之前旧业务缓存已彻底清零；待取消 Promise 落定后再兜底
+   * 移除一次，防止微任务间隙仍有旧响应回写。
+   */
+  const clearBusinessCacheSync = useCallback(() => {
+    const predicate = query => query.queryKey[0] !== 'auth';
+    const pending = queryClient.cancelQueries({ predicate });
+    queryClient.removeQueries({ predicate });
+    void pending.then(() => {
+      queryClient.removeQueries({ predicate });
+    });
+  }, [queryClient]);
+
+  // 统一身份发布闸门：无论身份来自本页登录、401 失效还是另一标签页切换后的会话刷新，
+  // 只要实际账号发生变化，都在发布新身份之前清空非 auth 业务缓存；同账号刷新保留缓存。
+  useEffect(() => {
+    if (incomingKey === publishedKey) {
+      if (incomingUser !== publishedUser) {
+        setPublishedUser(incomingUser);
+      }
+      if (incomingKey) lastNonNullIdentityRef.current = incomingKey;
+      return undefined;
+    }
+
+    // 变为未登录（含跨标签登出刷新）：同步清空非 auth 缓存并撤销已发布身份。
+    if (!incomingKey) {
+      clearBusinessCacheSync();
+      setPublishedUser(null);
+      return undefined;
+    }
+
+    const previousIdentity = lastNonNullIdentityRef.current;
+    // 首次进入会话（此前无已发布账号）或同账号重新登录：无需额外清缓存，直接发布。
+    if (!previousIdentity || previousIdentity === incomingKey) {
+      lastNonNullIdentityRef.current = incomingKey;
+      setPublishedUser(incomingUser);
+      return undefined;
+    }
+
+    // 实际换号（例如 A → B 直接经会话刷新到达，绕过了 finish() 与 401）：
+    // 先彻底取消并移除上一位用户的全部非 auth 业务缓存，完成后才发布新身份。
+    let active = true;
+    void clearBusinessCache().then(() => {
+      if (!active) return;
+      lastNonNullIdentityRef.current = incomingKey;
+      setPublishedUser(incomingUser);
+    });
+    return () => {
+      active = false;
+    };
+  }, [
+    clearBusinessCache,
+    clearBusinessCacheSync,
+    incomingKey,
+    incomingUser,
+    publishedKey,
+    publishedUser
+  ]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      // 只有在 client.js 通过 recoverSession() 确认会话确实失效后才会走到这里：
+      // 先同步清空全部非 auth 业务缓存，再把登录态置空，避免 401 瞬间旧数据仍可被渲染。
+      clearBusinessCacheSync();
+      setPublishedUser(null);
       queryClient.setQueryData(['auth', 'status'], previous => ({
         initialized: previous?.initialized ?? true,
         currentUser: null
       }));
     });
     return () => setUnauthorizedHandler(null);
-  }, [queryClient]);
+  }, [clearBusinessCacheSync, queryClient]);
 
   const finish = async () => {
     setPassword('');
@@ -85,6 +188,13 @@ export default function AuthGate({ children }) {
     }
     try {
       const latest = await authApi.status();
+      // 发布新身份之前先清掉上一位用户的业务缓存与派生索引：
+      // 新用户挂载的首帧只能读到自己的数据，旧在途响应也不会回写到新会话。
+      await clearBusinessCache();
+      const nextUser = latest?.currentUser ?? null;
+      const nextKey = identityKey(nextUser);
+      if (nextKey) lastNonNullIdentityRef.current = nextKey;
+      setPublishedUser(nextUser);
       queryClient.setQueryData(['auth', 'status'], latest);
       queryClient.invalidateQueries({ queryKey: ['tasks'] });
     } catch (failure) {
@@ -101,12 +211,14 @@ export default function AuthGate({ children }) {
 
   const signOut = useMutation({
     mutationFn: authApi.logout,
-    onSuccess: () => {
+    onSuccess: async () => {
+      // 先取消并移除全部非 auth 业务缓存，再把登录态置空，杜绝旧数据与在途响应残留。
+      await clearBusinessCache();
+      setPublishedUser(null);
       queryClient.setQueryData(['auth', 'status'], previous => ({
         initialized: previous?.initialized ?? true,
         currentUser: null
       }));
-      queryClient.clear();
       setError('');
     },
     onError: async failure => {
@@ -120,7 +232,12 @@ export default function AuthGate({ children }) {
         setError(t('auth.logoutFailedUnknown', { message: failure.message }));
         return;
       }
-      queryClient.clear();
+      await clearBusinessCache();
+      setPublishedUser(null);
+      queryClient.setQueryData(['auth', 'status'], previous => ({
+        initialized: previous?.initialized ?? true,
+        currentUser: null
+      }));
     }
   });
 
@@ -137,6 +254,13 @@ export default function AuthGate({ children }) {
       </Box>
     );
   }
+
+  // 实际身份正在切换（例如跨标签页会话刷新从 A 直接切到 B）：
+  // 在旧业务缓存清零前阻断向子树发布新身份，并卸载旧账号子树防止本地状态残留。
+  const switchingIdentity = Boolean(incomingKey && incomingKey !== publishedKey);
+  if (switchingIdentity) return <Splash message={t('auth.loading')} />;
+
+  const user = incomingKey ? publishedUser : null;
 
   if (!user) {
     const setup = !status?.initialized;
@@ -260,7 +384,7 @@ export default function AuthGate({ children }) {
 
   return (
     <AuthContext.Provider value={{ user, logout: signOut.mutate, loggingOut: signOut.isPending }}>
-      {children}
+      <Fragment key={publishedKey ?? 'anonymous'}>{children}</Fragment>
       {error && (
         <Alert
           severity="error"

@@ -11,7 +11,9 @@ import {
   Typography
 } from '@mui/material';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { AnimatePresence, m } from 'motion/react';
 import { runsApi } from '../../api/runs';
+import { baseTransition, fadeSlideMotion } from '../../components/motionPresets';
 import useDocumentVisible from '../../hooks/useDocumentVisible';
 import { RUN_POLL_INTERVAL_MS } from '../../hooks/useRunExecution';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -108,93 +110,99 @@ export default function ToolApprovalDrawer({ runId, live = true }) {
           </Alert>
         )}
         <Stack spacing={1.5} sx={{ mt: 1.5 }}>
-          {pending.map(approval => {
-            const color = riskColor(approval.riskLevel);
-            const changed = edited[approval.id] !== approval.originalArgsJson;
-            return (
-              <Box
-                key={approval.id}
-                sx={{
-                  p: 1.5,
-                  borderRadius: 3,
-                  border: `1px solid ${googleTokens.outline}`,
-                  bgcolor: '#FFFFFF'
-                }}
-              >
-                <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', mb: 0.75 }}>
-                  <Typography variant="subtitle2" sx={{ flex: 1, fontFamily: googleTokens.mono }}>
-                    {approval.toolName}
-                  </Typography>
-                  <Chip
-                    size="small"
-                    label={t(`approval.risk.${approval.riskLevel}`)}
-                    sx={{ bgcolor: color.bg, color: color.fg, fontWeight: 600 }}
-                  />
-                </Stack>
-                <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-                  {approval.riskReason}
-                </Typography>
-                <Typography
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{ display: 'block', mt: 0.5 }}
-                >
-                  {t('approval.expiresAt', { time: approval.expiresAt })}
-                </Typography>
-                <TextField
-                  fullWidth
-                  multiline
-                  minRows={4}
-                  maxRows={10}
-                  size="small"
-                  sx={{ mt: 1 }}
-                  label={t('approval.args')}
-                  value={edited[approval.id] ?? approval.originalArgsJson}
-                  onChange={event =>
-                    setEdited(previous => ({ ...previous, [approval.id]: event.target.value }))
-                  }
-                  slotProps={{ input: { sx: { fontFamily: googleTokens.mono, fontSize: 12 } } }}
-                />
-                <TextField
-                  fullWidth
-                  size="small"
-                  sx={{ mt: 1 }}
-                  label={t('approval.reason')}
-                  value={reasons[approval.id] ?? ''}
-                  onChange={event =>
-                    setReasons(previous => ({ ...previous, [approval.id]: event.target.value }))
-                  }
-                />
-                <Divider sx={{ my: 1.25 }} />
-                <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap', rowGap: 0.75 }}>
-                  <Button
-                    size="small"
-                    variant="contained"
-                    disabled={busy === approval.id}
-                    onClick={() => decide(approval, 'APPROVE')}
+          <AnimatePresence initial={false}>
+            {pending.map(approval => {
+              const color = riskColor(approval.riskLevel);
+              const changed = edited[approval.id] !== approval.originalArgsJson;
+              return (
+                <m.div key={approval.id} {...fadeSlideMotion} transition={baseTransition}>
+                  <Box
+                    sx={{
+                      p: 1.5,
+                      borderRadius: 3,
+                      border: `1px solid ${googleTokens.outline}`,
+                      bgcolor: '#FFFFFF'
+                    }}
                   >
-                    {t('approval.approve')}
-                  </Button>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    disabled={busy === approval.id || !changed}
-                    onClick={() => decide(approval, 'APPROVE_WITH_EDITED_ARGS')}
-                  >
-                    {t('approval.approveEdited')}
-                  </Button>
-                  <Button
-                    size="small"
-                    color="error"
-                    disabled={busy === approval.id || !(reasons[approval.id] || '').trim()}
-                    onClick={() => decide(approval, 'REJECT')}
-                  >
-                    {t('approval.reject')}
-                  </Button>
-                </Stack>
-              </Box>
-            );
-          })}
+                    <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', mb: 0.75 }}>
+                      <Typography
+                        variant="subtitle2"
+                        sx={{ flex: 1, fontFamily: googleTokens.mono }}
+                      >
+                        {approval.toolName}
+                      </Typography>
+                      <Chip
+                        size="small"
+                        label={t(`approval.risk.${approval.riskLevel}`)}
+                        sx={{ bgcolor: color.bg, color: color.fg, fontWeight: 600 }}
+                      />
+                    </Stack>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                      {approval.riskReason}
+                    </Typography>
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ display: 'block', mt: 0.5 }}
+                    >
+                      {t('approval.expiresAt', { time: approval.expiresAt })}
+                    </Typography>
+                    <TextField
+                      fullWidth
+                      multiline
+                      minRows={4}
+                      maxRows={10}
+                      size="small"
+                      sx={{ mt: 1 }}
+                      label={t('approval.args')}
+                      value={edited[approval.id] ?? approval.originalArgsJson}
+                      onChange={event =>
+                        setEdited(previous => ({ ...previous, [approval.id]: event.target.value }))
+                      }
+                      slotProps={{ input: { sx: { fontFamily: googleTokens.mono, fontSize: 12 } } }}
+                    />
+                    <TextField
+                      fullWidth
+                      size="small"
+                      sx={{ mt: 1 }}
+                      label={t('approval.reason')}
+                      value={reasons[approval.id] ?? ''}
+                      onChange={event =>
+                        setReasons(previous => ({ ...previous, [approval.id]: event.target.value }))
+                      }
+                    />
+                    <Divider sx={{ my: 1.25 }} />
+                    <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap', rowGap: 0.75 }}>
+                      <Button
+                        size="small"
+                        variant="contained"
+                        disabled={busy === approval.id}
+                        onClick={() => decide(approval, 'APPROVE')}
+                      >
+                        {t('approval.approve')}
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        disabled={busy === approval.id || !changed}
+                        onClick={() => decide(approval, 'APPROVE_WITH_EDITED_ARGS')}
+                      >
+                        {t('approval.approveEdited')}
+                      </Button>
+                      <Button
+                        size="small"
+                        color="error"
+                        disabled={busy === approval.id || !(reasons[approval.id] || '').trim()}
+                        onClick={() => decide(approval, 'REJECT')}
+                      >
+                        {t('approval.reject')}
+                      </Button>
+                    </Stack>
+                  </Box>
+                </m.div>
+              );
+            })}
+          </AnimatePresence>
         </Stack>
       </Box>
     </Drawer>

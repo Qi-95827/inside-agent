@@ -34,6 +34,111 @@ if (typeof Range !== 'undefined') {
   }
 }
 
+// cmdk 在选中项变化时会调用 scrollIntoView 保证可见；jsdom 没有该方法。
+// 只在缺失时补空实现，不改变任何真实滚动行为。
+if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => {};
+}
+
+/**
+ * 可控的 matchMedia 桩（Step 2C）。
+ *
+ * <p>`sonner` 的 reduced-motion 检测与 MUI `useMediaQuery` 都依赖 `window.matchMedia`；
+ * jsdom 完全不实现它。这里给出一份可查询、可派发 change 的最小实现：
+ * - 默认所有查询都返回 `matches: false`，因此既有断点行为（窄屏分支）保持不变；
+ * - 单测可通过 `globalThis.__wbMedia.set(query, true)` 精确模拟
+ *   `(prefers-reduced-motion: reduce)`、`(min-width:1024px)`、`(min-width:900px)`；
+ * - `reset()` 在用例之间复位，避免状态泄漏到后续用例。
+ */
+const mediaQueries = new Map();
+
+/**
+ * 归一化媒体查询键：
+ * CSS 规范中 `(prefers-reduced-motion)`（布尔上下文，motion-dom 实际订阅此写法）与
+ * `(prefers-reduced-motion: reduce)` 等价同真；归一化为同一键保证两者同步命中与派发 change。
+ */
+function normalizeMediaQuery(query) {
+  const trimmed = String(query).trim();
+  if (trimmed === '(prefers-reduced-motion)' || trimmed === '(prefers-reduced-motion: reduce)') {
+    return '(prefers-reduced-motion: reduce)';
+  }
+  return trimmed;
+}
+
+function createMediaQueryList(query) {
+  const normalized = normalizeMediaQuery(query);
+  const listeners = new Set();
+  const legacyListeners = new Set();
+  const notify = event => {
+    listeners.forEach(listener => listener?.(event));
+    legacyListeners.forEach(listener => listener?.(event));
+  };
+  return {
+    media: query,
+    __normalized: normalized,
+    get matches() {
+      return mediaQueries.get(normalized) === true;
+    },
+    onchange: null,
+    addEventListener(type, listener) {
+      if (type === 'change' && listener) listeners.add(listener);
+    },
+    removeEventListener(type, listener) {
+      if (type === 'change' && listener) listeners.delete(listener);
+    },
+    addListener(listener) {
+      if (listener) legacyListeners.add(listener);
+    },
+    removeListener(listener) {
+      if (listener) legacyListeners.delete(listener);
+    },
+    dispatchEvent(event) {
+      notify(event);
+      return true;
+    }
+  };
+}
+
+const installedQueryLists = [];
+
+globalThis.window.matchMedia = query => {
+  const list = createMediaQueryList(String(query));
+  installedQueryLists.push(list);
+  return list;
+};
+
+globalThis.__wbMedia = {
+  /** 设定某个媒体查询的匹配结果，并向所有等价规范键的已挂载监听器派发 change。 */
+  set(query, matches) {
+    const key = normalizeMediaQuery(query);
+    const next = Boolean(matches);
+    mediaQueries.set(key, next);
+    for (const list of installedQueryLists) {
+      if (list.__normalized === key) {
+        list.dispatchEvent({ matches: next, media: list.media });
+      }
+    }
+  },
+  /** 读取当前设定值；未设定时与真实实现默认值一致返回 false。 */
+  get(query) {
+    return mediaQueries.get(normalizeMediaQuery(query)) === true;
+  },
+  /** 用例间复位：同时通知常驻全局监听器（如 motion-dom）回落为 false，防止状态粘滞。 */
+  reset() {
+    const activeKeys = new Set();
+    for (const [key, value] of mediaQueries.entries()) {
+      if (value) activeKeys.add(key);
+    }
+    mediaQueries.clear();
+    for (const list of installedQueryLists) {
+      if (activeKeys.has(list.__normalized)) {
+        list.dispatchEvent({ matches: false, media: list.media });
+      }
+    }
+  }
+};
+
 afterEach(() => {
   cleanup();
+  globalThis.__wbMedia?.reset();
 });

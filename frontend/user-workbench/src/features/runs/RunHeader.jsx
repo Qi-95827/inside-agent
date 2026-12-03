@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -17,7 +17,9 @@ import TaskAltRounded from '@mui/icons-material/TaskAltRounded';
 import ReplayRounded from '@mui/icons-material/ReplayRounded';
 import MoreVertRounded from '@mui/icons-material/MoreVertRounded';
 import HealthAndSafetyOutlined from '@mui/icons-material/HealthAndSafetyOutlined';
+import { m } from 'motion/react';
 import { googleTokens } from '../../theme/googleTheme';
+import { indicatorTransition } from '../../components/motionPresets';
 import { useI18n } from '../../i18n/I18nProvider';
 import ArchitectureLensButton from '../architecture/ArchitectureLensButton';
 import { RUN_VIEW_MODES } from './runViewMode';
@@ -30,6 +32,56 @@ const actionIcons = {
   TAKE_OVER: <PlayArrowRounded fontSize="small" />,
   RETURN_HANDOVER: <ReplayRounded fontSize="small" />
 };
+
+/**
+ * 测量轨道容器内当前选中项的相对水平位置与宽度，供单实例 `m.span` 驱动真实位移动画。
+ *
+ * <p>`LazyMotion(domAnimation, strict)` 不包含重型 layout 投影特征，直接用 `animate={{ x, width }}`
+ * 既能保持轻包体，又能在 `domAnimation` 下产生真实的补间位移，并自动遵守 `MotionConfig reducedMotion="user"`。
+ */
+function useSlidingIndicator(containerRef, activeSelector, inset, signature) {
+  const [rect, setRect] = useState(null);
+
+  const measure = useCallback(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const target = container.querySelector(activeSelector);
+    if (!target) {
+      setRect(null);
+      return;
+    }
+    const containerBox = container.getBoundingClientRect();
+    const targetBox = target.getBoundingClientRect();
+    if (targetBox.width <= 0) {
+      setRect(null);
+      return;
+    }
+    const nextX = Math.round((targetBox.left - containerBox.left + inset) * 100) / 100;
+    const nextWidth = Math.max(0, Math.round((targetBox.width - inset * 2) * 100) / 100);
+    setRect(previous =>
+      previous && previous.x === nextX && previous.width === nextWidth
+        ? previous
+        : { x: nextX, width: nextWidth }
+    );
+  }, [activeSelector, containerRef, inset]);
+
+  useLayoutEffect(() => {
+    measure();
+    const container = containerRef.current;
+    if (!container) return undefined;
+    const observer =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => measure()) : null;
+    observer?.observe(container);
+    const scroller = container.querySelector('.MuiTabs-scroller');
+    scroller?.addEventListener('scroll', measure, { passive: true });
+    return () => {
+      observer?.disconnect();
+      scroller?.removeEventListener('scroll', measure);
+    };
+  }, [containerRef, measure, signature]);
+
+  return rect;
+}
 
 /**
  * 主行动优先级：与 V9 Phase 1 详细设计 §5.4 一致，最多只直出 1 个可用主行动。
@@ -71,6 +123,21 @@ export default function RunHeader({
 }) {
   const { t, locale } = useI18n();
   const [moreAnchor, setMoreAnchor] = useState(null);
+  const modeWrapRef = useRef(null);
+  const tabsWrapRef = useRef(null);
+  const visibleTabsKey = (visibleTabs ?? []).join(',');
+  const modeIndicator = useSlidingIndicator(
+    modeWrapRef,
+    'button[aria-pressed="true"]',
+    10,
+    `${mode}:${locale}`
+  );
+  const tabIndicator = useSlidingIndicator(
+    tabsWrapRef,
+    '[role="tab"][aria-selected="true"]',
+    12,
+    `${tab}:${visibleTabsKey}:${locale}`
+  );
   const actionLabel = action => {
     if (locale !== 'en-US') return action.label;
     const key = `run.action.${action.actionCode}`;
@@ -101,35 +168,86 @@ export default function RunHeader({
         borderBottom: `1px solid ${googleTokens.outline}`
       }}
     >
-      <ToggleButtonGroup
-        size="small"
-        exclusive
-        value={mode}
-        onChange={(_, value) => {
-          if (value) onModeChange?.(value);
-        }}
-        aria-label={t('run.viewMode.aria')}
-        sx={{ flexShrink: 0 }}
-      >
-        {RUN_VIEW_MODES.map(value => (
-          <ToggleButton key={value} value={value} sx={{ px: 1.15, py: 0.2, fontSize: 12 }}>
-            {t(`run.viewMode.${value}`)}
-          </ToggleButton>
-        ))}
-      </ToggleButtonGroup>
+      <Box ref={modeWrapRef} sx={{ position: 'relative', flexShrink: 0 }}>
+        <ToggleButtonGroup
+          size="small"
+          exclusive
+          value={mode}
+          onChange={(_, value) => {
+            if (value) onModeChange?.(value);
+          }}
+          aria-label={t('run.viewMode.aria')}
+          sx={{ flexShrink: 0 }}
+        >
+          {RUN_VIEW_MODES.map(value => (
+            <ToggleButton key={value} value={value} sx={{ px: 1.15, py: 0.2, fontSize: 12 }}>
+              {t(`run.viewMode.${value}`)}
+            </ToggleButton>
+          ))}
+        </ToggleButtonGroup>
+        {/* 单实例轨道滑动指示条：由 domAnimation 真实驱动 x/width 位移动画，不侵入按钮 DOM。 */}
+        <m.span
+          data-testid="run-view-indicator"
+          data-active-mode={mode}
+          aria-hidden="true"
+          initial={false}
+          animate={
+            modeIndicator
+              ? { x: modeIndicator.x, width: modeIndicator.width, opacity: 1 }
+              : { opacity: 0 }
+          }
+          transition={indicatorTransition}
+          style={{
+            position: 'absolute',
+            left: 0,
+            bottom: 3,
+            height: 2,
+            borderRadius: 2,
+            background: googleTokens.primary,
+            pointerEvents: 'none'
+          }}
+        />
+      </Box>
 
-      <Tabs
-        value={tab}
-        onChange={(_, value) => onTab(value)}
-        variant="scrollable"
-        scrollButtons={false}
-        aria-label={t('run.viewSwitch')}
-        sx={{ flex: 1, minWidth: 0, '& .MuiTabs-indicator': { bgcolor: googleTokens.primary } }}
+      <Box
+        ref={tabsWrapRef}
+        sx={{ position: 'relative', flex: 1, minWidth: 0, overflow: 'hidden' }}
       >
-        {(visibleTabs ?? []).map(value => (
-          <Tab key={value} value={value} label={t(`run.tab.${value}`)} />
-        ))}
-      </Tabs>
+        <Tabs
+          value={tab}
+          onChange={(_, value) => onTab(value)}
+          variant="scrollable"
+          scrollButtons={false}
+          aria-label={t('run.viewSwitch')}
+          sx={{ width: '100%', '& .MuiTabs-indicator': { display: 'none' } }}
+        >
+          {(visibleTabs ?? []).map(value => (
+            <Tab key={value} value={value} label={t(`run.tab.${value}`)} />
+          ))}
+        </Tabs>
+        {/* 单实例 Tab 滑动指示条：位于 Tabs 外层轨道，tab.textContent 永远保持纯标题。 */}
+        <m.span
+          data-testid="run-tab-indicator"
+          data-active-tab={tab}
+          aria-hidden="true"
+          initial={false}
+          animate={
+            tabIndicator
+              ? { x: tabIndicator.x, width: tabIndicator.width, opacity: 1 }
+              : { opacity: 0 }
+          }
+          transition={indicatorTransition}
+          style={{
+            position: 'absolute',
+            left: 0,
+            bottom: 0,
+            height: 3,
+            borderRadius: '3px 3px 0 0',
+            background: googleTokens.primary,
+            pointerEvents: 'none'
+          }}
+        />
+      </Box>
 
       <Stack direction="row" spacing={0.9} sx={{ flexShrink: 0, alignItems: 'center' }}>
         <ArchitectureLensButton topic="run-lifecycle" />

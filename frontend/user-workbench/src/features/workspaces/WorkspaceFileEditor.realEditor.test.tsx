@@ -138,4 +138,65 @@ describe('WorkspaceFileEditor 真实 CodeMirror 回归（撤销隔离与 CRLF �
       })
     );
   });
+
+  it('真实编辑事务后跨 900px 断点切换（宽 → 窄 → 宽），EditorView 不销毁且仍可撤销该次编辑与保留选区', async () => {
+    const media = (
+      globalThis as unknown as { __wbMedia: { set: (query: string, matches: boolean) => void } }
+    ).__wbMedia;
+    media.set('(min-width:900px)', true);
+
+    render(
+      <I18nProvider initialLocale="zh-CN">
+        <WorkspaceFileEditor workspaceId="ws-A" />
+      </I18nProvider>
+    );
+
+    expect(screen.getByTestId('workspace-file-split')).toHaveAttribute('data-split-mode', 'split');
+    api.readFile.mockResolvedValueOnce({ content: 'const keep = 1;', sha256: HASH_A });
+    fireEvent.click(await screen.findByText('src/a.ts'));
+    await screen.findByTestId('workspace-code-editor-surface');
+
+    const initialView = findEditorView();
+    // 在宽屏下执行一次真实编辑事务，并把选区停留在修改后的数字位置。
+    act(() => {
+      initialView.dispatch({
+        changes: { from: 13, to: 14, insert: '99' },
+        selection: { anchor: 13, head: 15 }
+      });
+    });
+    expect(initialView.state.sliceDoc()).toBe('const keep = 99;');
+    expect(initialView.state.selection.main.anchor).toBe(13);
+    expect(initialView.state.selection.main.head).toBe(15);
+
+    // 缩窄跨越 900px 断点：切入 stacked 堆叠态，EditorView 必须保持同一实例。
+    act(() => {
+      media.set('(min-width:900px)', false);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('workspace-file-split')).toHaveAttribute(
+        'data-split-mode',
+        'stacked'
+      )
+    );
+    const stackedView = findEditorView();
+    expect(stackedView).toBe(initialView);
+    expect(stackedView.state.sliceDoc()).toBe('const keep = 99;');
+    expect(stackedView.state.selection.main.anchor).toBe(13);
+    expect(stackedView.state.selection.main.head).toBe(15);
+
+    // 拉宽跨回 900px 断点：依然是同一实例，且 undo 能准确撤销跨越断点前的那次编辑事务。
+    act(() => {
+      media.set('(min-width:900px)', true);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('workspace-file-split')).toHaveAttribute('data-split-mode', 'split')
+    );
+    const restoredView = findEditorView();
+    expect(restoredView).toBe(initialView);
+
+    act(() => {
+      undo(restoredView);
+    });
+    expect(restoredView.state.sliceDoc()).toBe('const keep = 1;');
+  });
 });

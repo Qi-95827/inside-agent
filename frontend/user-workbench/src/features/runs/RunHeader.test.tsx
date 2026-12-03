@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import RunHeader from './RunHeader';
+import MotionProvider from '../../components/MotionProvider';
 import { I18nProvider } from '../../i18n/I18nProvider';
 import { setModuleLocale } from '../../i18n';
 
@@ -42,9 +43,11 @@ function renderHeader(overrides = {}) {
   return {
     props,
     ...render(
-      <I18nProvider initialLocale="zh-CN">
-        <RunHeaderAny {...props} />
-      </I18nProvider>
+      <MotionProvider>
+        <I18nProvider initialLocale="zh-CN">
+          <RunHeaderAny {...props} />
+        </I18nProvider>
+      </MotionProvider>
     )
   };
 }
@@ -107,10 +110,189 @@ describe('RunHeader 三档视角与动作收敛', () => {
     expect(screen.getByTestId('share-slot')).toBeInTheDocument();
 
     rerender(
-      <I18nProvider initialLocale="zh-CN">
-        <RunHeaderAny {...props} diagnoseVisible />
-      </I18nProvider>
+      <MotionProvider>
+        <I18nProvider initialLocale="zh-CN">
+          <RunHeaderAny {...props} diagnoseVisible />
+        </I18nProvider>
+      </MotionProvider>
     );
     expect(screen.getByRole('button', { name: /快速排查/ })).toBeInTheDocument();
+  });
+
+  it('Tab 滑动指示条位于轨道容器内且不污染 tab.textContent，MUI 默认下划线被隐藏', () => {
+    renderHeader({ mode: 'simple', visibleTabs: ['flow', 'output'] });
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs.map(tab => tab.textContent)).toEqual(['观察流程', '交付说明']);
+
+    // 轨道指示条是独立的无文本空元素，不侵入任何 Tab DOM。
+    const indicator = screen.getByTestId('run-tab-indicator');
+    expect(indicator).toHaveAttribute('aria-hidden', 'true');
+    expect(indicator).toHaveAttribute('data-active-tab', 'flow');
+    expect(indicator.textContent).toBe('');
+    for (const tab of tabs) {
+      expect(tab.querySelector('[data-testid="run-tab-indicator"]')).toBeNull();
+      expect(tab.querySelector('.MuiTabs-indicator')).toBeNull();
+    }
+  });
+
+  it('三档视角切换器挂有单实例轨道指示条，且保留 aria-pressed 语义', () => {
+    renderHeader();
+    expect(screen.getByRole('button', { name: '简洁使用' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    expect(screen.getByRole('button', { name: '工程调试' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    );
+
+    const indicator = screen.getByTestId('run-view-indicator');
+    expect(indicator).toHaveAttribute('aria-hidden', 'true');
+    expect(indicator).toHaveAttribute('data-active-mode', 'simple');
+    expect(indicator.textContent).toBe('');
+  });
+
+  it('在 LazyMotion(domAnimation, strict) 下切换视角与 Tab 产生真实位移动画，而非静态直接跳现', async () => {
+    // 构造稳定按钮与 Tab 几何位置，让 domAnimation 的补间驱动真实 x/width 过渡。
+    const rects = new Map<string, { left: number; width: number }>([
+      ['简洁使用', { left: 0, width: 76 }],
+      ['过程透明', { left: 80, width: 76 }],
+      ['工程调试', { left: 160, width: 84 }],
+      ['观察流程', { left: 0, width: 92 }],
+      ['交付说明', { left: 112, width: 96 }]
+    ]);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      const label = (this.textContent ?? '').trim();
+      const hit =
+        (this.getAttribute('role') === 'tab' || this.tagName === 'BUTTON') && rects.get(label);
+      const left = hit ? hit.left : 0;
+      const width = hit ? hit.width : 400;
+      return {
+        x: left,
+        y: 0,
+        left,
+        top: 0,
+        right: left + width,
+        bottom: 36,
+        width,
+        height: 36,
+        toJSON: () => ({})
+      } as DOMRect;
+    });
+
+    const parseTranslateX = (element: HTMLElement): number => {
+      const match = /translateX\((-?\d+(?:\.\d+)?)px\)/.exec(element.style.transform || '');
+      return match ? Number(match[1]) : 0;
+    };
+
+    const { props, rerender } = renderHeader({
+      mode: 'simple',
+      tab: 'flow',
+      visibleTabs: ['flow', 'output']
+    });
+    const viewIndicator = screen.getByTestId('run-view-indicator');
+    const tabIndicator = screen.getByTestId('run-tab-indicator');
+
+    // 初帧直接落位到 simple(left=0, inset=10 → x=10) 与 flow(left=0, inset=12 → x=12)。
+    await waitFor(() => expect(parseTranslateX(viewIndicator)).toBeCloseTo(10, 0));
+    await waitFor(() => expect(parseTranslateX(tabIndicator)).toBeCloseTo(12, 0));
+
+    // 切换到 debug(left=160 → 目标 x=170) 与 output(left=112 → 目标 x=124)。
+    rerender(
+      <MotionProvider>
+        <I18nProvider initialLocale="zh-CN">
+          <RunHeaderAny {...props} mode="debug" tab="output" visibleTabs={['flow', 'output']} />
+        </I18nProvider>
+      </MotionProvider>
+    );
+
+    // 1. 必须复用同一个 DOM 节点（不是旧项卸载、新项静态新建）。
+    expect(screen.getByTestId('run-view-indicator')).toBe(viewIndicator);
+    expect(screen.getByTestId('run-tab-indicator')).toBe(tabIndicator);
+
+    // 2. 切换瞬间仍接近起点（尚未一步跳到终点 170 / 124），证明正在启动位移动画而非静态跳转。
+    expect(parseTranslateX(viewIndicator)).toBeLessThan(170);
+    expect(parseTranslateX(tabIndicator)).toBeLessThan(124);
+
+    // 3. 过渡完成后精确抵达目标位置与目标宽度。
+    await waitFor(() => expect(parseTranslateX(viewIndicator)).toBeCloseTo(170, 0));
+    await waitFor(() => expect(parseTranslateX(tabIndicator)).toBeCloseTo(124, 0));
+    expect(Number.parseFloat(viewIndicator.style.width)).toBeCloseTo(64, 0);
+    expect(Number.parseFloat(tabIndicator.style.width)).toBeCloseTo(72, 0);
+  });
+
+  it('prefers-reduced-motion: reduce 下命中 Motion 订阅并在普通过渡(180ms)结束前瞬切到位', async () => {
+    (
+      globalThis as unknown as { __wbMedia: { set: (q: string, v: boolean) => void } }
+    ).__wbMedia.set('(prefers-reduced-motion: reduce)', true);
+    // 验证测试桩同步命中 motion-dom 实际订阅的无值媒体查询 `(prefers-reduced-motion)`。
+    expect(window.matchMedia('(prefers-reduced-motion)').matches).toBe(true);
+
+    const rects = new Map<string, { left: number; width: number }>([
+      ['简洁使用', { left: 0, width: 76 }],
+      ['过程透明', { left: 80, width: 76 }],
+      ['工程调试', { left: 160, width: 84 }],
+      ['观察流程', { left: 0, width: 92 }],
+      ['交付说明', { left: 112, width: 96 }]
+    ]);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      const label = (this.textContent ?? '').trim();
+      const hit =
+        (this.getAttribute('role') === 'tab' || this.tagName === 'BUTTON') && rects.get(label);
+      const left = hit ? hit.left : 0;
+      const width = hit ? hit.width : 400;
+      return {
+        x: left,
+        y: 0,
+        left,
+        top: 0,
+        right: left + width,
+        bottom: 36,
+        width,
+        height: 36,
+        toJSON: () => ({})
+      } as DOMRect;
+    });
+
+    const parseTranslateX = (element: HTMLElement): number => {
+      const match = /translateX\((-?\d+(?:\.\d+)?)px\)/.exec(element.style.transform || '');
+      return match ? Number(match[1]) : 0;
+    };
+
+    const { props, rerender } = renderHeader({
+      mode: 'simple',
+      tab: 'flow',
+      visibleTabs: ['flow', 'output']
+    });
+    const viewIndicator = screen.getByTestId('run-view-indicator');
+    const tabIndicator = screen.getByTestId('run-tab-indicator');
+    await waitFor(() => expect(parseTranslateX(viewIndicator)).toBeCloseTo(10, 0), { timeout: 60 });
+    await waitFor(() => expect(parseTranslateX(tabIndicator)).toBeCloseTo(12, 0), { timeout: 60 });
+
+    const switchedAt = performance.now();
+    rerender(
+      <MotionProvider>
+        <I18nProvider initialLocale="zh-CN">
+          <RunHeaderAny {...props} mode="debug" tab="output" visibleTabs={['flow', 'output']} />
+        </I18nProvider>
+      </MotionProvider>
+    );
+
+    // 普通过渡时长为 180ms（DURATION_BASE）；在远早于 180ms 结束前（<= 60ms）
+    // 两侧指示条的 x 与 width 都必须已经瞬切抵达最终目标（普通补间动画在此窗口内无法完成）。
+    await waitFor(
+      () => {
+        expect(parseTranslateX(viewIndicator)).toBeCloseTo(170, 0);
+        expect(Number.parseFloat(viewIndicator.style.width)).toBeCloseTo(64, 0);
+        expect(parseTranslateX(tabIndicator)).toBeCloseTo(124, 0);
+        expect(Number.parseFloat(tabIndicator.style.width)).toBeCloseTo(72, 0);
+      },
+      { timeout: 60, interval: 5 }
+    );
+    expect(performance.now() - switchedAt).toBeLessThan(120);
   });
 });

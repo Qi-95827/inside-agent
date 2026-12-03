@@ -387,4 +387,36 @@ describe('WorkspaceFileEditor 快照绑定与跨工作区安全', () => {
     );
     expect(screen.getByTestId('mock-code-editor')).toHaveAttribute('data-path', 'src/b-only.ts');
   });
+
+  describe('WorkspaceFileEditor 宽屏分屏（Step 2C）', () => {
+    beforeEach(() => {
+      setModuleLocale('zh-CN');
+      api.files.mockResolvedValue({ paths: ['src/a.ts'], truncated: false });
+    });
+
+    it('≥900px 宽屏真实挂载 SplitPane，并可拖拽/双击复位', () => {
+      (
+        globalThis as unknown as { __wbMedia: { set: (q: string, v: boolean) => void } }
+      ).__wbMedia.set('(min-width:900px)', true);
+      renderEditor();
+
+      const split = screen.getByTestId('workspace-file-split');
+      expect(split).toHaveAttribute('data-split-mode', 'split');
+      const separator = screen.getByRole('separator', { name: '调整文件清单与编辑器宽度' });
+      expect(separator).toHaveAttribute('role', 'separator');
+      // 文件清单与编辑区分别落在两侧面板内。
+      expect(screen.getByText('Git 已跟踪文件')).toBeInTheDocument();
+      expect(screen.getByLabelText('工作区内相对路径')).toBeInTheDocument();
+    });
+
+    it('<900px 窄屏切为 stacked 上下堆叠，不渲染分割柄且共享同一容器', () => {
+      renderEditor();
+      const split = screen.getByTestId('workspace-file-split');
+      expect(split).toHaveAttribute('data-split-mode', 'stacked');
+      expect(screen.queryByRole('separator')).toBeNull();
+      // 两块内容仍然都在，只是改为上下堆叠。
+      expect(screen.getByText('Git 已跟踪文件')).toBeInTheDocument();
+      expect(screen.getByLabelText('工作区内相对路径')).toBeInTheDocument();
+    });
+  });
 });

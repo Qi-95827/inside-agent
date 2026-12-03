@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -401,5 +402,175 @@ describe('useRunStream', () => {
     await waitFor(() => expect(result.current.connected).toBe(true));
     act(() => source.listeners.MODEL_DELTA({ data: '{"nodeId":"run-1","text":"实时片段"}' }));
     await waitFor(() => expect(result.current.streamText).toBe('实时片段'));
+  });
+
+  describe('实时桶的观察计时、截断与断线停计（Step 2C）', () => {
+    const makeClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    beforeEach(() => {
+      FakeEventSource.instances = [];
+      vi.stubGlobal('EventSource', FakeEventSource);
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+
+    function mountStream() {
+      const client = makeClient();
+      const view = renderHook(() => useRunStream('run-timing', true), {
+        wrapper: makeWrapper(client)
+      });
+      const source = FakeEventSource.instances[0];
+      act(() => source.onopen());
+      return { source, view };
+    }
+
+    it('首个思考增量记录起点，首个正文增量锁定终点', async () => {
+      const { source, view } = mountStream();
+      expect(view.result.current.streamsByNode.a).toBeUndefined();
+
+      act(() =>
+        source.listeners.MODEL_REASONING_DELTA({ data: '{"nodeId":"a","text":"先看文件"}' })
+      );
+      const started = view.result.current.streamsByNode.a?.reasoningStartedAt;
+      expect(typeof started).toBe('number');
+      expect(view.result.current.streamsByNode.a?.reasoningEndedAt).toBeNull();
+      expect(view.result.current.streamsByNode.a?.timingValid).toBe(true);
+
+      act(() => source.listeners.MODEL_DELTA({ data: '{"nodeId":"a","text":"结论"}' }));
+      const ended = view.result.current.streamsByNode.a?.reasoningEndedAt;
+      expect(typeof ended).toBe('number');
+      expect(ended).toBeGreaterThanOrEqual(started);
+
+      // 终点只锁定一次：后续正文增量不再改写。
+      act(() => source.listeners.MODEL_DELTA({ data: '{"nodeId":"a","text":"续写"}' }));
+      expect(view.result.current.streamsByNode.a?.reasoningEndedAt).toBe(ended);
+    });
+
+    it('思考超过 4,000 字时置 truncation 标记并一路保留', async () => {
+      const { source, view } = mountStream();
+      const long = 'x'.repeat(4500);
+      act(() =>
+        source.listeners.MODEL_REASONING_DELTA({
+          data: JSON.stringify({ nodeId: 'a', text: long })
+        })
+      );
+
+      expect(view.result.current.streamsByNode.a?.reasoning.length).toBe(4000);
+      expect(view.result.current.streamsByNode.a?.reasoningTruncated).toBe(true);
+
+      act(() => source.listeners.MODEL_DELTA({ data: '{"nodeId":"a","text":"正文"}' }));
+      expect(view.result.current.streamsByNode.a?.reasoningTruncated).toBe(true);
+    });
+
+    it('断线立即停计；重连后无 MODEL_STARTED 直接收到新增量时切入新独立桶，不拼旧正文且保持停计', async () => {
+      const { source, view } = mountStream();
+      act(() => source.listeners.MODEL_REASONING_DELTA({ data: '{"nodeId":"a","text":"思考中"}' }));
+      const beforeBucket = view.result.current.streamsByNode.a?.bucketId;
+      expect(view.result.current.streamsByNode.a?.reasoningStartedAt).not.toBeNull();
+
+      act(() => source.onerror());
+      const stopped = view.result.current.streamsByNode.a;
+      expect(stopped?.reasoningStartedAt).toBeNull();
+      expect(stopped?.reasoningEndedAt).toBeNull();
+      expect(stopped?.timingValid).toBe(false);
+
+      // 重连后未收到 MODEL_STARTED 就直接到达新思考增量：
+      // 失去连续性证据，必须切入新 bucketId 的独立桶（不拼旧正文）且继续保持停计。
+      act(() => source.listeners.MODEL_REASONING_DELTA({ data: '{"nodeId":"a","text":"新片段"}' }));
+      const next = view.result.current.streamsByNode.a;
+      expect(next?.bucketId).toBeGreaterThan(beforeBucket);
+      expect(next?.reasoning).toBe('新片段');
+      expect(next?.reasoning).not.toContain('思考中');
+      expect(next?.reasoningStartedAt).toBeNull();
+      expect(next?.timingValid).toBe(false);
+
+      // 同一连通新桶的后续增量正常追加，但仍未收到 MODEL_STARTED 故继续停计。
+      act(() => source.listeners.MODEL_REASONING_DELTA({ data: '{"nodeId":"a","text":"续写"}' }));
+      expect(view.result.current.streamsByNode.a?.bucketId).toBe(next?.bucketId);
+      expect(view.result.current.streamsByNode.a?.reasoning).toBe('新片段续写');
+      expect(view.result.current.streamsByNode.a?.reasoningStartedAt).toBeNull();
+      expect(view.result.current.streamsByNode.a?.timingValid).toBe(false);
+    });
+
+    it('StrictMode 下断线后无 MODEL_STARTED 连续到达两帧：只换桶一次、两帧正文均保留且持续停计', async () => {
+      const client = makeClient();
+      const strictWrapper = ({ children }) => (
+        <StrictMode>
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        </StrictMode>
+      );
+      const view = renderHook(() => useRunStream('run-strict-disconnect', true), {
+        wrapper: strictWrapper
+      });
+      const source = FakeEventSource.instances[FakeEventSource.instances.length - 1];
+      act(() => source.onopen());
+
+      act(() => source.listeners.MODEL_REASONING_DELTA({ data: '{"nodeId":"a","text":"旧轮"}' }));
+      const oldBucket = view.result.current.streamsByNode.a?.bucketId;
+
+      // 断线 + 同一事件批次内无 MODEL_STARTED 连续到达两帧（触发 StrictMode 更新器双重调用）。
+      act(() => {
+        source.onerror();
+        source.listeners.MODEL_REASONING_DELTA({ data: '{"nodeId":"a","text":"首帧"}' });
+        source.listeners.MODEL_REASONING_DELTA({ data: '{"nodeId":"a","text":"次帧"}' });
+      });
+
+      const current = view.result.current.streamsByNode.a;
+      expect(current?.bucketId).toBe(oldBucket + 1);
+      expect(current?.reasoning).toBe('首帧次帧');
+      expect(current?.reasoning).not.toContain('旧轮');
+      expect(current?.reasoningStartedAt).toBeNull();
+      expect(current?.reasoningEndedAt).toBeNull();
+      expect(current?.timingValid).toBe(false);
+    });
+
+    it('收到 MODEL_STARTED 后清除中断态，新一轮重新具备合法计时与新桶号', async () => {
+      const { source, view } = mountStream();
+      act(() => source.listeners.MODEL_REASONING_DELTA({ data: '{"nodeId":"a","text":"第一轮"}' }));
+      const firstBucket = view.result.current.streamsByNode.a?.bucketId;
+      act(() => source.onerror());
+
+      act(() => source.listeners.RUN_EVENT({ data: '{"type":"MODEL_STARTED","nodeId":"a"}' }));
+      expect(view.result.current.streamsByNode.a).toBeUndefined();
+
+      act(() => source.listeners.MODEL_REASONING_DELTA({ data: '{"nodeId":"a","text":"第二轮"}' }));
+      const next = view.result.current.streamsByNode.a;
+      expect(next?.timingValid).toBe(true);
+      expect(typeof next?.reasoningStartedAt).toBe('number');
+      expect(next?.bucketId).toBeGreaterThan(firstBucket);
+    });
+
+    it('并行双节点断线后，仅收到 MODEL_STARTED 的节点恢复计时，另一节点仍保持停计', async () => {
+      const { source, view } = mountStream();
+      act(() => source.listeners.MODEL_REASONING_DELTA({ data: '{"nodeId":"a","text":"A1"}' }));
+      act(() => source.listeners.onerror?.());
+      act(() => source.onerror());
+
+      // 只有节点 a 收到新一轮 MODEL_STARTED；并行节点 b 尚未观测到新边界。
+      act(() => source.listeners.RUN_EVENT({ data: '{"type":"MODEL_STARTED","nodeId":"a"}' }));
+      act(() => source.listeners.MODEL_REASONING_DELTA({ data: '{"nodeId":"a","text":"A2"}' }));
+      act(() => source.listeners.MODEL_REASONING_DELTA({ data: '{"nodeId":"b","text":"B1"}' }));
+
+      expect(view.result.current.streamsByNode.a?.timingValid).toBe(true);
+      expect(typeof view.result.current.streamsByNode.a?.reasoningStartedAt).toBe('number');
+      expect(view.result.current.streamsByNode.b?.reasoning).toBe('B1');
+      expect(view.result.current.streamsByNode.b?.timingValid).toBe(false);
+      expect(view.result.current.streamsByNode.b?.reasoningStartedAt).toBeNull();
+    });
+
+    it('clearNode 之后同一节点的新轮拿到更大的 bucketId', async () => {
+      const { source, view } = mountStream();
+      act(() => source.listeners.MODEL_DELTA({ data: '{"nodeId":"a","text":"第一轮正文"}' }));
+      const first = view.result.current.streamsByNode.a?.bucketId;
+
+      act(() => source.listeners.RUN_EVENT({ data: '{"type":"MODEL_FINISHED","nodeId":"a"}' }));
+      expect(view.result.current.streamsByNode.a).toBeUndefined();
+
+      act(() => source.listeners.MODEL_DELTA({ data: '{"nodeId":"a","text":"第二轮正文"}' }));
+      expect(view.result.current.streamsByNode.a?.bucketId).toBeGreaterThan(first);
+    });
   });
 });

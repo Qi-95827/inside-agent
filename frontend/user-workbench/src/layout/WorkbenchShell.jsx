@@ -5,6 +5,7 @@ import Sidebar from './Sidebar';
 import TopBar from './TopBar';
 import RouteFallback from './RouteFallback';
 import ErrorBoundary from '../components/ErrorBoundary';
+import CommandPalette from '../components/CommandPalette';
 import { PageChromeProvider } from './pageChrome';
 import { googleTokens } from '../theme/googleTheme';
 import { readSidebarCollapsed, writeSidebarCollapsed } from './navPreferences';
@@ -18,6 +19,8 @@ import { readSidebarCollapsed, writeSidebarCollapsed } from './navPreferences';
 export default function WorkbenchShell() {
   const [navOpen, setNavOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => readSidebarCollapsed());
+  // 命令面板由壳层持有开关：顶栏按钮与全局 Ctrl/⌘+K 共用同一份状态。
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const location = useLocation();
 
   const handleToggleCollapsed = () => {
@@ -52,11 +55,22 @@ export default function WorkbenchShell() {
         </Box>
 
         <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-          <TopBar onOpenNav={() => setNavOpen(true)} />
+          <TopBar
+            onOpenNav={() => setNavOpen(true)}
+            onOpenCommandPalette={() => setPaletteOpen(true)}
+          />
           <Box
             component="main"
             id="workspace"
-            sx={{ flex: 1, minHeight: 0, overflow: 'auto', position: 'relative' }}
+            // 可程序化聚焦：命令面板关闭时若原触发元素已卸载，焦点回退到这里。
+            tabIndex={-1}
+            sx={{
+              flex: 1,
+              minHeight: 0,
+              overflow: 'auto',
+              position: 'relative',
+              outline: 'none'
+            }}
           >
             <ErrorBoundary scope="global" resetKeys={[location.key]}>
               <Suspense fallback={<RouteFallback />}>
@@ -75,6 +89,13 @@ export default function WorkbenchShell() {
         >
           <Sidebar onNavigate={() => setNavOpen(false)} />
         </Drawer>
+
+        {/* 未登录时 AuthGate 不渲染本壳层，因此登录/初始化页天然不会挂载命令面板。 */}
+        <CommandPalette
+          open={paletteOpen}
+          onOpenChange={setPaletteOpen}
+          onToggleCollapsed={handleToggleCollapsed}
+        />
       </Box>
     </PageChromeProvider>
   );

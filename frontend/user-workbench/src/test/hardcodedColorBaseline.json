@@ -8,8 +8,8 @@
     "extensions": [".js", ".jsx", ".ts", ".tsx"],
     "excludedPaths": ["src/theme/**", "src/test/**", "**/*.test.*"]
   },
-  "totalCount": 790,
-  "fileCount": 75,
+  "totalCount": 767,
+  "fileCount": 74,
   "files": {
     "src/components/AppLogo.jsx": {
       "count": 4,
@@ -541,11 +541,10 @@
       }
     },
     "src/features/runs/RunDetailPage.jsx": {
-      "count": 3,
+      "count": 2,
       "lines": {
         "border: '1px solid #D2E3FC',": 1,
-        "color: '#1967D2',": 1,
-        "bgcolor: '#FFFFFF'": 1
+        "color: '#1967D2',": 1
       }
     },
     "src/features/runs/RunDiagnosticsDrawer.jsx": {
@@ -726,27 +725,6 @@
         "bgcolor: '#F8F9FA',": 1,
         "bgcolor: '#E8F0FE',": 1,
         "color: '#041E49'": 1
-      }
-    },
-    "src/features/runs/glassbox/ReActSwimlane.jsx": {
-      "count": 22,
-      "lines": {
-        "bgcolor: '#FFFFFF'": 1,
-        "<BuildOutlined sx={{ fontSize: 15, color: '#5F6368' }} />": 1,
-        "bgcolor: '#E8F0FE',": 1,
-        "color: '#1967D2',": 1,
-        "<PsychologyOutlined sx={{ fontSize: 16, color: '#5F6368' }} />": 1,
-        "sx={{ height: 19, fontSize: 10.5, bgcolor: '#E6F4EA', color: '#137333' }}": 1,
-        "color: '#5F6368',": 2,
-        "bgcolor: '#F7F4FD',": 2,
-        "border: '1px dashed #D9CCF5',": 2,
-        "color: '#4A3B6B',": 2,
-        "border: '1px dashed #A8C7FA',": 1,
-        "bgcolor: '#F6F9FF'": 1,
-        "bgcolor: '#1A73E8',": 1,
-        "<Typography sx={{ fontSize: 12.5, fontWeight: 700, color: '#1967D2' }}>": 1,
-        "sx={{ height: 19, fontSize: 10.5, bgcolor: '#E8F0FE', color: '#1967D2' }}": 1,
-        "color: '#1A73E8',": 1
       }
     },
     "src/features/runs/glassbox/ToolGatewayPanel.jsx": {

@@ -34,3 +34,15 @@ body {
 .react-flow__edge-path {
   transition: stroke 0.18s ease;
 }
+
+/*
+ * 通知动效跟随系统「减少动态效果」。sonner 自身已带同一条媒体查询，
+ * 这里再兜一层，覆盖未来在 toast 内部追加的自定义过渡，避免前庭敏感用户被位移打扰。
+ */
+@media (prefers-reduced-motion: reduce) {
+  [data-sonner-toast],
+  [data-sonner-toast] > * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
