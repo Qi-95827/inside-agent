@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -6,10 +6,13 @@ import {
   Chip,
   CircularProgress,
   Divider,
+  IconButton,
+  InputAdornment,
   ListItemButton,
   ListItemText,
   Paper,
   Stack,
+  TextField,
   ToggleButton,
   ToggleButtonGroup,
   Typography,
@@ -21,15 +24,45 @@ import ArrowForwardRounded from '@mui/icons-material/ArrowForwardRounded';
 import PlayArrowRounded from '@mui/icons-material/PlayArrowRounded';
 import PauseRounded from '@mui/icons-material/PauseRounded';
 import GpsFixedRounded from '@mui/icons-material/GpsFixedRounded';
+import { ChevronDown, ChevronRight, Search, X } from 'lucide-react';
 import { runsApi } from '../../api/runs';
 import VirtualList from '../../components/VirtualList';
 import { TraceSection, Readout } from '../../components/WorkbenchDialog';
 import { clock } from '../../utils/format';
+import { googleTokens } from '../../theme/googleTheme';
 import { useI18n } from '../../i18n/I18nProvider';
 
 const filters = ['all', 'control', 'call'];
 
+/** 行内展开/收起的默认估计行高；真实高度由 VirtualList 的动态测量接管。 */
+const ROW_ESTIMATE = 56;
+/** 稳定引用：避免每次重渲染使虚拟器重建全表尺寸缓存。 */
+const estimateRowSize = () => ROW_ESTIMATE;
+const getEventKey = item => item.ID;
+
 const group = event => (/^(MODEL|TOOL)_/.test(event.EVENT_TYPE) ? 'call' : 'control');
+
+/**
+ * 关键词匹配：只做大小写不敏感的纯子串比较。
+ *
+ * <p>刻意不用 `new RegExp(keyword)`：用户输入 `[foo](bar)*` 这类正则元字符会直接抛错，
+ * 开放输入还可能被构造成 ReDoS。子串匹配对「找某条事件」已经足够。
+ */
+export function matchesKeyword(event, keyword, eventNames = {}) {
+  const query = String(keyword ?? '')
+    .trim()
+    .toLowerCase();
+  if (!query) return true;
+  const type = event?.EVENT_TYPE ?? '';
+  const fields = [
+    type,
+    eventNames[type] ?? '',
+    event?.MESSAGE ?? '',
+    event?.REASON_CODE ?? '',
+    `#${event?.RUN_SEQ ?? event?.ID ?? ''}`
+  ];
+  return fields.some(field => String(field).toLowerCase().includes(query));
+}
 
 const roleKey = event => {
   if (event.EVENT_TYPE?.startsWith('MODEL_')) return 'replay.role.model';
@@ -159,25 +192,39 @@ export default function RunReplayPanel({
   detail,
   events,
   eventsLoading = false,
-  eventNames,
+  eventNames = {},
   onLocate
 }) {
   const { t, locale } = useI18n();
   const theme = useTheme();
   const wide = useMediaQuery(theme.breakpoints.up('lg'));
   const [filter, setFilter] = useState('all');
+  const [keyword, setKeyword] = useState('');
   const [selectedId, setSelectedId] = useState(null);
   const [playing, setPlaying] = useState(false);
-  const [nodeDetail, setNodeDetail] = useState(null);
-  const [error, setError] = useState(null);
+  // 关联节点详情与错误严格绑定到请求目标（runId + nodeId + RUN_ID + CHECK_ID + EVENT_TYPE），
+  // 渲染期同步校验身份：跨节点或同节点切换检查/事件类型后的首次提交即隔离旧正文与旧错误，并按基线语义重新取证。
+  const [nodeDetailState, setNodeDetailState] = useState({ key: null, data: null, error: null });
+  // 行内正文展开态严格按事件 ID 存储：筛选重排后仍然跟随同一条事件，而不是数组下标。
+  const [expandedOverrides, setExpandedOverrides] = useState({});
+  const listRef = useRef(null);
 
   const ready = Boolean(detail?.run && view?.runId);
-  const scopedEvents = scopeEvents(events, view?.runId);
+  // 引用稳定：千级事件下避免每次渲染都重建过滤结果与虚拟器选项。
+  const scopedEvents = useMemo(() => scopeEvents(events, view?.runId), [events, view?.runId]);
 
-  // 固定行高窗口虚拟滚动：千级事件只渲染可视区域，滚动与选中的响应保持稳定。
+  // 窗口虚拟滚动：千级事件只渲染可视区域；动态行高由 VirtualList 真实测量。
   const listHeight = wide ? 540 : 220;
 
-  const visible = scopedEvents.filter(event => filter === 'all' || group(event) === filter);
+  const visible = useMemo(
+    () =>
+      scopedEvents.filter(
+        event =>
+          (filter === 'all' || group(event) === filter) &&
+          matchesKeyword(event, keyword, eventNames)
+      ),
+    [eventNames, filter, keyword, scopedEvents]
+  );
   const index = Math.max(
     0,
     visible.findIndex(event => event.ID === selectedId)
@@ -185,6 +232,23 @@ export default function RunReplayPanel({
   const event = visible[index];
   const nextId = visible[index + 1]?.ID;
   const nodeId = event?.NODE_ID;
+  const detailTargetKey =
+    view?.runId &&
+    nodeId &&
+    !(event?.RUN_ID && event.RUN_ID !== view.runId) &&
+    (event?.CHECK_ID || event?.EVENT_TYPE?.startsWith('HANDOFF'))
+      ? JSON.stringify([
+          view.runId,
+          nodeId,
+          event?.RUN_ID ?? null,
+          event?.CHECK_ID ?? null,
+          event?.EVENT_TYPE ?? null
+        ])
+      : null;
+  const nodeDetail =
+    detailTargetKey && nodeDetailState.key === detailTargetKey ? nodeDetailState.data : null;
+  const error =
+    detailTargetKey && nodeDetailState.key === detailTargetKey ? nodeDetailState.error : null;
 
   useEffect(() => {
     if (!playing) return undefined;
@@ -195,35 +259,61 @@ export default function RunReplayPanel({
     return () => clearTimeout(timer);
   }, [playing, nextId]);
 
+  // 切换运行：关键词、筛选、展开态、选中、播放与关联详情全部复位，绝不跨运行串状态。
   useEffect(() => {
+    setFilter('all');
+    setKeyword('');
+    setExpandedOverrides({});
     setSelectedId(null);
     setPlaying(false);
-    setNodeDetail(null);
-    setError(null);
+    setNodeDetailState({ key: null, data: null, error: null });
   }, [view?.runId]);
 
+  // 筛选条件变化后：仍命中的选中项保持选中，否则回退到首条；输入关键词同时停止自动播放。
   useEffect(() => {
-    setError(null);
-    if (
-      !view?.runId ||
-      !nodeId ||
-      (event?.RUN_ID && event.RUN_ID !== view.runId) ||
-      (!event?.CHECK_ID && !event?.EVENT_TYPE?.startsWith('HANDOFF'))
-    )
+    setSelectedId(previous => {
+      if (visible.length === 0) return null;
+      if (previous != null && visible.some(item => item.ID === previous)) return previous;
+      return visible[0]?.ID ?? null;
+    });
+    // 仅在筛选条件变化时校正；visible 由同一批状态派生，不需要单独依赖。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filter, keyword, view?.runId]);
+
+  // 把当前选中行滚动进视口：只在选中/筛选变化时触发，不打断用户手动滚动浏览。
+  useEffect(() => {
+    if (selectedId == null) return;
+    const target = visible.findIndex(item => item.ID === selectedId);
+    if (target < 0) return;
+    listRef.current?.scrollToIndex(target, { align: 'auto' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, filter, keyword]);
+
+  useEffect(() => {
+    if (!detailTargetKey || !view?.runId || !nodeId) {
+      setNodeDetailState({ key: null, data: null, error: null });
       return undefined;
+    }
+    const requestKey = detailTargetKey;
+    // 每次发起新目标请求先归零状态（防止同目标 ABA 切回时复用过期错误或详情）。
+    setNodeDetailState({ key: requestKey, data: null, error: null });
     let active = true;
     runsApi
       .nodeDetail(view.runId, nodeId)
       .then(row => {
-        if (active) setNodeDetail(row);
+        if (active) setNodeDetailState({ key: requestKey, data: row, error: null });
       })
       .catch(failure => {
-        if (active) setError(failure.message);
+        if (active) setNodeDetailState({ key: requestKey, data: null, error: failure.message });
       });
     return () => {
       active = false;
     };
-  }, [view?.runId, nodeId, event?.RUN_ID, event?.CHECK_ID, event?.EVENT_TYPE]);
+  }, [detailTargetKey, view?.runId, nodeId]);
+
+  const toggleRow = (id, expanded) => {
+    setExpandedOverrides(previous => ({ ...previous, [String(id)]: !expanded }));
+  };
 
   if (!ready) {
     return (
@@ -253,23 +343,61 @@ export default function RunReplayPanel({
             flexWrap: 'wrap'
           }}
         >
-          <ToggleButtonGroup
-            exclusive
-            size="small"
-            value={filter}
-            onChange={(_, value) => {
-              if (!value) return;
-              setFilter(value);
-              setSelectedId(null);
-              setPlaying(false);
-            }}
+          <Stack
+            direction="row"
+            spacing={1}
+            sx={{ alignItems: 'center', flexWrap: 'wrap', minWidth: 0 }}
           >
-            {filters.map(value => (
-              <ToggleButton key={value} value={value}>
-                {t(`replay.filter.${value}`)}
-              </ToggleButton>
-            ))}
-          </ToggleButtonGroup>
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              value={filter}
+              onChange={(_, value) => {
+                if (!value) return;
+                setFilter(value);
+                setPlaying(false);
+              }}
+            >
+              {filters.map(value => (
+                <ToggleButton key={value} value={value}>
+                  {t(`replay.filter.${value}`)}
+                </ToggleButton>
+              ))}
+            </ToggleButtonGroup>
+            <TextField
+              size="small"
+              value={keyword}
+              onChange={event => {
+                setKeyword(event.target.value);
+                // 输入关键词即视为人工接管：先停下自动播放，避免边筛边跳。
+                setPlaying(false);
+              }}
+              placeholder={t('replay.searchPlaceholder')}
+              data-testid="replay-keyword"
+              sx={{ width: { xs: '100%', sm: 240 } }}
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <Search size={16} />
+                    </InputAdornment>
+                  ),
+                  endAdornment: keyword ? (
+                    <InputAdornment position="end">
+                      <IconButton
+                        size="small"
+                        aria-label={t('replay.clearKeyword')}
+                        data-testid="replay-keyword-clear"
+                        onClick={() => setKeyword('')}
+                      >
+                        <X size={16} />
+                      </IconButton>
+                    </InputAdornment>
+                  ) : null
+                }
+              }}
+            />
+          </Stack>
           <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
             <Typography variant="caption" color="text.secondary" sx={{ mr: 0.5 }}>
               {visible.length ? index + 1 : 0} / {visible.length}
@@ -313,7 +441,9 @@ export default function RunReplayPanel({
             {eventsLoading
               ? t('replay.loadingEvents')
               : scopedEvents.length
-                ? t('replay.emptyCategory')
+                ? keyword.trim()
+                  ? t('replay.emptyKeyword')
+                  : t('replay.emptyCategory')
                 : t('replay.emptyRun')}
           </Alert>
         ) : (
@@ -331,28 +461,109 @@ export default function RunReplayPanel({
               </Typography>
               <Divider />
               <VirtualList
+                ref={listRef}
                 items={visible}
-                rowHeight={56}
+                dynamic
+                estimateSize={estimateRowSize}
+                rowHeight={ROW_ESTIMATE}
                 height={listHeight}
                 ariaLabel={t('replay.order')}
                 testId="replay-event-list"
-                getKey={item => item.ID}
-                renderRow={item => (
-                  <ListItemButton
-                    selected={item.ID === event.ID}
-                    onClick={() => {
-                      setPlaying(false);
-                      setSelectedId(item.ID);
-                    }}
-                    sx={{ borderRadius: 2, height: 52, mx: 0.6 }}
-                  >
-                    <ListItemText
-                      primary={eventNames[item.EVENT_TYPE] || item.EVENT_TYPE}
-                      secondary={`#${item.RUN_SEQ ?? item.ID} · ${clock(item.CREATED_AT, locale)}`}
-                      slotProps={{ primary: { fontSize: 13 }, secondary: { fontSize: 11.5 } }}
-                    />
-                  </ListItemButton>
-                )}
+                getKey={getEventKey}
+                scrollResetKey={JSON.stringify([view?.runId ?? '', filter, keyword])}
+                renderRow={item => {
+                  const selected = item.ID === event?.ID;
+                  const hasBody = Boolean(item.MESSAGE || item.REASON_CODE);
+                  // 选中行默认展示摘要；用户可手动收起，未选中行也可独立展开。
+                  const expanded = expandedOverrides[String(item.ID)] ?? selected;
+                  const label = eventNames[item.EVENT_TYPE] || item.EVENT_TYPE;
+                  return (
+                    <>
+                      {/*
+                        行内容用非按钮的 Flex 容器：选中的 ListItemButton 与展开按钮是兄弟节点，
+                        因此不存在 <button> 嵌套 <button> 的非法 DOM。
+                      */}
+                      <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.25, mx: 0.6 }}>
+                        <ListItemButton
+                          selected={selected}
+                          onClick={() => {
+                            setPlaying(false);
+                            setSelectedId(item.ID);
+                          }}
+                          data-testid={`replay-row-${item.ID}`}
+                          sx={{
+                            flex: 1,
+                            minWidth: 0,
+                            minHeight: 52,
+                            py: 0.75,
+                            borderRadius: 2,
+                            alignItems: 'flex-start'
+                          }}
+                        >
+                          <ListItemText
+                            primary={label}
+                            secondary={`#${item.RUN_SEQ ?? item.ID} · ${clock(item.CREATED_AT, locale)}`}
+                            slotProps={{
+                              // 长事件名自然折行，不做单行截断；样式放进 sx 避免透传未知 DOM 属性。
+                              primary: {
+                                sx: {
+                                  fontSize: 13,
+                                  whiteSpace: 'normal',
+                                  overflowWrap: 'anywhere'
+                                }
+                              },
+                              secondary: { sx: { fontSize: 11.5 } }
+                            }}
+                          />
+                        </ListItemButton>
+                        {hasBody && (
+                          <IconButton
+                            size="small"
+                            aria-expanded={expanded}
+                            aria-label={
+                              expanded
+                                ? t('replay.collapseRow', { name: label })
+                                : t('replay.expandRow', { name: label })
+                            }
+                            data-testid={`replay-row-toggle-${item.ID}`}
+                            onClick={() => toggleRow(item.ID, expanded)}
+                            sx={{ mt: 0.75 }}
+                          >
+                            {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                          </IconButton>
+                        )}
+                      </Box>
+                      {expanded && hasBody && (
+                        <Box
+                          data-testid={`replay-row-body-${item.ID}`}
+                          sx={{
+                            mx: 0.6,
+                            mb: 0.5,
+                            px: 1,
+                            py: 0.5,
+                            borderRadius: 2,
+                            bgcolor: 'action.hover',
+                            whiteSpace: 'pre-wrap',
+                            overflowWrap: 'anywhere',
+                            fontSize: 12,
+                            lineHeight: 1.65,
+                            color: 'text.secondary'
+                          }}
+                        >
+                          {item.MESSAGE}
+                          {item.REASON_CODE && (
+                            <Typography
+                              variant="caption"
+                              sx={{ display: 'block', mt: 0.25, fontWeight: 600 }}
+                            >
+                              {t('replay.reasonCode', { code: item.REASON_CODE })}
+                            </Typography>
+                          )}
+                        </Box>
+                      )}
+                    </>
+                  );
+                }}
               />
             </Paper>
 
@@ -366,7 +577,7 @@ export default function RunReplayPanel({
                   <Chip
                     size="small"
                     label={t(roleKey(event))}
-                    sx={{ bgcolor: '#E8F0FE', color: '#1967D2' }}
+                    sx={{ bgcolor: googleTokens.infoBg, color: googleTokens.infoFg }}
                   />
 
                   <Typography variant="caption" color="text.secondary">

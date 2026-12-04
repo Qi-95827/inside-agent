@@ -8,8 +8,8 @@
     "extensions": [".js", ".jsx", ".ts", ".tsx"],
     "excludedPaths": ["src/theme/**", "src/test/**", "**/*.test.*"]
   },
-  "totalCount": 767,
-  "fileCount": 74,
+  "totalCount": 765,
+  "fileCount": 73,
   "files": {
     "src/components/AppLogo.jsx": {
       "count": 4,
@@ -624,12 +624,6 @@
         "? '#137333'": 1,
         "? '#B06000'": 1,
         ": '#C5221F'": 1
-      }
-    },
-    "src/features/runs/RunReplayPanel.jsx": {
-      "count": 2,
-      "lines": {
-        "sx={{ bgcolor: '#E8F0FE', color: '#1967D2' }}": 1
       }
     },
     "src/features/runs/RunRoundsBar.jsx": {

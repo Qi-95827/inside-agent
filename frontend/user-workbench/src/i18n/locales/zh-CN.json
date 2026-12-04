@@ -2424,5 +2424,10 @@
   "commandPalette.shortcutMac": "⌘K",
   "swimlane.reasoningDuration": "观察 {seconds} 秒",
   "swimlane.reasoningTruncated": "实时预览仅保留末尾 4,000 字，结束后可查看落库记录",
-  "swimlane.payloadTruncated": "本次模型调用载荷存在截断"
+  "swimlane.payloadTruncated": "本次模型调用载荷存在截断",
+  "replay.searchPlaceholder": "按事件名、正文、原因码或 #序号筛选",
+  "replay.clearKeyword": "清空筛选",
+  "replay.expandRow": "展开「{name}」的行内正文",
+  "replay.collapseRow": "收起「{name}」的行内正文",
+  "replay.emptyKeyword": "没有匹配该关键词的事件。"
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import AuthGate from './AuthGate';
@@ -223,10 +223,16 @@ describe('AuthGate 跨账号缓存安全闭环', () => {
 
     // 2. 模拟另一标签页已切换为 B：本页无 401、无本页登录，直接经会话查询刷新拿到 B。
     currentUser = 'bob';
-    await client.refetchQueries({ queryKey: ['auth', 'status'] });
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['auth', 'status'] });
+    });
 
-    // 等待新身份发布完成并重新挂出壳层。
-    await screen.findByTestId('topbar-command-trigger');
+    // 等待旧账号新鲜缓存清零且新身份 B 发布完成并重新挂出壳层（避免命中 A 卸载前的旧按钮）。
+    await waitFor(() => {
+      expect(client.getQueryData(['tasks'])).toBeUndefined();
+      expect(client.getQueryData(['workspaces'])).toBeUndefined();
+      expect(screen.getByTestId('topbar-command-trigger')).toBeInTheDocument();
+    });
 
     // 3. B 首次打开面板：A 的新鲜缓存已在发布 B 前清空，绝不可命中 A 的任务或工作区。
     await openPalette();

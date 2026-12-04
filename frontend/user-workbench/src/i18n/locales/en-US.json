@@ -2424,5 +2424,10 @@
   "commandPalette.shortcutMac": "⌘K",
   "swimlane.reasoningDuration": "Observed {seconds}s",
   "swimlane.reasoningTruncated": "Live preview keeps only the last 4,000 characters; the stored record is available after the run finishes.",
-  "swimlane.payloadTruncated": "This model call payload was truncated"
+  "swimlane.payloadTruncated": "This model call payload was truncated",
+  "replay.searchPlaceholder": "Filter by event, body, reason code or #seq",
+  "replay.clearKeyword": "Clear filter",
+  "replay.expandRow": "Expand inline body for \"{name}\"",
+  "replay.collapseRow": "Collapse inline body for \"{name}\"",
+  "replay.emptyKeyword": "No events match this keyword."
 }
