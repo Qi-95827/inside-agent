@@ -7,12 +7,12 @@ import { googleTokens } from '../../../theme/googleTheme';
 import { useI18n } from '../../../i18n/I18nProvider';
 
 const SEGMENTS = [
-  ['SYSTEM', '#1A73E8'],
-  ['SKILLS', '#8430CE'],
-  ['MEMORY', '#0B8043'],
-  ['HANDOFF', '#B06000'],
-  ['TOOL_OUTPUTS', '#D93025'],
-  ['HISTORY', '#5F6368']
+  ['SYSTEM', 'var(--wb-primary)'],
+  ['SKILLS', 'var(--wb-purple-accent)'],
+  ['MEMORY', 'var(--wb-success-deep)'],
+  ['HANDOFF', 'var(--wb-warning-fg)'],
+  ['TOOL_OUTPUTS', 'var(--wb-error-accent)'],
+  ['HISTORY', 'var(--wb-text-secondary)']
 ];
 
 /**
@@ -38,7 +38,7 @@ export default function ContextMeterBar({ context, models }) {
       sx={{
         p: 1.25,
         borderRadius: 2.5,
-        bgcolor: '#FFFFFF',
+        bgcolor: 'var(--wb-surface)',
         border: `1px solid ${googleTokens.outline}`
       }}
     >
@@ -53,7 +53,11 @@ export default function ContextMeterBar({ context, models }) {
         <Chip
           size="small"
           label={t(`context.tier.${tier}`)}
-          sx={{ bgcolor: '#E8F0FE', color: '#174EA6', fontWeight: 600 }}
+          sx={{
+            bgcolor: 'var(--wb-primary-softer)',
+            color: 'var(--wb-primary-deep)',
+            fontWeight: 600
+          }}
         />
         <Typography variant="caption" color="text.secondary">
           {t('context.before', { tokens: context.beforeTokens ?? 0 })} →{' '}
@@ -76,7 +80,7 @@ export default function ContextMeterBar({ context, models }) {
           height: 10,
           borderRadius: 9999,
           overflow: 'hidden',
-          bgcolor: '#F1F3F4'
+          bgcolor: 'var(--wb-neutral-bg)'
         }}
         role="img"
         aria-label={t('context.title')}

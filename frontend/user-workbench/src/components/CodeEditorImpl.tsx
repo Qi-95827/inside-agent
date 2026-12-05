@@ -1,14 +1,15 @@
 import { useEffect, useRef } from 'react';
 import { Compartment, EditorState, Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { useTheme } from '@mui/material/styles';
 import {
   contentAttributes,
   editorBaseExtensions,
+  editorThemeExtensions,
   languageExtension,
   placeholderFor,
   readOnlyExtensions
 } from './code/editorSetup';
+import { useThemeMode } from '../theme/ThemeModeProvider';
 import type { CodeLanguageId, LineSeparator } from './code/languages';
 
 export interface CodeEditorImplProps {
@@ -38,6 +39,10 @@ export interface CodeEditorImplProps {
  * - 外部 `value` 同步使用 `Transaction.addToHistory.of(false)` 与 `state.sliceDoc()`，
  *   既不污染撤销栈，又忠实保留原文件 CRLF/LF 行分隔符；
  * - `readOnly` 通过 `Compartment` 动态切换，读取在途临时锁编辑不会丢弃当前文件的撤销历史。
+ *
+ * <p>Phase 3A 双主题：主题与语法高亮放进独立 `themeCompartment`，`resolvedMode` 变化时
+ * 只 `dispatch({ effects: reconfigure(...) })` 热替换样式，**绝不重建 `EditorView`**，
+ * 因此未保存草稿、光标选区、滚动位置与撤销栈在 Light ↔ Dark 切换中 100% 保留。
  */
 export default function CodeEditorImpl({
   value,
@@ -54,15 +59,19 @@ export default function CodeEditorImpl({
   testId = 'code-editor-surface',
   onReady
 }: CodeEditorImplProps) {
-  const theme = useTheme();
+  const { resolvedMode } = useThemeMode();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const readOnlyCompartmentRef = useRef(new Compartment());
+  const themeCompartmentRef = useRef(new Compartment());
+  const appliedModeRef = useRef(resolvedMode);
   const suppressChangeRef = useRef(false);
   const readOnlyRef = useRef(readOnly);
+  const plainTextRef = useRef(plainText);
   const onChangeRef = useRef(onChange);
   const onReadyRef = useRef(onReady);
   readOnlyRef.current = readOnly;
+  plainTextRef.current = plainText;
   onChangeRef.current = onChange;
   onReadyRef.current = onReady;
 
@@ -72,8 +81,9 @@ export default function CodeEditorImpl({
     const readOnlyCompartment = readOnlyCompartmentRef.current;
     const extensions = [
       EditorState.lineSeparator.of(lineSeparator),
-      ...editorBaseExtensions(theme, { readOnly: false, plainText }),
+      ...editorBaseExtensions({ readOnly: false }),
       readOnlyCompartment.of(readOnlyRef.current ? readOnlyExtensions : []),
+      themeCompartmentRef.current.of(editorThemeExtensions(resolvedMode, plainText)),
       ...(plainText ? [] : [languageExtension(language)]),
       placeholderFor(placeholder),
       contentAttributes({ 'aria-label': ariaLabel || 'code editor', 'data-testid': testId }),
@@ -89,14 +99,15 @@ export default function CodeEditorImpl({
       parent: host
     });
     viewRef.current = view;
+    appliedModeRef.current = resolvedMode;
     onReadyRef.current?.(view);
     return () => {
       view.destroy();
       viewRef.current = null;
     };
-    // documentKey / 语言 / 行分隔符 / 纯文本变化时重建实例以隔离历史；readOnly 改由 Compartment 动态重配。
+    // documentKey / 语言 / 行分隔符 / 纯文本变化时重建实例以隔离历史；readOnly 与主题由 Compartment 动态重配。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [documentKey, theme, language, lineSeparator, plainText, placeholder, ariaLabel, testId]);
+  }, [documentKey, language, lineSeparator, plainText, placeholder, ariaLabel, testId]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -105,6 +116,19 @@ export default function CodeEditorImpl({
       effects: readOnlyCompartmentRef.current.reconfigure(readOnly ? readOnlyExtensions : [])
     });
   }, [readOnly]);
+
+  // 双主题热切换：只重配主题分室，文档内容、选区与撤销历史完全不动。
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    if (appliedModeRef.current === resolvedMode) return;
+    appliedModeRef.current = resolvedMode;
+    view.dispatch({
+      effects: themeCompartmentRef.current.reconfigure(
+        editorThemeExtensions(resolvedMode, plainTextRef.current)
+      )
+    });
+  }, [resolvedMode]);
 
   useEffect(() => {
     const view = viewRef.current;

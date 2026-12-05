@@ -66,7 +66,7 @@ export default function AssemblyBlueprintPanel({ node, attempts, toolFunnel = nu
         sx={{
           p: 1.5,
           borderRadius: 3,
-          bgcolor: '#F8F9FA',
+          bgcolor: 'var(--wb-canvas)',
           border: `1px solid ${googleTokens.outline}`
         }}
       >
@@ -110,7 +110,7 @@ export default function AssemblyBlueprintPanel({ node, attempts, toolFunnel = nu
         sx={{
           p: 1.5,
           borderRadius: 3,
-          bgcolor: '#FFFFFF',
+          bgcolor: 'var(--wb-surface)',
           border: `1px solid ${googleTokens.outline}`
         }}
       >
@@ -125,7 +125,12 @@ export default function AssemblyBlueprintPanel({ node, attempts, toolFunnel = nu
               size="small"
               data-testid="assembly-funnel-attempt"
               label={t('assembly.attempt', { number: attemptNo })}
-              sx={{ height: 20, fontSize: 11, bgcolor: '#F3E8FD', color: '#7627BB' }}
+              sx={{
+                height: 20,
+                fontSize: 11,
+                bgcolor: 'var(--wb-purple-bg)',
+                color: 'var(--wb-purple-deep)'
+              }}
             />
           )}
         </Stack>
@@ -179,15 +184,15 @@ export default function AssemblyBlueprintPanel({ node, attempts, toolFunnel = nu
                   px: 1,
                   py: 0.55,
                   borderRadius: 2,
-                  bgcolor: '#FCE8E6',
-                  color: '#C5221F'
+                  bgcolor: 'var(--wb-error-bg)',
+                  color: 'var(--wb-error-fg)'
                 }}
               >
                 <LockOutlined sx={{ fontSize: 14, flexShrink: 0 }} />
                 <Typography variant="caption" sx={{ fontWeight: 600 }}>
                   {toolNameLabel(tool.kind, locale)}
                 </Typography>
-                <Typography variant="caption" sx={{ color: '#A50E0E' }}>
+                <Typography variant="caption" sx={{ color: 'var(--wb-error-deep)' }}>
                   — {filterReason(tool.reason)}
                 </Typography>
               </Stack>
@@ -218,8 +223,8 @@ export default function AssemblyBlueprintPanel({ node, attempts, toolFunnel = nu
                     px: 1,
                     py: 0.55,
                     borderRadius: 2,
-                    bgcolor: decision.allowed ? googleTokens.successBg : '#FCE8E6',
-                    color: decision.allowed ? googleTokens.successFg : '#C5221F'
+                    bgcolor: decision.allowed ? googleTokens.successBg : 'var(--wb-error-bg)',
+                    color: decision.allowed ? googleTokens.successFg : 'var(--wb-error-fg)'
                   }}
                 >
                   {decision.allowed ? (
@@ -252,7 +257,7 @@ export default function AssemblyBlueprintPanel({ node, attempts, toolFunnel = nu
           sx={{
             p: 1.5,
             borderRadius: 3,
-            bgcolor: '#FFFFFF',
+            bgcolor: 'var(--wb-surface)',
             border: `1px solid ${googleTokens.outline}`
           }}
         >
@@ -280,7 +285,7 @@ export default function AssemblyBlueprintPanel({ node, attempts, toolFunnel = nu
           sx={{
             p: 1.5,
             borderRadius: 3,
-            bgcolor: '#FFFFFF',
+            bgcolor: 'var(--wb-surface)',
             border: `1px solid ${googleTokens.outline}`
           }}
         >
@@ -298,13 +303,17 @@ export default function AssemblyBlueprintPanel({ node, attempts, toolFunnel = nu
                   px: 0.75,
                   py: 0.5,
                   borderRadius: 2,
-                  bgcolor: '#F8F9FA'
+                  bgcolor: 'var(--wb-canvas)'
                 }}
               >
                 <Chip
                   size="small"
                   label={`${t(`memory.type.${match.memoryType}`)} · ${Number(match.score).toFixed(2)}`}
-                  sx={{ bgcolor: '#E6F4EA', color: '#137333', fontWeight: 600 }}
+                  sx={{
+                    bgcolor: 'var(--wb-success-bg)',
+                    color: 'var(--wb-success-fg)',
+                    fontWeight: 600
+                  }}
                 />
                 <Typography
                   variant="caption"

@@ -220,7 +220,7 @@ export default function StudioInspector({
           flexShrink: 0,
           height: '100%',
           borderLeft: `1px solid ${googleTokens.outline}`,
-          bgcolor: '#FFFFFF',
+          bgcolor: 'var(--wb-surface)',
           p: 2
         }}
       >
@@ -243,7 +243,7 @@ export default function StudioInspector({
           height: '100%',
           overflowY: 'auto',
           borderLeft: `1px solid ${googleTokens.outline}`,
-          bgcolor: '#FFFFFF',
+          bgcolor: 'var(--wb-surface)',
           p: 2
         }}
       >
@@ -323,7 +323,7 @@ export default function StudioInspector({
         height: '100%',
         overflowY: 'auto',
         borderLeft: `1px solid ${googleTokens.outline}`,
-        bgcolor: '#FFFFFF',
+        bgcolor: 'var(--wb-surface)',
         p: 2
       }}
     >

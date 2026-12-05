@@ -47,7 +47,7 @@ export default function RunEvidencePanel({ runId, detail }) {
   return (
     <Box
       sx={{
-        bgcolor: '#FFFFFF',
+        bgcolor: 'var(--wb-surface)',
         border: `1px solid ${googleTokens.outline}`,
         borderRadius: 4,
         p: { xs: 2, sm: 2.5 }

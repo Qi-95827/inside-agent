@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Box, Modal, Typography } from '@mui/material';
-import { alpha, type Theme } from '@mui/material/styles';
 import { Command } from 'cmdk';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../features/auth/AuthGate';
 import { useI18n } from '../i18n/I18nProvider';
+import { useThemeMode } from '../theme/ThemeModeProvider';
 import { tasksApi } from '../api/tasks';
 import { workspacesApi } from '../api/workspaces';
 import {
@@ -27,6 +27,13 @@ type FocusIntent = 'restore' | 'none';
 const FOCUSABLE_SELECTOR =
   'input:not([disabled]), button:not([disabled]), [href], select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/** 外观三态命令：标签走 i18n，键与 `ThemeModeOption` 完全一致。 */
+const THEME_COMMAND_OPTIONS = [
+  { key: 'light', labelKey: 'commandPalette.action.themeLight' },
+  { key: 'dark', labelKey: 'commandPalette.action.themeDark' },
+  { key: 'system', labelKey: 'commandPalette.action.themeSystem' }
+] as const;
+
 const itemSx = {
   display: 'flex',
   alignItems: 'center',
@@ -43,10 +50,12 @@ const itemSx = {
 /**
  * 全局命令面板（Step 2C 薄封装，基于 `cmdk` + MUI `Modal` 焦点圈定）。
  *
- * <p>注册的命令全部可执行，没有任何「切换深浅主题」之类的空壳项：
+ * <p>注册的命令全部可执行：
  * ① 页面导航按会话能力裁剪，管理员专属页面在非管理员会话里**根本不注册**；
  * ② 快捷动作复用既有路径（`/?new=1`、`toggleLocale`、`handleToggleCollapsed`）；
- * ③ 对象检索复用既有 `['tasks']` / `['workspaces']` 查询缓存，只展示标题、分支/状态与短 ID，
+ * ③ Phase 3A 起正式注册**三条真实可执行的外观命令**（浅色 / 深色 / 跟随系统），
+ *    执行后立即改写 `<html data-wb-theme>` 与持久化键，并把焦点精确归还打开前元素；
+ * ④ 对象检索复用既有 `['tasks']` / `['workspaces']` 查询缓存，只展示标题、分支/状态与短 ID，
  *    **不向 `localStorage` / `sessionStorage` 写入任何搜索历史、任务正文或工作区路径**。
  *
  * <p>快捷键、模态圈定与焦点：全局只接管 `Ctrl/⌘ + K`；输入法合成中（`isComposing` / `keyCode 229`）
@@ -60,6 +69,7 @@ export default function CommandPalette({
   onToggleCollapsed
 }: CommandPaletteProps) {
   const { t, locale, toggleLocale } = useI18n();
+  const { mode, setMode } = useThemeMode();
   const navigate = useNavigate();
   const auth = useAuth() as {
     user?: { id?: string; username?: string; role?: string } | null;
@@ -225,7 +235,7 @@ export default function CommandPalette({
       slotProps={{
         backdrop: {
           'data-testid': 'command-palette-overlay',
-          sx: { bgcolor: (theme: Theme) => alpha(theme.palette.text.primary, 0.32) }
+          sx: { bgcolor: 'var(--wb-scrim)' }
         } as Record<string, unknown>
       }}
       sx={{
@@ -354,6 +364,34 @@ export default function CommandPalette({
                   </Box>
                 </Command.Item>
               )}
+            </Command.Group>
+
+            {/*
+              外观命令：三条都真实可执行。切换主题属于非导航动作，执行后关闭面板并
+              把焦点精确归还打开前的触发元素，不抢新页面的自动聚焦。
+            */}
+            <Command.Group heading={t('commandPalette.group.appearance')}>
+              {THEME_COMMAND_OPTIONS.map(option => (
+                <Command.Item
+                  key={`theme:${option.key}`}
+                  value={`${t(option.labelKey)} ${option.key} theme`}
+                  onSelect={() => runAction(() => setMode(option.key), 'restore')}
+                  asChild
+                >
+                  <Box data-testid={`command-theme-${option.key}`} sx={itemSx}>
+                    <Typography variant="body2" sx={{ flex: 1, minWidth: 0 }} noWrap>
+                      {t(option.labelKey)}
+                    </Typography>
+                    {mode === option.key && (
+                      <Typography variant="caption" color="text.secondary">
+                        {t('commandPalette.action.themeHint', {
+                          mode: t(`appearance.${option.key}`)
+                        })}
+                      </Typography>
+                    )}
+                  </Box>
+                </Command.Item>
+              ))}
             </Command.Group>
 
             {taskItems.length > 0 && (

@@ -86,10 +86,10 @@ const BOUNDARY_FILTERS: Array<{ id: 'all' | SafetyBoundaryId; label: BilingualTe
 ];
 
 const SCOPE_TONE: Record<string, { bg: string; fg: string }> = {
-  TEXT_ONLY: { bg: '#E8F0FE', fg: '#174EA6' },
-  WORKSPACE_READ_ONLY: { bg: '#E6F4EA', fg: '#137333' },
-  WORKSPACE_WRITE_AUTHORIZED: { bg: '#FEF7E0', fg: '#B06000' },
-  WORKSPACE_BUG_FIX: { bg: '#FCE8E6', fg: '#A50E0E' }
+  TEXT_ONLY: { bg: 'var(--wb-primary-softer)', fg: 'var(--wb-primary-deep)' },
+  WORKSPACE_READ_ONLY: { bg: 'var(--wb-success-bg)', fg: 'var(--wb-success-fg)' },
+  WORKSPACE_WRITE_AUTHORIZED: { bg: 'var(--wb-warning-bg)', fg: 'var(--wb-warning-fg)' },
+  WORKSPACE_BUG_FIX: { bg: 'var(--wb-error-bg)', fg: 'var(--wb-error-deep)' }
 };
 
 /**
@@ -296,7 +296,7 @@ export default function BuiltInInternalsView({
           p: 2.5,
           mb: 2.5,
           borderRadius: 3.5,
-          bgcolor: '#FFFFFF',
+          bgcolor: 'var(--wb-surface)',
           border: `1px solid ${googleTokens.outline}`
         }}
       >
@@ -307,8 +307,8 @@ export default function BuiltInInternalsView({
         >
           <Box>
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 0.5 }}>
-              <VerifiedUserOutlined sx={{ color: '#1967D2', fontSize: 22 }} />
-              <Typography sx={{ fontSize: 19, fontWeight: 700, color: '#202124' }}>
+              <VerifiedUserOutlined sx={{ color: 'var(--wb-info-fg)', fontSize: 22 }} />
+              <Typography sx={{ fontSize: 19, fontWeight: 700, color: 'var(--wb-text-strong)' }}>
                 {t('architecture.internals.title')}
               </Typography>
             </Stack>
@@ -324,7 +324,7 @@ export default function BuiltInInternalsView({
             onClick={() => onJumpToDiagram('production-safety-boundaries', 'boundary-grant')}
             sx={{
               flexShrink: 0,
-              borderRadius: 9999,
+              borderRadius: 8,
               px: 2,
               textTransform: 'none',
               fontWeight: 600
@@ -351,11 +351,13 @@ export default function BuiltInInternalsView({
               sx={{
                 p: 1.25,
                 borderRadius: 2.5,
-                bgcolor: '#F8FAFD',
-                border: '1px solid #E4E9F2'
+                bgcolor: 'var(--wb-primary-tint)',
+                border: '1px solid var(--wb-outline)'
               }}
             >
-              <Typography sx={{ fontSize: 20, fontWeight: 700, color: '#1967D2', lineHeight: 1.2 }}>
+              <Typography
+                sx={{ fontSize: 20, fontWeight: 700, color: 'var(--wb-info-fg)', lineHeight: 1.2 }}
+              >
                 {stat.value}
               </Typography>
               <Typography variant="caption" color="text.secondary">
@@ -446,7 +448,7 @@ export default function BuiltInInternalsView({
               )
             }
           }}
-          sx={{ width: { xs: '100%', md: 280 }, bgcolor: '#FFFFFF', borderRadius: 2 }}
+          sx={{ width: { xs: '100%', md: 280 }, bgcolor: 'var(--wb-surface)', borderRadius: 2 }}
         />
       </Stack>
 
@@ -464,9 +466,9 @@ export default function BuiltInInternalsView({
                   label={pick(filter.label, locale)}
                   onClick={() => setBoundaryFilter(filter.id)}
                   sx={{
-                    bgcolor: active ? '#E8F0FE' : '#FFFFFF',
-                    color: active ? '#1967D2' : '#3C4043',
-                    border: `1px solid ${active ? '#AECBFA' : googleTokens.outline}`,
+                    bgcolor: active ? 'var(--wb-primary-softer)' : 'var(--wb-surface)',
+                    color: active ? 'var(--wb-info-fg)' : 'var(--wb-text-secondary)',
+                    border: `1px solid ${active ? 'var(--wb-primary-border)' : googleTokens.outline}`,
                     fontWeight: active ? 700 : 500
                   }}
                 />
@@ -487,7 +489,7 @@ export default function BuiltInInternalsView({
                 sx={{
                   p: 2,
                   borderRadius: 3,
-                  bgcolor: '#FFFFFF',
+                  bgcolor: 'var(--wb-surface)',
                   border: `1px solid ${googleTokens.outline}`,
                   display: 'flex',
                   flexDirection: 'column',
@@ -512,13 +514,18 @@ export default function BuiltInInternalsView({
                         fontFamily: "'JetBrains Mono', 'Cascadia Code', monospace",
                         fontWeight: 700,
                         fontSize: 12,
-                        bgcolor: '#F1F3F4'
+                        bgcolor: 'var(--wb-neutral-bg)'
                       }}
                     />
                     <Chip
                       size="small"
                       label={pick(item.boundaryLabel, locale)}
-                      sx={{ fontSize: 11, bgcolor: '#E8F0FE', color: '#174EA6', fontWeight: 600 }}
+                      sx={{
+                        fontSize: 11,
+                        bgcolor: 'var(--wb-primary-softer)',
+                        color: 'var(--wb-primary-deep)',
+                        fontWeight: 600
+                      }}
                     />
                   </Stack>
                   <Button
@@ -541,11 +548,17 @@ export default function BuiltInInternalsView({
                   {item.sourcePath}
                 </Typography>
 
-                <Typography variant="body2" sx={{ color: '#202124', lineHeight: 1.55 }}>
+                <Typography
+                  variant="body2"
+                  sx={{ color: 'var(--wb-text-strong)', lineHeight: 1.55 }}
+                >
                   <strong>{t('architecture.internals.label.protectsAgainst')}：</strong>
                   {pick(item.protectsAgainst, locale)}
                 </Typography>
-                <Typography variant="body2" sx={{ color: '#3C4043', lineHeight: 1.55 }}>
+                <Typography
+                  variant="body2"
+                  sx={{ color: 'var(--wb-text-secondary)', lineHeight: 1.55 }}
+                >
                   <strong>{t('architecture.internals.label.invariant')}：</strong>
                   {pick(item.invariant, locale)}
                 </Typography>
@@ -554,9 +567,9 @@ export default function BuiltInInternalsView({
                   sx={{
                     p: 1,
                     borderRadius: 2,
-                    bgcolor: '#F3FAF5',
-                    border: '1px solid #CEEAD6',
-                    color: '#137333',
+                    bgcolor: 'var(--wb-success-tint)',
+                    border: '1px solid var(--wb-success-border)',
+                    color: 'var(--wb-success-fg)',
                     lineHeight: 1.5
                   }}
                 >
@@ -584,7 +597,7 @@ export default function BuiltInInternalsView({
               sx={{
                 p: 2,
                 borderRadius: 3,
-                bgcolor: '#FFFFFF',
+                bgcolor: 'var(--wb-surface)',
                 border: `1px solid ${googleTokens.outline}`,
                 display: 'flex',
                 flexDirection: 'column',
@@ -597,7 +610,9 @@ export default function BuiltInInternalsView({
                   spacing={0.75}
                   sx={{ alignItems: 'center', flexWrap: 'wrap' }}
                 >
-                  <Typography sx={{ fontSize: 15, fontWeight: 700, color: '#202124' }}>
+                  <Typography
+                    sx={{ fontSize: 15, fontWeight: 700, color: 'var(--wb-text-strong)' }}
+                  >
                     {pick(tool.displayName, locale)}
                   </Typography>
                   <Chip
@@ -606,8 +621,14 @@ export default function BuiltInInternalsView({
                     sx={{
                       fontFamily: "'JetBrains Mono', monospace",
                       fontSize: 11,
-                      bgcolor: tool.category === 'builtin' ? '#E6F4EA' : '#F3E8FD',
-                      color: tool.category === 'builtin' ? '#137333' : '#681DA8',
+                      bgcolor:
+                        tool.category === 'builtin'
+                          ? 'var(--wb-success-bg)'
+                          : 'var(--wb-purple-bg)',
+                      color:
+                        tool.category === 'builtin'
+                          ? 'var(--wb-success-fg)'
+                          : 'var(--wb-purple-fg)',
                       fontWeight: 700
                     }}
                   />
@@ -616,8 +637,12 @@ export default function BuiltInInternalsView({
                     label={tool.effect}
                     sx={{
                       fontSize: 10.5,
-                      bgcolor: tool.effect === 'WRITE' ? '#FCE8E6' : '#F1F3F4',
-                      color: tool.effect === 'WRITE' ? '#A50E0E' : '#3C4043',
+                      bgcolor:
+                        tool.effect === 'WRITE' ? 'var(--wb-error-bg)' : 'var(--wb-neutral-bg)',
+                      color:
+                        tool.effect === 'WRITE'
+                          ? 'var(--wb-error-deep)'
+                          : 'var(--wb-text-secondary)',
                       fontWeight: 600
                     }}
                   />
@@ -648,7 +673,7 @@ export default function BuiltInInternalsView({
                     sx={{
                       fontFamily: "'JetBrains Mono', monospace",
                       fontSize: 11,
-                      bgcolor: '#F8FAFD'
+                      bgcolor: 'var(--wb-primary-tint)'
                     }}
                   />
                 )}
@@ -664,13 +689,16 @@ export default function BuiltInInternalsView({
                     sx={{
                       fontFamily: "'JetBrains Mono', monospace",
                       fontSize: 11,
-                      bgcolor: '#F1F3F4'
+                      bgcolor: 'var(--wb-neutral-bg)'
                     }}
                   />
                 ))}
               </Stack>
 
-              <Typography variant="body2" sx={{ color: '#3C4043', lineHeight: 1.55 }}>
+              <Typography
+                variant="body2"
+                sx={{ color: 'var(--wb-text-secondary)', lineHeight: 1.55 }}
+              >
                 {pick(tool.securityConstraints, locale)}
               </Typography>
               <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5 }}>
@@ -713,7 +741,7 @@ export default function BuiltInInternalsView({
                     sx={{
                       p: 2,
                       borderRadius: 3,
-                      bgcolor: '#FFFFFF',
+                      bgcolor: 'var(--wb-surface)',
                       border: `1px solid ${googleTokens.outline}`
                     }}
                   >
@@ -742,8 +770,8 @@ export default function BuiltInInternalsView({
                           sx={{
                             p: 1,
                             borderRadius: 2,
-                            bgcolor: '#F8FAFD',
-                            border: '1px solid #E4E9F2'
+                            bgcolor: 'var(--wb-primary-tint)',
+                            border: '1px solid var(--wb-outline)'
                           }}
                         >
                           <Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>
@@ -783,7 +811,7 @@ export default function BuiltInInternalsView({
                     sx={{
                       p: 2,
                       borderRadius: 3,
-                      bgcolor: '#FFFFFF',
+                      bgcolor: 'var(--wb-surface)',
                       border: `1px solid ${googleTokens.outline}`
                     }}
                   >
@@ -797,7 +825,7 @@ export default function BuiltInInternalsView({
                       variant="caption"
                       sx={{
                         fontFamily: "'JetBrains Mono', monospace",
-                        color: '#174EA6',
+                        color: 'var(--wb-primary-deep)',
                         display: 'block',
                         mb: 0.5
                       }}
@@ -830,7 +858,7 @@ export default function BuiltInInternalsView({
                   sx={{
                     p: 2,
                     borderRadius: 3,
-                    bgcolor: '#FFFFFF',
+                    bgcolor: 'var(--wb-surface)',
                     border: `1px solid ${googleTokens.outline}`
                   }}
                 >
@@ -848,13 +876,17 @@ export default function BuiltInInternalsView({
                       sx={{
                         fontFamily: "'JetBrains Mono', monospace",
                         fontSize: 11,
-                        bgcolor: '#F1F3F4'
+                        bgcolor: 'var(--wb-neutral-bg)'
                       }}
                     />
                     <Chip
                       size="small"
                       label={agent.role}
-                      sx={{ fontSize: 11, bgcolor: '#E8F0FE', color: '#174EA6' }}
+                      sx={{
+                        fontSize: 11,
+                        bgcolor: 'var(--wb-primary-softer)',
+                        color: 'var(--wb-primary-deep)'
+                      }}
                     />
                   </Stack>
                   <Typography
@@ -897,7 +929,7 @@ export default function BuiltInInternalsView({
                   sx={{
                     p: 2,
                     borderRadius: 3,
-                    bgcolor: '#FFFFFF',
+                    bgcolor: 'var(--wb-surface)',
                     border: `1px solid ${googleTokens.outline}`
                   }}
                 >
@@ -919,7 +951,10 @@ export default function BuiltInInternalsView({
                   >
                     {pick(check.stage, locale)}
                   </Typography>
-                  <Typography variant="body2" sx={{ color: '#202124', mb: 0.75, lineHeight: 1.55 }}>
+                  <Typography
+                    variant="body2"
+                    sx={{ color: 'var(--wb-text-strong)', mb: 0.75, lineHeight: 1.55 }}
+                  >
                     {pick(check.purpose, locale)}
                   </Typography>
                   <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5 }}>
@@ -942,14 +977,17 @@ export default function BuiltInInternalsView({
               }}
             >
               {filteredTemplates.map(tpl => {
-                const scopeTone = SCOPE_TONE[tpl.scope] ?? { bg: '#F1F3F4', fg: '#3C4043' };
+                const scopeTone = SCOPE_TONE[tpl.scope] ?? {
+                  bg: 'var(--wb-neutral-bg)',
+                  fg: 'var(--wb-text-secondary)'
+                };
                 return (
                   <Box
                     key={tpl.id}
                     sx={{
                       p: 2,
                       borderRadius: 3,
-                      bgcolor: '#FFFFFF',
+                      bgcolor: 'var(--wb-surface)',
                       border: `1px solid ${googleTokens.outline}`
                     }}
                   >
@@ -982,11 +1020,11 @@ export default function BuiltInInternalsView({
                       sx={{
                         display: 'block',
                         fontFamily: "'JetBrains Mono', monospace",
-                        bgcolor: '#F8FAFD',
+                        bgcolor: 'var(--wb-primary-tint)',
                         px: 1,
                         py: 0.6,
                         borderRadius: 1.5,
-                        color: '#174EA6',
+                        color: 'var(--wb-primary-deep)',
                         mb: 0.75
                       }}
                     >
@@ -1012,7 +1050,7 @@ export default function BuiltInInternalsView({
               sx={{
                 p: 2,
                 borderRadius: 3,
-                bgcolor: '#FFFFFF',
+                bgcolor: 'var(--wb-surface)',
                 border: `1px solid ${googleTokens.outline}`
               }}
             >
@@ -1021,7 +1059,9 @@ export default function BuiltInInternalsView({
                 spacing={1}
                 sx={{ alignItems: 'center', mb: 0.75, flexWrap: 'wrap' }}
               >
-                <Typography sx={{ fontSize: 14.5, fontWeight: 700, color: '#202124' }}>
+                <Typography
+                  sx={{ fontSize: 14.5, fontWeight: 700, color: 'var(--wb-text-strong)' }}
+                >
                   {pick(rule.title, locale)}
                 </Typography>
                 <Chip
@@ -1030,17 +1070,22 @@ export default function BuiltInInternalsView({
                   sx={{
                     fontFamily: "'JetBrains Mono', monospace",
                     fontSize: 11.5,
-                    bgcolor: '#F3E8FD',
-                    color: '#681DA8'
+                    bgcolor: 'var(--wb-purple-bg)',
+                    color: 'var(--wb-purple-fg)'
                   }}
                 />
                 <Chip
                   size="small"
                   label={rule.kind === 'archTest' ? '@ArchTest' : '@Test Fixture'}
-                  sx={{ fontSize: 10.5, bgcolor: '#E6F4EA', color: '#137333', fontWeight: 700 }}
+                  sx={{
+                    fontSize: 10.5,
+                    bgcolor: 'var(--wb-success-bg)',
+                    color: 'var(--wb-success-fg)',
+                    fontWeight: 700
+                  }}
                 />
               </Stack>
-              <Typography variant="body2" sx={{ color: '#202124', mb: 0.5 }}>
+              <Typography variant="body2" sx={{ color: 'var(--wb-text-strong)', mb: 0.5 }}>
                 <strong>{t('architecture.internals.label.constraint')}：</strong>
                 {pick(rule.constraint, locale)}
               </Typography>
@@ -1068,7 +1113,7 @@ export default function BuiltInInternalsView({
               sx={{
                 p: 2,
                 borderRadius: 3,
-                bgcolor: '#FFFFFF',
+                bgcolor: 'var(--wb-surface)',
                 border: `1px solid ${googleTokens.outline}`,
                 display: 'flex',
                 flexDirection: 'column',
@@ -1090,7 +1135,7 @@ export default function BuiltInInternalsView({
                   {t('architecture.internals.viewInDiagram')}
                 </Button>
               </Stack>
-              <Typography sx={{ fontSize: 13.5, fontWeight: 600, color: '#1967D2' }}>
+              <Typography sx={{ fontSize: 13.5, fontWeight: 600, color: 'var(--wb-info-fg)' }}>
                 {pick(engine.role, locale)}
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.55, flex: 1 }}>
@@ -1116,7 +1161,7 @@ export default function BuiltInInternalsView({
               sx={{
                 p: 2,
                 borderRadius: 3,
-                bgcolor: '#FFFFFF',
+                bgcolor: 'var(--wb-surface)',
                 border: `1px solid ${googleTokens.outline}`
               }}
             >
@@ -1131,8 +1176,8 @@ export default function BuiltInInternalsView({
                   sx={{
                     fontFamily: "'JetBrains Mono', monospace",
                     fontSize: 11.5,
-                    bgcolor: '#E8F0FE',
-                    color: '#174EA6',
+                    bgcolor: 'var(--wb-primary-softer)',
+                    color: 'var(--wb-primary-deep)',
                     fontWeight: 700
                   }}
                 />
@@ -1142,8 +1187,8 @@ export default function BuiltInInternalsView({
                   sx={{
                     fontFamily: "'JetBrains Mono', monospace",
                     fontSize: 11.5,
-                    bgcolor: '#F3E8FD',
-                    color: '#681DA8',
+                    bgcolor: 'var(--wb-purple-bg)',
+                    color: 'var(--wb-purple-fg)',
                     fontWeight: 700
                   }}
                 />
@@ -1151,7 +1196,12 @@ export default function BuiltInInternalsView({
                   <Chip
                     size="small"
                     label={t('architecture.internals.frozenBadge')}
-                    sx={{ fontSize: 10.5, bgcolor: '#FEF7E0', color: '#B06000', fontWeight: 700 }}
+                    sx={{
+                      fontSize: 10.5,
+                      bgcolor: 'var(--wb-warning-bg)',
+                      color: 'var(--wb-warning-fg)',
+                      fontWeight: 700
+                    }}
                   />
                 )}
                 <Typography sx={{ fontSize: 14.5, fontWeight: 700 }}>

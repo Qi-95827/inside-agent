@@ -161,7 +161,7 @@ export default function DeliveryStepper({ workspaceId }) {
         borderRadius: 3,
         px: { xs: 1.5, sm: 2.5 },
         py: 2,
-        bgcolor: '#FBFCFD'
+        bgcolor: 'var(--wb-surface-subtle)'
       }}
     >
       <Typography sx={{ fontSize: 13.5, fontWeight: 600 }}>{t('delivery.title')}</Typography>

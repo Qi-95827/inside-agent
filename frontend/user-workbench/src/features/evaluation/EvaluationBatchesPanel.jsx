@@ -119,7 +119,7 @@ export default function EvaluationBatchesPanel({ onOpenRun }) {
       >
         <Box
           sx={{
-            bgcolor: '#FFFFFF',
+            bgcolor: 'var(--wb-surface)',
             border: `1px solid ${googleTokens.outline}`,
             borderRadius: 4,
             p: 1,
@@ -141,8 +141,8 @@ export default function EvaluationBatchesPanel({ onOpenRun }) {
                   py: 1,
                   borderRadius: 2.5,
                   cursor: 'pointer',
-                  bgcolor: active ? '#E8F0FE' : 'transparent',
-                  '&:hover': { bgcolor: active ? '#E8F0FE' : '#F8F9FA' }
+                  bgcolor: active ? 'var(--wb-primary-softer)' : 'transparent',
+                  '&:hover': { bgcolor: active ? 'var(--wb-primary-softer)' : 'var(--wb-canvas)' }
                 }}
               >
                 <Stack
@@ -179,7 +179,7 @@ export default function EvaluationBatchesPanel({ onOpenRun }) {
 
         <Box
           sx={{
-            bgcolor: '#FFFFFF',
+            bgcolor: 'var(--wb-surface)',
             border: `1px solid ${googleTokens.outline}`,
             borderRadius: 4,
             p: { xs: 2, sm: 2.5 },
@@ -365,7 +365,7 @@ export default function EvaluationBatchesPanel({ onOpenRun }) {
               <Chip
                 size="small"
                 label={t('eval.duration', { value: duration(batch.durationMs) })}
-                sx={{ alignSelf: 'flex-start', bgcolor: '#F1F3F4' }}
+                sx={{ alignSelf: 'flex-start', bgcolor: 'var(--wb-neutral-bg)' }}
               />
             </Stack>
           )}

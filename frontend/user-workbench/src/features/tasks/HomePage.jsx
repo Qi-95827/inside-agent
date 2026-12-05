@@ -26,7 +26,7 @@ function RunRow({ task, t, locale }) {
         py: 1.4,
         borderRadius: 2.5,
         borderTop: `1px solid ${googleTokens.outline}`,
-        '&:hover': { bgcolor: '#F8F9FA' }
+        '&:hover': { bgcolor: 'var(--wb-canvas)' }
       }}
     >
       <Stack
@@ -62,7 +62,9 @@ function RunRow({ task, t, locale }) {
             </Typography>
           </Stack>
         </Box>
-        <ChevronRightRounded sx={{ fontSize: 18, color: '#9AA0A6', flexShrink: 0 }} />
+        <ChevronRightRounded
+          sx={{ fontSize: 18, color: 'var(--wb-text-disabled)', flexShrink: 0 }}
+        />
       </Stack>
     </ButtonBase>
   );
@@ -121,7 +123,7 @@ export default function HomePage() {
 
         <Box
           sx={{
-            bgcolor: '#FFFFFF',
+            bgcolor: 'var(--wb-surface)',
             border: `1px solid ${googleTokens.outline}`,
             borderRadius: 4,
             overflow: 'hidden'

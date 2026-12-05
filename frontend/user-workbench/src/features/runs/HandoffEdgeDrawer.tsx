@@ -59,7 +59,7 @@ function ColumnCard({
       sx={{
         border: `1px solid ${googleTokens.outline}`,
         borderRadius: 3,
-        bgcolor: '#FFFFFF',
+        bgcolor: 'var(--wb-surface)',
         p: 1.5,
         minWidth: 0,
         display: 'flex',

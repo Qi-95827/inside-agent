@@ -109,7 +109,7 @@ export default function RunHistoryPage() {
           sx={{
             mb: 2,
             p: 1.5,
-            bgcolor: '#FFFFFF',
+            bgcolor: 'var(--wb-surface)',
             border: `1px solid ${googleTokens.outline}`,
             borderRadius: 3,
             alignItems: { md: 'center' }
@@ -162,7 +162,7 @@ export default function RunHistoryPage() {
             <Box
               key={task.id}
               sx={{
-                bgcolor: '#FFFFFF',
+                bgcolor: 'var(--wb-surface)',
                 border: `1px solid ${googleTokens.outline}`,
                 borderRadius: 4,
                 px: { xs: 1.75, sm: 2.25 },
@@ -208,7 +208,7 @@ export default function RunHistoryPage() {
                     <Chip
                       size="small"
                       label={t('labels.status.ARCHIVED')}
-                      sx={{ height: 20, bgcolor: '#F1F3F4' }}
+                      sx={{ height: 20, bgcolor: 'var(--wb-neutral-bg)' }}
                     />
                   )}
                 </Stack>
@@ -237,7 +237,7 @@ export default function RunHistoryPage() {
         {!tasks.isLoading && rows.length === 0 && (
           <Box
             sx={{
-              bgcolor: '#FFFFFF',
+              bgcolor: 'var(--wb-surface)',
               border: `1px solid ${googleTokens.outline}`,
               borderRadius: 4
             }}

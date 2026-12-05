@@ -225,7 +225,7 @@ export default function WorkspaceMemoryPanel({ workspaceId }) {
                   <Chip
                     size="small"
                     label={t(`memory.type.${row.memoryType || 'SEMANTIC'}`)}
-                    sx={{ bgcolor: '#E8F0FE', color: '#174EA6' }}
+                    sx={{ bgcolor: 'var(--wb-primary-softer)', color: 'var(--wb-primary-deep)' }}
                   />
                   <Chip size="small" variant="outlined" label={t(`memory.status.${row.status}`)} />
                   <Typography variant="caption" color="text.secondary">

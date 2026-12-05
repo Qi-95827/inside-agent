@@ -18,18 +18,32 @@ function ScoreRow({ title, score, suffix }) {
       >
         {title}
       </Typography>
-      <Box sx={{ width: 92, height: 6, borderRadius: 9999, bgcolor: '#EDEFF2', flexShrink: 0 }}>
+      <Box
+        sx={{
+          width: 92,
+          height: 6,
+          borderRadius: 9999,
+          bgcolor: 'var(--wb-outline-soft)',
+          flexShrink: 0
+        }}
+      >
         <Box
           sx={{
             width: barWidth(score),
             height: '100%',
             borderRadius: 9999,
-            bgcolor: '#1A73E8'
+            bgcolor: 'var(--wb-primary)'
           }}
         />
       </Box>
       <Typography
-        sx={{ fontSize: 11, width: 62, textAlign: 'right', flexShrink: 0, color: '#5F6368' }}
+        sx={{
+          fontSize: 11,
+          width: 62,
+          textAlign: 'right',
+          flexShrink: 0,
+          color: 'var(--wb-text-secondary)'
+        }}
       >
         {suffix}
       </Typography>
@@ -97,8 +111,8 @@ export default function RagRetrievalXRayPanel({ evidence }) {
           sx={{
             height: 20,
             fontSize: 11,
-            bgcolor: evidence.vectorEnabled ? '#E6F4EA' : '#F1F3F4',
-            color: evidence.vectorEnabled ? '#137333' : '#5F6368'
+            bgcolor: evidence.vectorEnabled ? 'var(--wb-success-bg)' : 'var(--wb-neutral-bg)',
+            color: evidence.vectorEnabled ? 'var(--wb-success-fg)' : 'var(--wb-text-secondary)'
           }}
         />
         <Chip
@@ -185,8 +199,8 @@ export default function RagRetrievalXRayPanel({ evidence }) {
                   height: 18,
                   fontSize: 10,
                   fontWeight: 600,
-                  bgcolor: item.selected ? '#E6F4EA' : '#F1F3F4',
-                  color: item.selected ? '#137333' : '#5F6368'
+                  bgcolor: item.selected ? 'var(--wb-success-bg)' : 'var(--wb-neutral-bg)',
+                  color: item.selected ? 'var(--wb-success-fg)' : 'var(--wb-text-secondary)'
                 }}
               />
               <ScoreRow
@@ -198,7 +212,12 @@ export default function RagRetrievalXRayPanel({ evidence }) {
                 <Chip
                   size="small"
                   label={t(`xray.reason.${item.droppedReason}`)}
-                  sx={{ height: 18, fontSize: 10, bgcolor: '#FEF7E0', color: '#B06000' }}
+                  sx={{
+                    height: 18,
+                    fontSize: 10,
+                    bgcolor: 'var(--wb-warning-bg)',
+                    color: 'var(--wb-warning-fg)'
+                  }}
                 />
               ) : null}
             </Stack>

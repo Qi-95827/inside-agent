@@ -344,7 +344,7 @@ export default function BenchmarkHubPanel({ meta, onRun }) {
                 p: 2,
                 border: `1px solid ${googleTokens.outline}`,
                 borderRadius: 3,
-                bgcolor: '#fff',
+                bgcolor: 'var(--wb-surface)',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 1
@@ -472,7 +472,7 @@ export default function BenchmarkHubPanel({ meta, onRun }) {
                 p: 1.5,
                 border: `1px solid ${googleTokens.outline}`,
                 borderRadius: 3,
-                bgcolor: '#fff'
+                bgcolor: 'var(--wb-surface)'
               }}
             >
               <Stack

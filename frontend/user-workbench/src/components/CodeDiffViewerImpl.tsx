@@ -1,15 +1,17 @@
 import { useEffect, useRef } from 'react';
 import { Box } from '@mui/material';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { MergeView } from '@codemirror/merge';
-import { useTheme } from '@mui/material/styles';
 import {
   contentAttributes,
   editorBaseExtensions,
+  editorThemeExtensions,
   languageExtension,
-  patchExtensions
+  patchExtensions,
+  patchThemeExtensions
 } from './code/editorSetup';
+import { useThemeMode } from '../theme/ThemeModeProvider';
 import { isLargeSource, type CodeLanguageId } from './code/languages';
 
 export interface CodeDiffViewerImplProps {
@@ -32,6 +34,9 @@ export interface CodeDiffViewerImplProps {
  * <p>`patch` 模式使用单个只读 CodeMirror 实例渲染统一补丁并做行级语义高亮；
  * `side-by-side` 模式使用 `@codemirror/merge` 的 `MergeView` 呈现两侧真实文本。
  * 两侧都强制只读，任何一侧缺失的降级由封装层处理，这里只接收成对文本。
+ *
+ * <p>Phase 3A 双主题：两侧各自拥有独立主题 `Compartment`，切换 Light / Dark 时对
+ * `merge.a` / `merge.b` 同步 `reconfigure`，不销毁也不重建任何 `EditorView`。
  */
 export default function CodeDiffViewerImpl({
   mode,
@@ -45,8 +50,14 @@ export default function CodeDiffViewerImpl({
   testId = 'code-diff-surface',
   onReady
 }: CodeDiffViewerImplProps) {
-  const theme = useTheme();
+  const { resolvedMode } = useThemeMode();
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const patchViewRef = useRef<EditorView | null>(null);
+  const mergeRef = useRef<MergeView | null>(null);
+  const patchThemeCompartmentRef = useRef(new Compartment());
+  const mergeThemeRefsRef = useRef({ a: new Compartment(), b: new Compartment() });
+  const plainTextRef = useRef(false);
+  const appliedModeRef = useRef(resolvedMode);
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
 
@@ -58,7 +69,8 @@ export default function CodeDiffViewerImpl({
       state: EditorState.create({
         doc: patch,
         extensions: [
-          ...patchExtensions(theme),
+          ...patchExtensions(),
+          patchThemeCompartmentRef.current.of(patchThemeExtensions(resolvedMode)),
           contentAttributes({
             'aria-label': ariaLabel || 'unified diff',
             'data-testid': testId
@@ -67,41 +79,75 @@ export default function CodeDiffViewerImpl({
       }),
       parent: host
     });
+    patchViewRef.current = view;
+    appliedModeRef.current = resolvedMode;
     onReadyRef.current?.(view);
     return () => {
+      patchViewRef.current = null;
       view.destroy();
       onReadyRef.current?.(null);
     };
-  }, [mode, patch, theme, ariaLabel, testId]);
+    // 主题变化不在此重建：由下方 resolvedMode 副作用热替换。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, patch, ariaLabel, testId]);
 
   useEffect(() => {
     if (mode !== 'side-by-side') return undefined;
     const host = hostRef.current;
     if (!host) return undefined;
     const plainText = isLargeSource(original) || isLargeSource(modified);
-    const readOnlyConfig = {
+    plainTextRef.current = plainText;
+    const mergeThemes = mergeThemeRefsRef.current;
+    const buildConfig = (doc: string, compartment: Compartment) => ({
+      doc,
       extensions: [
-        ...editorBaseExtensions(theme, { readOnly: true, plainText }),
+        ...editorBaseExtensions({ readOnly: true }),
+        compartment.of(editorThemeExtensions(resolvedMode, plainText)),
         ...(plainText ? [] : [languageExtension(language)])
       ]
-    };
+    });
     const merge = new MergeView({
-      a: { doc: original, ...readOnlyConfig },
-      b: { doc: modified, ...readOnlyConfig },
+      a: buildConfig(original, mergeThemes.a),
+      b: buildConfig(modified, mergeThemes.b),
       parent: host,
       orientation: 'a-b',
       highlightChanges: true,
       gutter: true,
       collapseUnchanged: { margin: 3, minSize: 4 }
     });
+    mergeRef.current = merge;
+    appliedModeRef.current = resolvedMode;
     merge.dom.setAttribute('aria-label', ariaLabel || 'side-by-side diff');
     merge.dom.setAttribute('data-testid', testId);
     onReadyRef.current?.(merge.a);
     return () => {
+      mergeRef.current = null;
       merge.destroy();
       onReadyRef.current?.(null);
     };
-  }, [mode, original, modified, language, theme, ariaLabel, testId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, original, modified, language, ariaLabel, testId]);
+
+  // 双主题热切换：补丁视图与 MergeView 两侧同步重配主题分室，文档与撤销历史保持不变。
+  useEffect(() => {
+    if (appliedModeRef.current === resolvedMode) return;
+    appliedModeRef.current = resolvedMode;
+    if (mode === 'patch') {
+      patchViewRef.current?.dispatch({
+        effects: patchThemeCompartmentRef.current.reconfigure(patchThemeExtensions(resolvedMode))
+      });
+      return;
+    }
+    const merge = mergeRef.current;
+    if (!merge) return;
+    const mergeThemes = mergeThemeRefsRef.current;
+    merge.a.dispatch({
+      effects: mergeThemes.a.reconfigure(editorThemeExtensions(resolvedMode, plainTextRef.current))
+    });
+    merge.b.dispatch({
+      effects: mergeThemes.b.reconfigure(editorThemeExtensions(resolvedMode, plainTextRef.current))
+    });
+  }, [resolvedMode, mode]);
 
   return (
     <Box

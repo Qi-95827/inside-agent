@@ -86,7 +86,7 @@ function NodeDetail({ node, binding }) {
         </Typography>
       </Stack>
       {binding && (
-        <Box sx={{ bgcolor: '#F8F9FA', borderRadius: 2, p: 1.25 }}>
+        <Box sx={{ bgcolor: 'var(--wb-canvas)', borderRadius: 2, p: 1.25 }}>
           <Typography variant="body2" sx={{ fontWeight: 600 }}>
             {binding.name || binding.definitionId} v
             {binding.definitionVersion ?? binding.definition_version ?? '—'}

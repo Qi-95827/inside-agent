@@ -39,12 +39,14 @@ import { useMonitoringAlerts, useMonitoringDashboard } from '../../hooks/useEval
 import { evaluationApi } from '../../api/evaluations';
 import { statusLabel, toolNameLabel, modelLabel } from '../../constants/labels';
 import { googleTokens } from '../../theme/googleTheme';
+import { getChartPalette } from '../../theme/palettes';
+import { useThemeMode } from '../../theme/ThemeModeProvider';
 import { useI18n } from '../../i18n/I18nProvider';
 import { dateTime, duration, oneLine, shortId } from '../../utils/format';
 import StatusChip from '../../components/StatusChip';
 import EmptyState from '../../components/EmptyState';
 import RunDiagnosticsDrawer from '../runs/RunDiagnosticsDrawer';
-import { DonutChart, GaugeArc, TrendChart, CHART_COLORS } from './monitoring/MonitoringCharts';
+import { DonutChart, GaugeArc, TrendChart } from './monitoring/MonitoringCharts';
 
 const RANGES = ['24h', '7d', '30d', 'all'];
 const STATUS_OPTIONS = ['', 'COMPLETED', 'FAILED', 'BLOCKED', 'RUNNING'];
@@ -55,7 +57,7 @@ function PanelCard({ title, subtitle, action, children, sx }) {
   return (
     <Box
       sx={{
-        bgcolor: '#FFFFFF',
+        bgcolor: 'var(--wb-surface)',
         border: `1px solid ${googleTokens.outline}`,
         borderRadius: 4,
         p: 2.25,
@@ -106,6 +108,9 @@ function rateText(value) {
 /** 类 Grafana 的细粒度运行监控看板：KPI、时序、圆盘、明细表与快捷排查入口。 */
 export default function MonitoringPanel() {
   const { t, locale } = useI18n();
+  const { resolvedMode } = useThemeMode();
+  // Canvas 图表与图标着色共用 3A 图表色板：真实十六进制，随 Light / Dark 解析值翻转。
+  const chartPalette = useMemo(() => getChartPalette(resolvedMode), [resolvedMode]);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [range, setRange] = useState('7d');
@@ -215,7 +220,7 @@ export default function MonitoringPanel() {
     <Stack spacing={2} id="monitoring-top" data-testid="monitoring-panel">
       <Box
         sx={{
-          bgcolor: '#FFFFFF',
+          bgcolor: 'var(--wb-surface)',
           border: `1px solid ${googleTokens.outline}`,
           borderRadius: 4,
           p: 1.5,
@@ -493,7 +498,7 @@ export default function MonitoringPanel() {
 
             <PanelCard title={t('monitoring.kpi.tokensTitle')}>
               <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
-                <TokenRounded sx={{ fontSize: 18, color: CHART_COLORS.purple, mt: 0.6 }} />
+                <TokenRounded sx={{ fontSize: 18, color: chartPalette.purple, mt: 0.6 }} />
                 <Box sx={{ minWidth: 0 }}>
                   <MetricValue>
                     {formatNumber(summary.totalInputTokens + summary.totalOutputTokens)}
@@ -521,7 +526,7 @@ export default function MonitoringPanel() {
 
             <PanelCard title={t('monitoring.kpi.gatewayTitle')}>
               <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
-                <VerifiedUserOutlined sx={{ fontSize: 18, color: CHART_COLORS.warning, mt: 0.6 }} />
+                <VerifiedUserOutlined sx={{ fontSize: 18, color: chartPalette.warning, mt: 0.6 }} />
                 <Box>
                   <MetricValue
                     color={
@@ -793,7 +798,7 @@ export default function MonitoringPanel() {
                           p: 1,
                           borderRadius: 2,
                           cursor: 'pointer',
-                          '&:hover': { bgcolor: '#F8F9FA' }
+                          '&:hover': { bgcolor: 'var(--wb-canvas)' }
                         }}
                       >
                         <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 0.4 }}>
@@ -822,8 +827,8 @@ export default function MonitoringPanel() {
                           value={Math.min(100, ((Number(item.durationMs) || 0) / max) * 100)}
                           sx={{
                             height: 5,
-                            bgcolor: '#F1F3F4',
-                            '& .MuiLinearProgress-bar': { bgcolor: CHART_COLORS.error }
+                            bgcolor: 'var(--wb-neutral-bg)',
+                            '& .MuiLinearProgress-bar': { bgcolor: chartPalette.error }
                           }}
                         />
                         <Typography variant="caption" color="text.secondary">
@@ -845,7 +850,7 @@ export default function MonitoringPanel() {
                   size="small"
                   icon={<InsightsRounded sx={{ fontSize: 14 }} />}
                   label={`${data.distributions.gatewayDenyBreakdown?.length ?? 0} 类`}
-                  sx={{ bgcolor: '#F1F3F4' }}
+                  sx={{ bgcolor: 'var(--wb-neutral-bg)' }}
                 />
               }
             >
@@ -878,7 +883,7 @@ export default function MonitoringPanel() {
                           p: 1,
                           borderRadius: 2,
                           cursor: item.runId ? 'pointer' : 'default',
-                          '&:hover': item.runId ? { bgcolor: '#F8F9FA' } : undefined
+                          '&:hover': item.runId ? { bgcolor: 'var(--wb-canvas)' } : undefined
                         }}
                       >
                         <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 0.4 }}>
@@ -907,8 +912,8 @@ export default function MonitoringPanel() {
                           value={Math.min(100, ((Number(item.count) || 0) / max) * 100)}
                           sx={{
                             height: 5,
-                            bgcolor: '#F1F3F4',
-                            '& .MuiLinearProgress-bar': { bgcolor: CHART_COLORS.warning }
+                            bgcolor: 'var(--wb-neutral-bg)',
+                            '& .MuiLinearProgress-bar': { bgcolor: chartPalette.warning }
                           }}
                         />
                         <Typography
@@ -946,7 +951,7 @@ export default function MonitoringPanel() {
             {(alerts.data ?? []).slice(0, 5).map((alert, index) => (
               <Box
                 key={`${alert.code}-${alert.targetId}-${index}`}
-                sx={{ p: 1.1, borderRadius: 2.5, bgcolor: '#F8F9FA' }}
+                sx={{ p: 1.1, borderRadius: 2.5, bgcolor: 'var(--wb-canvas)' }}
               >
                 <Stack
                   direction="row"
@@ -957,8 +962,14 @@ export default function MonitoringPanel() {
                     size="small"
                     label={alert.severity}
                     sx={{
-                      bgcolor: alert.severity === 'CRITICAL' ? '#FCE8E6' : '#FEF7E0',
-                      color: alert.severity === 'CRITICAL' ? '#C5221F' : '#B06000'
+                      bgcolor:
+                        alert.severity === 'CRITICAL'
+                          ? 'var(--wb-error-bg)'
+                          : 'var(--wb-warning-bg)',
+                      color:
+                        alert.severity === 'CRITICAL'
+                          ? 'var(--wb-error-fg)'
+                          : 'var(--wb-warning-fg)'
                     }}
                   />
                   <Typography variant="body2" sx={{ fontWeight: 600 }}>

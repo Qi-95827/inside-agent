@@ -357,4 +357,24 @@ public interface RunRepository extends JpaRepository<RunEntity, String> {
       from RunEntity r where r.taskId in :taskIds group by r.taskId
       """)
   List<TaskRunCount> countByTaskIds(@Param("taskIds") java.util.Collection<String> taskIds);
+
+  /**
+   * 给定任务集合下的运行编号。
+   *
+   * <p>跨运行聚合只把「可见任务」翻译成「可见运行」，绝不以全表运行绕过任务归属；调用方必须先做空集短路，
+   * 否则会生成非法的 {@code in ()}。
+   */
+  @Query("select r.id from RunEntity r where r.taskId in :taskIds")
+  List<String> findIdsByTaskIdIn(@Param("taskIds") java.util.Collection<String> taskIds);
+
+  /**
+   * 运行状态与停止原因的最小投影。
+   *
+   * <p>{@code RunEntity} 没有 {@code stopCause} 访问器，补充单的 {@code CHECK_FAILED} 判定只能走这里；
+   * 只取活跃判定所需三列，不加载原因、结果等正文。
+   */
+  @Query(
+      "select new dev.workbench.persistence.repository.RunActivityRow("
+          + "r.id, r.taskId, r.status, r.stopCause) from RunEntity r where r.id in :ids")
+  List<RunActivityRow> findActivityByIdIn(@Param("ids") java.util.Collection<String> ids);
 }

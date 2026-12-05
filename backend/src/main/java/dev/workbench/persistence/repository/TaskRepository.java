@@ -109,4 +109,14 @@ public interface TaskRepository extends JpaRepository<TaskEntity, String> {
       "select t.id from TaskEntity t where t.id not in (select o.resourceId from"
           + " ResourceOwnershipEntity o where o.resourceType = :resourceType)")
   List<String> findIdsWithoutOwnership(@Param("resourceType") String resourceType);
+
+  /**
+   * 任务短标题投影。
+   *
+   * <p>跨运行聚合只需要目标文本组装摘要，不读取约束、验收、文件范围等正文列；调用方必须先做空集短路。
+   */
+  @Query(
+      "select new dev.workbench.persistence.repository.TaskTitleRow(t.id, t.goal)"
+          + " from TaskEntity t where t.id in :ids")
+  List<TaskTitleRow> findTitlesByIdIn(@Param("ids") java.util.Collection<String> ids);
 }

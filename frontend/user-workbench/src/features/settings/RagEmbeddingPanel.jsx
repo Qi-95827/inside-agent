@@ -130,7 +130,7 @@ export default function RagEmbeddingPanel() {
   return (
     <Box
       sx={{
-        bgcolor: '#FFFFFF',
+        bgcolor: 'var(--wb-surface)',
         border: `1px solid ${googleTokens.outline}`,
         borderRadius: 4,
         p: 2.5

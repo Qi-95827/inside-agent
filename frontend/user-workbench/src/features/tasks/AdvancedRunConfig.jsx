@@ -276,7 +276,7 @@ export default function AdvancedRunConfig({
                   borderColor: 'divider',
                   borderRadius: 2.5,
                   boxShadow: 'none',
-                  bgcolor: '#FBFCFD',
+                  bgcolor: 'var(--wb-surface-subtle)',
                   '&:before': { display: 'none' }
                 }}
               >
@@ -365,7 +365,7 @@ export default function AdvancedRunConfig({
                   sx={{
                     p: 1.75,
                     borderRadius: 3,
-                    bgcolor: '#FBFCFD',
+                    bgcolor: 'var(--wb-surface-subtle)',
                     border: '1px solid',
                     borderColor: 'divider'
                   }}

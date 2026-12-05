@@ -5,6 +5,7 @@ import WorkbenchShell from './layout/WorkbenchShell';
 import AuthGate from './features/auth/AuthGate';
 import MotionProvider from './components/MotionProvider';
 import { ToastProvider } from './components/ToastProvider';
+import { useThemeMode } from './theme/ThemeModeProvider';
 import { useI18n } from './i18n/I18nProvider';
 
 /**
@@ -49,11 +50,14 @@ function NotFound() {
  * 系统「减少动态效果」由 `MotionConfig reducedMotion="user"` 统一降级。
  */
 export default function App() {
+  // 通知通道跟随解析后的真实主题：暗色下 sonner 不再弹刺眼白卡。
+  const { resolvedMode } = useThemeMode();
+
   return (
     <HashRouter>
       <MotionProvider>
         <AuthGate>
-          <ToastProvider>
+          <ToastProvider theme={resolvedMode}>
             <Routes>
               <Route element={<WorkbenchShell />}>
                 <Route index element={<HomePage />} />

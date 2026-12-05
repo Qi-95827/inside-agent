@@ -85,7 +85,7 @@ export default function DocsPage() {
             <Box
               key={guide.id}
               sx={{
-                bgcolor: '#FFFFFF',
+                bgcolor: 'var(--wb-surface)',
                 border: `1px solid ${googleTokens.outline}`,
                 borderRadius: 4,
                 p: { xs: 2, sm: 2.5 }
@@ -97,8 +97,8 @@ export default function DocsPage() {
                     width: 30,
                     height: 30,
                     borderRadius: 2,
-                    bgcolor: '#E8F0FE',
-                    color: '#1967D2',
+                    bgcolor: 'var(--wb-primary-softer)',
+                    color: 'var(--wb-info-fg)',
                     display: 'grid',
                     placeItems: 'center',
                     '& svg': { fontSize: 18 }
@@ -122,8 +122,8 @@ export default function DocsPage() {
         <Box
           sx={{
             mt: 2,
-            bgcolor: '#F8FAFF',
-            border: '1px solid #D2E3FC',
+            bgcolor: 'var(--wb-primary-tint)',
+            border: '1px solid var(--wb-primary-border-soft)',
             borderRadius: 4,
             p: 2.5
           }}

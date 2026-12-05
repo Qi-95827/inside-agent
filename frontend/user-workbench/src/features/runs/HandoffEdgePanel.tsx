@@ -41,10 +41,10 @@ export default function HandoffEdgePanel({ edges, nodes, onOpen }: HandoffEdgePa
         right: 16,
         zIndex: 3,
         width: expanded ? 288 : 'auto',
-        bgcolor: 'rgba(255,255,255,.96)',
+        bgcolor: 'var(--wb-overlay-bg)',
         border: `1px solid ${googleTokens.outline}`,
         borderRadius: 3,
-        boxShadow: '0 2px 10px rgba(60,64,67,.12)',
+        boxShadow: '0 2px 10px rgba(var(--wb-shadow-rgb), 0.12)',
         overflow: 'hidden'
       }}
     >

@@ -10,11 +10,36 @@ interface SafetyArchitectureDiagramsProps {
 }
 
 const TONES: Record<DiagramTone, { accent: string; soft: string; border: string; text: string }> = {
-  blue: { accent: '#1A73E8', soft: '#E8F0FE', border: '#AECBFA', text: '#174EA6' },
-  green: { accent: '#1E8E3E', soft: '#E6F4EA', border: '#A8DAB5', text: '#137333' },
-  amber: { accent: '#E37400', soft: '#FEF7E0', border: '#FDE293', text: '#B06000' },
-  purple: { accent: '#8430CE', soft: '#F3E8FD', border: '#D7AEFB', text: '#681DA8' },
-  red: { accent: '#D93025', soft: '#FCE8E6', border: '#F6AEA9', text: '#A50E0E' }
+  blue: {
+    accent: 'var(--wb-primary)',
+    soft: 'var(--wb-primary-softer)',
+    border: 'var(--wb-primary-border)',
+    text: 'var(--wb-primary-deep)'
+  },
+  green: {
+    accent: 'var(--wb-success-accent)',
+    soft: 'var(--wb-success-bg)',
+    border: 'var(--wb-success-border)',
+    text: 'var(--wb-success-fg)'
+  },
+  amber: {
+    accent: 'var(--wb-warning-deep)',
+    soft: 'var(--wb-warning-bg)',
+    border: 'var(--wb-warning-border)',
+    text: 'var(--wb-warning-fg)'
+  },
+  purple: {
+    accent: 'var(--wb-purple-accent)',
+    soft: 'var(--wb-purple-bg)',
+    border: 'var(--wb-purple-border)',
+    text: 'var(--wb-purple-fg)'
+  },
+  red: {
+    accent: 'var(--wb-error-accent)',
+    soft: 'var(--wb-error-bg)',
+    border: 'var(--wb-error-border)',
+    text: 'var(--wb-error-deep)'
+  }
 };
 
 interface SvgNodeProps {
@@ -71,7 +96,7 @@ function SvgNode({
         width={w}
         height={h}
         rx={14}
-        fill={selected ? palette.soft : '#FFFFFF'}
+        fill={selected ? palette.soft : 'var(--wb-surface)'}
         stroke={selected ? palette.accent : palette.border}
         strokeWidth={selected ? 2.4 : 1.4}
       />
@@ -101,7 +126,7 @@ function SvgNode({
       <text
         x={x + 16}
         y={badge ? y + 48 : y + 32}
-        fill="#202124"
+        fill="var(--wb-text-strong)"
         fontSize={13.5}
         fontWeight={700}
         fontFamily="Inter, 'Noto Sans SC', system-ui, sans-serif"
@@ -111,7 +136,7 @@ function SvgNode({
       <text
         x={x + 16}
         y={badge ? y + 68 : y + 54}
-        fill="#5F6368"
+        fill="var(--wb-text-secondary)"
         fontSize={11.5}
         fontFamily="Inter, 'Noto Sans SC', system-ui, sans-serif"
       >
@@ -137,21 +162,33 @@ function Frame({
       sx={{
         borderRadius: 3.5,
         overflow: 'hidden',
-        border: '1px solid #DADCE0',
-        bgcolor: '#FAFBFD',
+        border: '1px solid var(--wb-outline-strong)',
+        bgcolor: 'var(--wb-surface-subtle)',
         '& svg': { display: 'block', width: '100%', height: 'auto' }
       }}
     >
       <svg viewBox={viewBox} role="img" aria-label={ariaLabel}>
         <defs>
           <pattern id={`${idPrefix}-grid`} width="20" height="20" patternUnits="userSpaceOnUse">
-            <circle cx="2" cy="2" r="1" fill="#DCE3EC" />
+            <circle cx="2" cy="2" r="1" fill="var(--wb-grid-dot)" />
           </pattern>
           <filter id={`${idPrefix}-shadow`} x="-8%" y="-10%" width="116%" height="128%">
-            <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor="#1F2937" floodOpacity="0.06" />
+            <feDropShadow
+              dx="0"
+              dy="2"
+              stdDeviation="3"
+              floodColor="var(--wb-diagram-shadow)"
+              floodOpacity="0.06"
+            />
           </filter>
           <filter id={`${idPrefix}-glow`} x="-10%" y="-14%" width="120%" height="136%">
-            <feDropShadow dx="0" dy="3" stdDeviation="5" floodColor="#1A73E8" floodOpacity="0.2" />
+            <feDropShadow
+              dx="0"
+              dy="3"
+              stdDeviation="5"
+              floodColor="var(--wb-primary)"
+              floodOpacity="0.2"
+            />
           </filter>
           <marker
             id={`${idPrefix}-arrow`}
@@ -162,7 +199,7 @@ function Frame({
             markerHeight="6.5"
             orient="auto-start-reverse"
           >
-            <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#5F6368" />
+            <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--wb-text-secondary)" />
           </marker>
         </defs>
         <rect width="100%" height="100%" fill={`url(#${idPrefix}-grid)`} />
@@ -193,7 +230,7 @@ function SafetyOverviewDiagram({
       <text
         x={28}
         y={32}
-        fill="#5F6368"
+        fill="var(--wb-text-secondary)"
         fontSize={12}
         fontWeight={700}
         fontFamily="Inter, 'Noto Sans SC', system-ui, sans-serif"
@@ -225,7 +262,7 @@ function SafetyOverviewDiagram({
         y1={101}
         x2={348}
         y2={101}
-        stroke="#5F6368"
+        stroke="var(--wb-text-secondary)"
         strokeWidth={1.8}
         markerEnd={`url(#${idPrefix}-arrow)`}
       />
@@ -253,7 +290,7 @@ function SafetyOverviewDiagram({
         y1={101}
         x2={670}
         y2={101}
-        stroke="#5F6368"
+        stroke="var(--wb-text-secondary)"
         strokeWidth={1.8}
         markerEnd={`url(#${idPrefix}-arrow)`}
       />
@@ -281,7 +318,7 @@ function SafetyOverviewDiagram({
       <path
         d="M 812 150 L 812 174 L 170 174 L 170 198"
         fill="none"
-        stroke="#5F6368"
+        stroke="var(--wb-text-secondary)"
         strokeWidth={1.8}
         strokeDasharray="5 4"
         markerEnd={`url(#${idPrefix}-arrow)`}
@@ -311,7 +348,7 @@ function SafetyOverviewDiagram({
         y1={249}
         x2={348}
         y2={249}
-        stroke="#5F6368"
+        stroke="var(--wb-text-secondary)"
         strokeWidth={1.8}
         markerEnd={`url(#${idPrefix}-arrow)`}
       />
@@ -337,7 +374,7 @@ function SafetyOverviewDiagram({
         y1={249}
         x2={670}
         y2={249}
-        stroke="#5F6368"
+        stroke="var(--wb-text-secondary)"
         strokeWidth={1.8}
         markerEnd={`url(#${idPrefix}-arrow)`}
       />
@@ -366,15 +403,15 @@ function SafetyOverviewDiagram({
         width={924}
         height={78}
         rx={14}
-        fill="#FFFFFF"
-        stroke="#AECBFA"
+        fill="var(--wb-surface)"
+        stroke="var(--wb-primary-border)"
         strokeWidth={1.4}
         strokeDasharray="6 4"
       />
       <text
         x={48}
         y={354}
-        fill="#174EA6"
+        fill="var(--wb-primary-deep)"
         fontSize={12.5}
         fontWeight={700}
         fontFamily="Inter, 'Noto Sans SC', system-ui, sans-serif"
@@ -386,7 +423,7 @@ function SafetyOverviewDiagram({
       <text
         x={48}
         y={380}
-        fill="#3C4043"
+        fill="var(--wb-text-secondary)"
         fontSize={11.5}
         fontFamily="Inter, 'Noto Sans SC', system-ui, sans-serif"
       >
@@ -436,7 +473,7 @@ function FiveStepPipelineDiagram({
       <text
         x={28}
         y={34}
-        fill="#5F6368"
+        fill="var(--wb-text-secondary)"
         fontSize={12}
         fontWeight={700}
         fontFamily="Inter, 'Noto Sans SC', system-ui, sans-serif"
@@ -471,7 +508,7 @@ function FiveStepPipelineDiagram({
         y1={106}
         x2={346}
         y2={106}
-        stroke="#5F6368"
+        stroke="var(--wb-text-secondary)"
         strokeWidth={1.8}
         markerEnd={`url(#${idPrefix}-arrow)`}
       />
@@ -481,7 +518,7 @@ function FiveStepPipelineDiagram({
         y1={106}
         x2={666}
         y2={106}
-        stroke="#5F6368"
+        stroke="var(--wb-text-secondary)"
         strokeWidth={1.8}
         markerEnd={`url(#${idPrefix}-arrow)`}
       />
@@ -489,7 +526,7 @@ function FiveStepPipelineDiagram({
       <path
         d="M 810 156 L 810 184 L 308 184 L 308 210"
         fill="none"
-        stroke="#5F6368"
+        stroke="var(--wb-text-secondary)"
         strokeWidth={1.8}
         strokeDasharray="5 4"
         markerEnd={`url(#${idPrefix}-arrow)`}
@@ -500,7 +537,7 @@ function FiveStepPipelineDiagram({
         y1={262}
         x2={510}
         y2={262}
-        stroke="#5F6368"
+        stroke="var(--wb-text-secondary)"
         strokeWidth={1.8}
         markerEnd={`url(#${idPrefix}-arrow)`}
       />
@@ -511,14 +548,14 @@ function FiveStepPipelineDiagram({
         width={924}
         height={38}
         rx={10}
-        fill="#FFFFFF"
-        stroke="#DADCE0"
+        fill="var(--wb-surface)"
+        stroke="var(--wb-outline-strong)"
         strokeWidth={1.2}
       />
       <text
         x={44}
         y={357}
-        fill="#3C4043"
+        fill="var(--wb-text-secondary)"
         fontSize={11.5}
         fontFamily="Inter, 'Noto Sans SC', system-ui, sans-serif"
       >

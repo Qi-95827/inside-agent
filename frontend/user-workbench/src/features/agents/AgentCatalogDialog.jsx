@@ -47,7 +47,7 @@ export default function AgentCatalogDialog({ open, onClose }) {
                   sx={{
                     p: 1.25,
                     borderRadius: 2,
-                    bgcolor: '#F8F9FA',
+                    bgcolor: 'var(--wb-canvas)',
                     border: '1px solid',
                     borderColor: 'divider'
                   }}

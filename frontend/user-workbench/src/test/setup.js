@@ -1,6 +1,13 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach } from 'vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
+
+/*
+ * 图表组件经 React.lazy 动态加载真实 ECharts 实现，全量并行跑 98 个测试文件时，
+ * 懒加载 chunk 落地可能超过 Testing Library 默认的 1s 异步等待上限，从而出现与
+ * 断言语义无关的偶发超时。这里只放宽 findBy/waitFor 的等待预算，断言内容不变。
+ */
+configure({ asyncUtilTimeout: 5000 });
 
 // jsdom 没有 ResizeObserver：React Flow 的画布容器依赖它测量尺寸。
 // 这里提供最小实现，让画布类组件可以在单测中挂载；不参与任何生产逻辑。

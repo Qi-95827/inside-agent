@@ -86,7 +86,7 @@ export default function PlanAdjustmentEditor({ detail }) {
   return (
     <Box
       sx={{
-        bgcolor: '#FFFFFF',
+        bgcolor: 'var(--wb-surface)',
         border: '1px solid',
         borderColor: 'divider',
         borderRadius: 4,

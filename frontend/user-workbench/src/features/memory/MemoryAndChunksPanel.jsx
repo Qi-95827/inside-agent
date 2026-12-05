@@ -121,7 +121,7 @@ export default function MemoryAndChunksPanel({ workspaceId }) {
                         p: 1,
                         borderRadius: 2,
                         border: `1px solid ${googleTokens.outline}`,
-                        bgcolor: '#FFFFFF'
+                        bgcolor: 'var(--wb-surface)'
                       }}
                     >
                       <Stack
@@ -233,7 +233,7 @@ export default function MemoryAndChunksPanel({ workspaceId }) {
                           sx={{
                             p: 0.9,
                             borderRadius: 2,
-                            bgcolor: '#FAFAFA',
+                            bgcolor: 'var(--wb-surface-subtle)',
                             border: `1px solid ${googleTokens.outline}`
                           }}
                         >

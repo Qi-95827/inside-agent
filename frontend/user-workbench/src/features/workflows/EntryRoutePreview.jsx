@@ -69,12 +69,12 @@ export default function EntryRoutePreview({
         px: 1.75,
         py: 1.35,
         borderRadius: 2.5,
-        bgcolor: '#F8FAFF',
-        border: '1px solid #E3ECFB'
+        bgcolor: 'var(--wb-primary-tint)',
+        border: '1px solid var(--wb-primary-border-soft)'
       }}
     >
       <Stack direction="row" spacing={0.75} sx={{ mb: 0.4, alignItems: 'center' }}>
-        <AccountTreeOutlined sx={{ fontSize: 16, color: '#1967D2' }} />
+        <AccountTreeOutlined sx={{ fontSize: 16, color: 'var(--wb-info-fg)' }} />
         <Typography variant="body2" sx={{ fontWeight: 600 }}>
           规则路由 · {decision.ruleCode}
         </Typography>

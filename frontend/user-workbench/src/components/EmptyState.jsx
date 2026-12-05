@@ -20,8 +20,8 @@ export default function EmptyState({ icon, title, description, action, compact =
           width: 48,
           height: 48,
           borderRadius: '50%',
-          bgcolor: '#F1F3F4',
-          color: '#9AA0A6',
+          bgcolor: 'var(--wb-neutral-bg)',
+          color: 'var(--wb-text-disabled)',
           display: 'grid',
           placeItems: 'center'
         }}

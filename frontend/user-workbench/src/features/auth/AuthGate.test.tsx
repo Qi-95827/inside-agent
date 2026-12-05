@@ -17,10 +17,12 @@ const authApiMock = vi.hoisted(() => ({
 }));
 const tasksMock = vi.hoisted(() => ({ list: vi.fn() }));
 const workspacesMock = vi.hoisted(() => ({ list: vi.fn() }));
+const inboxMock = vi.hoisted(() => ({ get: vi.fn() }));
 
 vi.mock('../../api/auth', () => ({ authApi: authApiMock }));
 vi.mock('../../api/tasks', () => ({ tasksApi: tasksMock }));
 vi.mock('../../api/workspaces', () => ({ workspacesApi: workspacesMock }));
+vi.mock('../../api/inbox', () => ({ inboxApi: inboxMock }));
 
 const ACCOUNTS = {
   alice: { id: 'u-alice', username: 'alice', displayName: 'Alice', role: 'USER' },
@@ -34,6 +36,54 @@ const TASKS_BY_USER: Record<string, unknown[]> = {
 const WORKSPACES_BY_USER: Record<string, unknown[]> = {
   alice: [{ id: 'ws-alice', branchName: 'alice/branch', repositoryPath: '/alice' }],
   bob: [{ id: 'ws-bob', branchName: 'bob/branch', repositoryPath: '/bob' }]
+};
+const INBOX_BY_USER: Record<string, unknown> = {
+  alice: {
+    schemaVersion: 1,
+    totalCount: 1,
+    countsByType: { TOOL_APPROVAL: 1, SUPPLEMENT: 0, GIT_DELIVERY: 0 },
+    limit: 20,
+    offset: 0,
+    hasMore: false,
+    items: [
+      {
+        id: 'TOOL_APPROVAL:alice-1',
+        itemType: 'TOOL_APPROVAL',
+        resourceId: 'alice-1',
+        titleSummary: 'Alice 私密工具审批',
+        status: 'PENDING',
+        riskLevel: 'HIGH',
+        createdAt: '2026-12-04T06:00:00Z',
+        expiresAt: '2026-12-04T07:00:00Z',
+        targetType: 'RUN',
+        targetId: 'run-alice',
+        targetRoute: '/runs/run-alice'
+      }
+    ]
+  },
+  bob: {
+    schemaVersion: 1,
+    totalCount: 1,
+    countsByType: { TOOL_APPROVAL: 1, SUPPLEMENT: 0, GIT_DELIVERY: 0 },
+    limit: 20,
+    offset: 0,
+    hasMore: false,
+    items: [
+      {
+        id: 'TOOL_APPROVAL:bob-1',
+        itemType: 'TOOL_APPROVAL',
+        resourceId: 'bob-1',
+        titleSummary: 'Bob 专属工具审批',
+        status: 'PENDING',
+        riskLevel: 'MEDIUM',
+        createdAt: '2026-12-04T06:05:00Z',
+        expiresAt: '2026-12-04T07:05:00Z',
+        targetType: 'RUN',
+        targetId: 'run-bob',
+        targetRoute: '/runs/run-bob'
+      }
+    ]
+  }
 };
 
 let currentUser: 'alice' | 'bob' = 'alice';
@@ -109,6 +159,7 @@ describe('AuthGate 跨账号缓存安全闭环', () => {
     authApiMock.login.mockResolvedValue({ ok: true });
     tasksMock.list.mockImplementation(async () => TASKS_BY_USER[currentUser]);
     workspacesMock.list.mockImplementation(async () => WORKSPACES_BY_USER[currentUser]);
+    inboxMock.get.mockImplementation(async () => INBOX_BY_USER[currentUser]);
   });
 
   afterEach(() => {
@@ -155,6 +206,7 @@ describe('AuthGate 跨账号缓存安全闭环', () => {
 
     await waitFor(() => expect(client.getQueryData(['tasks'])).toBeUndefined());
     expect(client.getQueryData(['workspaces'])).toBeUndefined();
+    expect(client.getQueryData(['inbox'])).toBeUndefined();
     await waitFor(() => {
       const status = client.getQueryData(['auth', 'status']) as
         { currentUser?: unknown } | undefined;
@@ -220,6 +272,7 @@ describe('AuthGate 跨账号缓存安全闭环', () => {
     await waitFor(() => expect(screen.queryByTestId('command-palette')).toBeNull());
     expect(client.getQueryData(['tasks'])).toEqual(TASKS_BY_USER.alice);
     expect(client.getQueryData(['workspaces'])).toEqual(WORKSPACES_BY_USER.alice);
+    await waitFor(() => expect(client.getQueryData(['inbox'])).toEqual(INBOX_BY_USER.alice));
 
     // 2. 模拟另一标签页已切换为 B：本页无 401、无本页登录，直接经会话查询刷新拿到 B。
     currentUser = 'bob';
@@ -231,10 +284,11 @@ describe('AuthGate 跨账号缓存安全闭环', () => {
     await waitFor(() => {
       expect(client.getQueryData(['tasks'])).toBeUndefined();
       expect(client.getQueryData(['workspaces'])).toBeUndefined();
+      expect(client.getQueryData(['inbox'])).not.toEqual(INBOX_BY_USER.alice);
       expect(screen.getByTestId('topbar-command-trigger')).toBeInTheDocument();
     });
 
-    // 3. B 首次打开面板：A 的新鲜缓存已在发布 B 前清空，绝不可命中 A 的任务或工作区。
+    // 3. B 首次打开面板与顶栏通知菜单：A 的任务、工作区与待办收件箱新鲜缓存均零残留。
     await openPalette();
     expect(await screen.findByTestId('command-task-task:task-bob')).toBeInTheDocument();
     expect(await screen.findByTestId('command-workspace-workspace:ws-bob')).toBeInTheDocument();
@@ -242,6 +296,14 @@ describe('AuthGate 跨账号缓存安全闭环', () => {
     expect(screen.queryByText('Alice 的私密任务')).toBeNull();
     expect(screen.queryByTestId('command-workspace-workspace:ws-alice')).toBeNull();
     expect(screen.queryByText('alice/branch')).toBeNull();
+
+    // 关闭面板后打开顶栏通知菜单，验证 ['inbox'] 同样只展示 B 的待确认项、绝无 A 残留。
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('command-palette')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '通知' }));
+    expect(await screen.findByTestId('inbox-item-TOOL_APPROVAL:bob-1')).toBeInTheDocument();
+    expect(screen.queryByTestId('inbox-item-TOOL_APPROVAL:alice-1')).toBeNull();
+    expect(screen.queryByText('Alice 私密工具审批')).toBeNull();
   });
 
   it('同一用户正常刷新会话状态时保留已有业务缓存，不误清理', async () => {

@@ -28,7 +28,7 @@ export default function RunRoundsBar({
       sx={{
         px: { xs: 1, sm: 2 },
         py: 0.75,
-        bgcolor: '#F8F9FA',
+        bgcolor: 'var(--wb-canvas)',
         borderBottom: `1px solid ${googleTokens.outline}`
       }}
     >

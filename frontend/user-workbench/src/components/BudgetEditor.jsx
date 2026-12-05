@@ -22,7 +22,7 @@ export default function BudgetEditor({ title, description, entries, value, onCha
         borderColor: 'divider',
         borderRadius: 3,
         p: 1.75,
-        bgcolor: '#FBFCFD'
+        bgcolor: 'var(--wb-surface-subtle)'
       }}
     >
       <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{title}</Typography>

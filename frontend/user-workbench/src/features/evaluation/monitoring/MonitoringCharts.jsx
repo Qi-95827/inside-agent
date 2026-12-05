@@ -1,26 +1,40 @@
 import { useMemo, useState } from 'react';
 import { Box, Stack, Typography } from '@mui/material';
-import { googleTokens } from '../../../theme/googleTheme';
+import WorkbenchChart from '../../../components/WorkbenchChart';
+import { escapeEchartsRichText } from '../../../components/charts/chartSafety';
+import { getChartPalette, getResolvedTokens } from '../../../theme/palettes';
+import { useThemeMode } from '../../../theme/ThemeModeProvider';
 import { getCurrentLocale, translate } from '../../../i18n';
 
 const L = (key, params) => translate(getCurrentLocale(), key, params);
 
+/**
+ * 图表色板（V9 Phase 3B）。
+ *
+ * <p>`Canvas 2D` 不识别 `var(--wb-*)`，因此这里不再导出 CSS 变量，而是取 3A 主题的
+ * **Light 解析色值**；组件内部绘制一律用 `getChartPalette(resolvedMode)` 现场取色，
+ * 保证 Light / Dark 双主题联动。键名与 Phase 2 完全一致，既有调用方零改动。
+ */
+const LIGHT_PALETTE = getChartPalette('light');
+const LIGHT_TOKENS = getResolvedTokens('light');
+
 export const CHART_COLORS = {
-  primary: '#1A73E8',
-  primarySoft: '#D3E3FD',
-  success: '#137333',
-  successSoft: '#CEEAD6',
-  warning: '#B06000',
-  warningSoft: '#FEEFC3',
-  error: '#C5221F',
-  errorSoft: '#F6C7C4',
-  neutral: '#9AA0A6',
-  neutralSoft: '#E8EAED',
-  purple: '#7627BB',
-  teal: '#0B8043',
-  orange: '#E37400'
+  primary: LIGHT_PALETTE.primary,
+  primarySoft: LIGHT_PALETTE.primarySoft,
+  success: LIGHT_PALETTE.success,
+  successSoft: LIGHT_PALETTE.successSoft,
+  warning: LIGHT_PALETTE.warning,
+  warningSoft: LIGHT_PALETTE.warningSoft,
+  error: LIGHT_PALETTE.error,
+  errorSoft: LIGHT_PALETTE.errorSoft,
+  neutral: LIGHT_PALETTE.neutral,
+  neutralSoft: LIGHT_PALETTE.neutralSoft,
+  purple: LIGHT_PALETTE.purple,
+  teal: LIGHT_PALETTE.teal,
+  orange: LIGHT_PALETTE.orange
 };
 
+/** Donut 兜底色板：真实十六进制，供仍按旧契约取色的调用方使用（组件内部用主题色板）。 */
 export const DONUT_PALETTE = [
   CHART_COLORS.primary,
   CHART_COLORS.success,
@@ -30,10 +44,67 @@ export const DONUT_PALETTE = [
   CHART_COLORS.teal,
   CHART_COLORS.orange,
   CHART_COLORS.neutral,
-  '#1967D2',
-  '#A142F4'
+  LIGHT_TOKENS.infoFg,
+  LIGHT_TOKENS.purpleAccent
 ];
 
+/** 三段阈值：`≥80` 成功 / `≥50` 警告 / `<50` 错误。 */
+const GAUGE_SUCCESS_THRESHOLD = 80;
+const GAUGE_WARNING_THRESHOLD = 50;
+
+/** 半圆表盘尺寸：与 Phase 2 的 `190 × 108` 视觉占位接近。 */
+const GAUGE_HEIGHT = 104;
+
+/** 趋势图高度：与既有 SVG `760 × 250` 的纵横比接近。 */
+const TREND_HEIGHT = 250;
+
+/** Donut 画布尺寸：与既有 `190 × 190` 圆形占位一致。 */
+const DONUT_HEIGHT = 190;
+
+/** 防御性读取色板：外部若传了不完整对象，回退到 Light 主题色板，绝不把 `undefined` 交给 Canvas。 */
+function resolvePalette(palette) {
+  return palette && Array.isArray(palette.series) && palette.series.length
+    ? palette
+    : getChartPalette('light');
+}
+
+/** 表格化的非负计数：非法、负数、`NaN` / `Infinity` 一律回退 0。 */
+function toCount(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : 0;
+}
+
+/**
+ * 耗时点：`null` / `undefined` / 非有限值全部保留为真正的「空值」，
+ * 由 `connectNulls: false` 呈现自然断点，绝不插值伪造数据。
+ */
+function toDuration(value) {
+  if (value == null) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+/** 小数位数统一 1 位，避免 72.5% 与 72.50% 混排。 */
+function percentText(value, total) {
+  if (!total) return '0%';
+  return `${((value / total) * 100).toFixed(1)}%`;
+}
+
+/** 收敛仪表盘数值到 `[0, 100]`；`NaN` / `Infinity` / `null` 回退 0。 */
+function normalizeGaugeValue(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return 0;
+  return Math.min(100, Math.max(0, number));
+}
+
+/** 三段阈值色：`≥80` 成功 / `≥50` 警告 / `<50` 错误。 */
+function gaugeToneColor(value, palette) {
+  if (value >= GAUGE_SUCCESS_THRESHOLD) return palette.success;
+  if (value >= GAUGE_WARNING_THRESHOLD) return palette.warning;
+  return palette.error;
+}
+
+/** 坐标轴刻度压缩：`1.2k` / `3.4M`，避免长数字挤爆 Y 轴。 */
 function compactNumber(value) {
   const number = Number(value);
   if (!Number.isFinite(number) || number <= 0) return '0';
@@ -42,338 +113,299 @@ function compactNumber(value) {
   return String(Math.round(number));
 }
 
-function percentText(value, total) {
-  if (!total) return '0%';
-  return `${((value / total) * 100).toFixed(1)}%`;
+/** Donut 扇区色：按主题色板轮转，Canvas 与 DOM 图例共用同一套真实色值。 */
+function donutColor(palette, index) {
+  const series = palette.series;
+  return series[index % series.length];
 }
 
-/** 半圆仪表盘：用于成功率等单一百分比指标。 */
-export function GaugeArc({ value = 0, label = L('monitoring.successRate'), color }) {
-  const clamped = Math.min(100, Math.max(0, Number(value) || 0));
-  const radius = 70;
-  const length = Math.PI * radius;
-  const stroke =
-    color ||
-    (clamped >= 80
-      ? CHART_COLORS.success
-      : clamped >= 50
-        ? CHART_COLORS.warning
-        : CHART_COLORS.error);
-  return (
-    <Box sx={{ width: '100%', maxWidth: 190 }}>
-      <svg viewBox="0 0 176 108" role="img" aria-label={`${label} ${clamped.toFixed(1)}%`}>
-        <path
-          d={`M 18 90 A ${radius} ${radius} 0 0 1 158 90`}
-          fill="none"
-          stroke={googleTokens.outline}
-          strokeWidth="13"
-          strokeLinecap="round"
-        />
-        <path
-          d={`M 18 90 A ${radius} ${radius} 0 0 1 158 90`}
-          fill="none"
-          stroke={stroke}
-          strokeWidth="13"
-          strokeLinecap="round"
-          strokeDasharray={`${(clamped / 100) * length} ${length}`}
-        />
-        <text
-          x="88"
-          y="76"
-          textAnchor="middle"
-          fontSize="27"
-          fontWeight="600"
-          fill={googleTokens.text}
-        >
-          {clamped.toFixed(1)}%
-        </text>
-        <text x="88" y="96" textAnchor="middle" fontSize="11" fill={googleTokens.textSecondary}>
-          {label}
-        </text>
-      </svg>
-    </Box>
-  );
+// ---------------------------------------------------------------------------
+// 纯函数 option builder：单测直接断言产物，组件只负责装配。
+// 所有动态文本都经 `escapeEchartsRichText` 清洗，Tooltip 只由 builder 提供函数 formatter。
+// ---------------------------------------------------------------------------
+
+/**
+ * 半圆仪表盘选项：`startAngle: 180 → endAngle: 0`，数值已收敛到 `[0, 100]`。
+ *
+ * <p>不提供 Tooltip：表盘只表达单一百分比，详情由 DOM 文本摘要承担（更利于辅助技术）。
+ */
+export function buildGaugeOption(value, palette) {
+  const colors = resolvePalette(palette);
+  const safeValue = normalizeGaugeValue(value);
+  const tone = gaugeToneColor(safeValue, colors);
+  return {
+    series: [
+      {
+        type: 'gauge',
+        startAngle: 180,
+        endAngle: 0,
+        min: 0,
+        max: 100,
+        center: ['50%', '88%'],
+        radius: '136%',
+        silent: true,
+        axisLine: {
+          roundCap: true,
+          lineStyle: { width: 13, color: [[1, colors.neutralSoft]] }
+        },
+        progress: {
+          show: true,
+          roundCap: true,
+          width: 13,
+          itemStyle: { color: tone }
+        },
+        pointer: { show: false },
+        anchor: { show: false },
+        axisTick: { show: false },
+        splitLine: { show: false },
+        axisLabel: { show: false },
+        title: { show: false },
+        detail: { show: false },
+        data: [{ value: safeValue }]
+      }
+    ]
+  };
 }
 
-function LineGrid({ width, height, left, top, maxValue }) {
-  const lines = [0, 0.25, 0.5, 0.75, 1];
-  return (
-    <g>
-      {lines.map(ratio => {
-        const y = top + height - ratio * height;
-        return (
-          <g key={ratio}>
-            <line
-              x1={left}
-              x2={left + width}
-              y1={y}
-              y2={y}
-              stroke={googleTokens.outline}
-              strokeDasharray={ratio === 0 ? '0' : '3 4'}
-            />
-            <text
-              x={left - 8}
-              y={y + 3.5}
-              textAnchor="end"
-              fontSize="10"
-              fill={googleTokens.textSecondary}
-            >
-              {compactNumber(maxValue * ratio)}
-            </text>
-          </g>
-        );
-      })}
-    </g>
-  );
+/** 趋势图 Tooltip：纯文本（`richText`）函数 formatter，动态标签已转义。 */
+function formatTrendTooltip(metric, points, params) {
+  const rows = Array.isArray(params) ? params : [params];
+  const index = rows[0]?.dataIndex ?? 0;
+  const point = points[index] ?? {};
+  const bucketLabel = escapeEchartsRichText(point.bucketLabel ?? '');
+  if (metric === 'runs') {
+    return [
+      bucketLabel,
+      `${L('monitoring.chart.runs', { count: toCount(point.runCount) })} · ${L(
+        'monitoring.chart.successCount',
+        { count: toCount(point.successCount) }
+      )} · ${L('monitoring.chart.failedCount', { count: toCount(point.failedCount) })}`
+    ].join('\n');
+  }
+  if (metric === 'duration') {
+    const durationMs = toDuration(point.avgDurationMs);
+    return [
+      bucketLabel,
+      `${L('monitoring.chart.avgDuration')} ${durationMs == null ? '—' : `${durationMs}ms`}`
+    ].join('\n');
+  }
+  return [
+    bucketLabel,
+    `${escapeEchartsRichText(L('monitoring.chart.tokens'))} ${toCount(
+      point.totalTokens
+    ).toLocaleString()}`
+  ].join('\n');
+}
+
+/** 三色堆叠柱的单段配置。 */
+function stackedBarSeries(name, data, color) {
+  return {
+    name: escapeEchartsRichText(name),
+    type: 'bar',
+    stack: 'runs',
+    barMaxWidth: 28,
+    itemStyle: { color },
+    emphasis: { focus: 'series' },
+    data
+  };
+}
+
+/** 按 metric 产出系列：runs 三色堆叠柱 / duration 折线 / tokens 面积折线。 */
+function buildTrendSeries(metric, points, colors) {
+  if (metric === 'runs') {
+    const success = points.map(point => toCount(point?.successCount));
+    const failed = points.map(point => toCount(point?.failedCount));
+    const other = points.map((point, index) =>
+      Math.max(0, toCount(point?.runCount) - success[index] - failed[index])
+    );
+    return [
+      stackedBarSeries(L('monitoring.chart.success'), success, colors.success),
+      stackedBarSeries(L('monitoring.chart.failed'), failed, colors.error),
+      stackedBarSeries(L('monitoring.chart.other'), other, colors.neutralSoft)
+    ];
+  }
+  if (metric === 'duration') {
+    return [
+      {
+        name: escapeEchartsRichText(L('monitoring.chart.avgDuration')),
+        type: 'line',
+        connectNulls: false,
+        smooth: false,
+        showSymbol: true,
+        symbol: 'circle',
+        symbolSize: 6,
+        lineStyle: { width: 2.5, color: colors.primary },
+        itemStyle: { color: colors.primary },
+        emphasis: { scale: 1.4 },
+        data: points.map(point => toDuration(point?.avgDurationMs))
+      }
+    ];
+  }
+  return [
+    {
+      name: escapeEchartsRichText(L('monitoring.chart.tokens')),
+      type: 'line',
+      smooth: false,
+      showSymbol: false,
+      connectNulls: false,
+      lineStyle: { width: 2.5, color: colors.primary },
+      itemStyle: { color: colors.primary },
+      areaStyle: { color: colors.primarySoft, opacity: 0.75 },
+      data: points.map(point => toCount(point?.totalTokens))
+    }
+  ];
 }
 
 /**
- * 时序趋势图：运行量堆叠柱、平均耗时折线、Token 面积图共用同一套坐标与 hover Tooltip。
- * 使用纯 SVG 渲染，不引入重型图表依赖；空数据时保持坐标轴但不会出现 NaN/Infinity。
+ * 时序趋势图选项：三类 metric 共用同一套坐标轴、网格与 Tooltip 语言。
+ *
+ * <p>`metric="duration"` 的 `null` 数据点原样保留，`connectNulls: false` 让折线在断点处断开。
  */
-export function TrendChart({
-  points = [],
-  metric = 'runs',
-  title = L('monitoring.chart.trendTitle')
-}) {
-  const [hovered, setHovered] = useState(null);
-  const width = 760;
-  const height = 250;
-  const left = 50;
-  const top = 18;
-  const right = 16;
-  const bottom = 34;
-  const innerWidth = width - left - right;
-  const innerHeight = height - top - bottom;
-  const count = points.length;
+export function buildTrendOption(points, metric, palette) {
+  const colors = resolvePalette(palette);
+  const list = Array.isArray(points) ? points : [];
+  const mode = metric === 'duration' || metric === 'tokens' ? metric : 'runs';
+  const categories = list.map(point => escapeEchartsRichText(point?.bucketLabel ?? ''));
+  return {
+    grid: { left: 6, right: 14, top: 16, bottom: 4, containLabel: true },
+    tooltip: {
+      trigger: 'axis',
+      renderMode: 'richText',
+      confine: true,
+      backgroundColor: colors.tooltipBg,
+      borderWidth: 0,
+      padding: [6, 8],
+      textStyle: { color: colors.tooltipFg, fontSize: 11 },
+      axisPointer: {
+        type: mode === 'runs' ? 'shadow' : 'line',
+        lineStyle: { color: colors.axis, type: 'dashed' }
+      },
+      formatter: params => formatTrendTooltip(mode, list, params)
+    },
+    xAxis: {
+      type: 'category',
+      data: categories,
+      boundaryGap: mode === 'runs',
+      axisLine: { lineStyle: { color: colors.splitLine } },
+      axisTick: { show: false },
+      // 紧凑横轴：优先自动隐藏重叠标签，避免时间桶文字叠成一团。
+      axisLabel: { color: colors.axis, fontSize: 10, hideOverlap: true, margin: 8 }
+    },
+    yAxis: {
+      type: 'value',
+      minInterval: mode === 'runs' ? 1 : 0,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: colors.axis, fontSize: 10, formatter: value => compactNumber(value) },
+      splitLine: { lineStyle: { color: colors.splitLine, type: 'dashed' } }
+    },
+    series: buildTrendSeries(mode, list, colors)
+  };
+}
 
-  const maxValue = useMemo(() => {
-    const values = points.map(point => {
-      if (metric === 'runs') return Number(point.runCount) || 0;
-      if (metric === 'duration') return Number(point.avgDurationMs) || 0;
-      return Number(point.totalTokens) || 0;
-    });
-    const max = Math.max(0, ...values);
-    return max > 0 ? max * 1.12 : 1;
-  }, [metric, points]);
+/**
+ * 环形分布图选项：扇区名称全部转义，Tooltip 为纯文本函数 formatter。
+ *
+ * <p>中心汇总文字由组件用 DOM 覆盖层渲染（可被辅助技术朗读），Canvas 只画环。
+ */
+export function buildDonutOption(slices, palette) {
+  const colors = resolvePalette(palette);
+  const list = Array.isArray(slices) ? slices : [];
+  const data = list.map((slice, index) => ({
+    name: escapeEchartsRichText(slice?.label ?? ''),
+    value: toCount(slice?.value),
+    itemStyle: { color: donutColor(colors, index) }
+  }));
+  const total = data.reduce((sum, item) => sum + item.value, 0);
+  return {
+    tooltip: {
+      trigger: 'item',
+      renderMode: 'richText',
+      confine: true,
+      backgroundColor: colors.tooltipBg,
+      borderWidth: 0,
+      padding: [6, 8],
+      textStyle: { color: colors.tooltipFg, fontSize: 11 },
+      formatter: params => {
+        const value = toCount(params?.value);
+        return `${escapeEchartsRichText(params?.name ?? '')}: ${value.toLocaleString()} · ${percentText(
+          value,
+          total
+        )}`;
+      }
+    },
+    series: [
+      {
+        type: 'pie',
+        radius: ['56%', '80%'],
+        center: ['50%', '50%'],
+        avoidLabelOverlap: true,
+        label: { show: false },
+        labelLine: { show: false },
+        emphasis: { scale: true, scaleSize: 6 },
+        data
+      }
+    ]
+  };
+}
 
-  if (!count) {
-    return (
-      <Typography variant="body2" color="text.secondary" sx={{ py: 6, textAlign: 'center' }}>
-        该时间段暂无趋势样本。
-      </Typography>
-    );
-  }
+// ---------------------------------------------------------------------------
+// 组件：保留 Phase 2 的导出与 Props 契约，内部改为 `WorkbenchChart` + 纯函数 builder。
+// ---------------------------------------------------------------------------
 
-  const slot = innerWidth / count;
-  const centerX = index => left + slot * index + slot / 2;
-  const yOf = value => top + innerHeight - (Math.max(0, value) / maxValue) * innerHeight;
-  const labelEvery = Math.max(1, Math.ceil(count / 8));
-  const hoveredPoint = hovered == null ? null : points[hovered];
-
-  const linePoints = points
-    .map((point, index) =>
-      point.avgDurationMs == null ? null : `${centerX(index)},${yOf(point.avgDurationMs)}`
-    )
-    .filter(Boolean)
-    .join(' ');
-
-  const tokenPoints = points.map((point, index) => `${centerX(index)},${yOf(point.totalTokens)}`);
-  const areaPath = tokenPoints.length
-    ? `M ${left},${top + innerHeight} L ${tokenPoints.join(' L ')} L ${left + innerWidth},${
-        top + innerHeight
-      } Z`
-    : '';
+/** 半圆仪表盘：用于成功率等单一百分比指标，DOM 同步给出可读百分比摘要。 */
+export function GaugeArc({ value = 0, label = L('monitoring.successRate'), color }) {
+  const { resolvedMode } = useThemeMode();
+  const palette = useMemo(() => getChartPalette(resolvedMode), [resolvedMode]);
+  const safeValue = normalizeGaugeValue(value);
+  const percent = `${safeValue.toFixed(1)}%`;
+  // `color` 是既有的强制着色入参：覆盖三段阈值色，而不是绕开 builder。
+  const effectivePalette = useMemo(
+    () => (color ? { ...palette, success: color, warning: color, error: color } : palette),
+    [color, palette]
+  );
+  const option = useMemo(
+    () => buildGaugeOption(safeValue, effectivePalette),
+    [effectivePalette, safeValue]
+  );
+  const ariaLabel = `${label} ${percent}`;
 
   return (
-    <Box sx={{ position: 'relative', width: '100%' }}>
-      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, mb: 0.5, px: 0.5 }}>
-        {metric === 'runs' && (
-          <>
-            <LegendDot color={CHART_COLORS.success} label={L('monitoring.chart.success')} />
-            <LegendDot color={CHART_COLORS.error} label={L('monitoring.chart.failed')} />
-            <LegendDot color={CHART_COLORS.neutralSoft} label={L('monitoring.chart.other')} />
-          </>
-        )}
-        {metric === 'duration' && (
-          <LegendDot color={CHART_COLORS.primary} label={L('monitoring.chart.avgDuration')} />
-        )}
-        {metric === 'tokens' && (
-          <LegendDot color={CHART_COLORS.primary} label={L('monitoring.chart.tokens')} />
-        )}
-      </Box>
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        style={{ width: '100%', height: 'auto', display: 'block' }}
-        role="img"
-        aria-label={title}
-        onMouseLeave={() => setHovered(null)}
+    <Box sx={{ position: 'relative', width: '100%', maxWidth: 190 }}>
+      <WorkbenchChart
+        option={option}
+        height={GAUGE_HEIGHT}
+        ariaLabel={ariaLabel}
+        testId="gauge-arc-chart"
+      />
+      <Box
+        sx={{
+          position: 'absolute',
+          inset: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'flex-end',
+          pb: 0.4,
+          pointerEvents: 'none',
+          textAlign: 'center'
+        }}
       >
-        <LineGrid
-          width={innerWidth}
-          height={innerHeight}
-          left={left}
-          top={top}
-          maxValue={maxValue}
-        />
-
-        {metric === 'runs' &&
-          points.map((point, index) => {
-            const total = Number(point.runCount) || 0;
-            if (total <= 0) return null;
-            const success = Number(point.successCount) || 0;
-            const failed = Number(point.failedCount) || 0;
-            const other = Math.max(0, total - success - failed);
-            const barWidth = Math.max(3, slot * 0.56);
-            const x = centerX(index) - barWidth / 2;
-            let cursor = top + innerHeight;
-            const parts = [
-              { value: success, color: CHART_COLORS.success },
-              { value: failed, color: CHART_COLORS.error },
-              { value: other, color: CHART_COLORS.neutralSoft }
-            ];
-            return (
-              <g key={`bar-${point.bucketStart || index}`}>
-                {parts.map((part, partIndex) => {
-                  if (part.value <= 0) return null;
-                  const barHeight = (part.value / maxValue) * innerHeight;
-                  cursor -= barHeight;
-                  return (
-                    <rect
-                      key={partIndex}
-                      x={x}
-                      y={cursor}
-                      width={barWidth}
-                      height={Math.max(1, barHeight)}
-                      rx={Math.min(4, barWidth / 2)}
-                      fill={part.color}
-                    />
-                  );
-                })}
-              </g>
-            );
-          })}
-
-        {metric === 'tokens' && (
-          <>
-            <path d={areaPath} fill={CHART_COLORS.primarySoft} opacity="0.75" />
-            <polyline
-              points={tokenPoints.join(' ')}
-              fill="none"
-              stroke={CHART_COLORS.primary}
-              strokeWidth="2.5"
-              strokeLinejoin="round"
-            />
-          </>
-        )}
-
-        {metric === 'duration' && linePoints && (
-          <>
-            <polyline
-              points={linePoints}
-              fill="none"
-              stroke={CHART_COLORS.primary}
-              strokeWidth="2.5"
-              strokeLinejoin="round"
-              strokeLinecap="round"
-            />
-            {points.map((point, index) =>
-              point.avgDurationMs == null ? null : (
-                <circle
-                  key={`dot-${point.bucketStart || index}`}
-                  cx={centerX(index)}
-                  cy={yOf(point.avgDurationMs)}
-                  r={hovered === index ? 5 : 3.2}
-                  fill="#FFFFFF"
-                  stroke={CHART_COLORS.primary}
-                  strokeWidth="2"
-                />
-              )
-            )}
-          </>
-        )}
-
-        {points.map((point, index) => (
-          <g key={`label-${point.bucketStart || index}`}>
-            {(index % labelEvery === 0 || index === count - 1) && (
-              <text
-                x={centerX(index)}
-                y={height - 10}
-                textAnchor="middle"
-                fontSize="10"
-                fill={googleTokens.textSecondary}
-              >
-                {point.bucketLabel}
-              </text>
-            )}
-            <rect
-              x={left + slot * index}
-              y={top}
-              width={slot}
-              height={innerHeight}
-              fill="transparent"
-              onMouseEnter={() => setHovered(index)}
-              onFocus={() => setHovered(index)}
-              tabIndex={-1}
-            />
-          </g>
-        ))}
-
-        {hoveredPoint && (
-          <line
-            x1={centerX(hovered)}
-            x2={centerX(hovered)}
-            y1={top}
-            y2={top + innerHeight}
-            stroke={googleTokens.outlineStrong}
-            strokeDasharray="3 3"
-          />
-        )}
-      </svg>
-
-      {hoveredPoint && (
-        <Box
-          sx={{
-            position: 'absolute',
-            left: `${Math.min(88, Math.max(12, (centerX(hovered) / width) * 100))}%`,
-            top: 4,
-            transform: 'translateX(-50%)',
-            bgcolor: '#3C4043',
-            color: '#FFFFFF',
-            borderRadius: 2,
-            px: 1.1,
-            py: 0.7,
-            pointerEvents: 'none',
-            zIndex: 2,
-            minWidth: 128,
-            boxShadow: '0 4px 14px rgba(60,64,67,.24)'
-          }}
+        <Typography
+          data-testid="gauge-arc-value"
+          sx={{ fontSize: 22, fontWeight: 600, lineHeight: 1.2, color: 'var(--wb-text)' }}
         >
-          <Typography sx={{ fontSize: 11, fontWeight: 600 }}>{hoveredPoint.bucketLabel}</Typography>
-          {metric === 'runs' && (
-            <Typography sx={{ fontSize: 11 }}>
-              {L('monitoring.chart.runs', { count: hoveredPoint.runCount ?? 0 })} ·{' '}
-              {L('monitoring.chart.successCount', { count: hoveredPoint.successCount ?? 0 })} ·{' '}
-              {L('monitoring.chart.failedCount', { count: hoveredPoint.failedCount ?? 0 })}
-            </Typography>
-          )}
-          {metric === 'duration' && (
-            <Typography sx={{ fontSize: 11 }}>
-              {L('monitoring.chart.avgDuration')}{' '}
-              {hoveredPoint.avgDurationMs == null ? '—' : `${hoveredPoint.avgDurationMs}ms`}
-            </Typography>
-          )}
-          {metric === 'tokens' && (
-            <Typography sx={{ fontSize: 11 }}>
-              Token {Number(hoveredPoint.totalTokens || 0).toLocaleString()}
-            </Typography>
-          )}
-        </Box>
-      )}
+          {percent}
+        </Typography>
+        <Typography variant="caption" sx={{ fontSize: 11, color: 'var(--wb-text-secondary)' }}>
+          {label}
+        </Typography>
+      </Box>
     </Box>
   );
 }
 
+/** 图例圆点：DOM 图例与 Canvas 系列共用同一主题色。 */
 function LegendDot({ color, label }) {
   return (
     <Stack direction="row" spacing={0.6} sx={{ alignItems: 'center' }}>
@@ -386,20 +418,104 @@ function LegendDot({ color, label }) {
 }
 
 /**
- * Donut 圆环图：支持 hover 高亮、中心汇总与右侧图例。
- * slices: [{ key, label, value, detail }]
+ * 时序趋势图：运行量堆叠柱、平均耗时折线、Token 面积图共用同一套坐标与 richText Tooltip。
+ * 空数据沿用既有 i18n 空态；`avgDurationMs == null` 的真实断点绝不插值。
+ */
+export function TrendChart({
+  points = [],
+  metric = 'runs',
+  title = L('monitoring.chart.trendTitle')
+}) {
+  const { resolvedMode } = useThemeMode();
+  const palette = useMemo(() => getChartPalette(resolvedMode), [resolvedMode]);
+  const list = useMemo(() => (Array.isArray(points) ? points : []), [points]);
+  const option = useMemo(() => buildTrendOption(list, metric, palette), [list, metric, palette]);
+
+  if (!list.length) {
+    return (
+      <Typography
+        variant="body2"
+        color="text.secondary"
+        sx={{ py: 6, textAlign: 'center' }}
+        data-testid="trend-chart-empty"
+      >
+        {L('monitoring.chart.noTrend')}
+      </Typography>
+    );
+  }
+
+  return (
+    <Box sx={{ width: '100%' }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, mb: 0.5, px: 0.5 }}>
+        {metric === 'runs' && (
+          <>
+            <LegendDot color={palette.success} label={L('monitoring.chart.success')} />
+            <LegendDot color={palette.error} label={L('monitoring.chart.failed')} />
+            <LegendDot color={palette.neutralSoft} label={L('monitoring.chart.other')} />
+          </>
+        )}
+        {metric === 'duration' && (
+          <LegendDot color={palette.primary} label={L('monitoring.chart.avgDuration')} />
+        )}
+        {metric === 'tokens' && (
+          <LegendDot color={palette.primary} label={L('monitoring.chart.tokens')} />
+        )}
+      </Box>
+      <WorkbenchChart
+        option={option}
+        height={TREND_HEIGHT}
+        minHeight={220}
+        ariaLabel={title}
+        testId="trend-chart"
+      />
+    </Box>
+  );
+}
+
+/**
+ * Donut 圆环图：左侧 Canvas 环 + 右侧结构化 DOM 图例（名称 / 数值 / 百分比）。
+ *
+ * <p>图例行 `tabIndex={0}`，鼠标悬停或键盘聚焦都会通过 `highlightAction` 联动 Canvas 高亮；
+ * Canvas 侧 hover 也会反向同步图例选中态，形成双向联动。
  */
 export function DonutChart({ slices = [], totalLabel = L('common.total'), valueSuffix = '' }) {
-  const [hovered, setHovered] = useState(null);
-  const total = slices.reduce((sum, slice) => sum + (Number(slice.value) || 0), 0);
-  const radius = 62;
-  const circumference = 2 * Math.PI * radius;
-  let offset = 0;
-  const active = hovered == null ? null : slices[hovered];
+  const { resolvedMode } = useThemeMode();
+  const palette = useMemo(() => getChartPalette(resolvedMode), [resolvedMode]);
+  const list = useMemo(() => (Array.isArray(slices) ? slices : []), [slices]);
+  const rows = useMemo(
+    () =>
+      list.map((slice, index) => ({
+        key: slice?.key ?? index,
+        label: String(slice?.label ?? ''),
+        value: toCount(slice?.value),
+        color: donutColor(palette, index)
+      })),
+    [list, palette]
+  );
+  const total = useMemo(() => rows.reduce((sum, row) => sum + row.value, 0), [rows]);
+  const option = useMemo(() => buildDonutOption(list, palette), [list, palette]);
+  const [activeIndex, setActiveIndex] = useState(null);
+  const activeRow = activeIndex != null ? rows[activeIndex] : null;
+  const activeSafeIndex = activeRow ? activeIndex : null;
+  const highlightAction = useMemo(
+    () => (activeSafeIndex == null ? null : { seriesIndex: 0, dataIndex: activeSafeIndex }),
+    [activeSafeIndex]
+  );
 
-  if (!slices.length || total <= 0) {
+  const handleChartHover = params => {
+    const index = params?.dataIndex;
+    if (typeof index === 'number') setActiveIndex(index);
+  };
+  const handleChartOut = () => setActiveIndex(null);
+
+  if (!rows.length || total <= 0) {
     return (
-      <Typography variant="body2" color="text.secondary" sx={{ py: 5, textAlign: 'center' }}>
+      <Typography
+        variant="body2"
+        color="text.secondary"
+        sx={{ py: 5, textAlign: 'center' }}
+        data-testid="donut-chart-empty"
+      >
         {L('monitoring.chart.noDistribution')}
       </Typography>
     );
@@ -410,106 +526,143 @@ export function DonutChart({ slices = [], totalLabel = L('common.total'), valueS
       direction={{ xs: 'column', sm: 'row' }}
       spacing={2}
       sx={{ alignItems: 'center', justifyContent: 'center' }}
+      data-testid="donut-chart-root"
+      data-highlight-index={activeSafeIndex ?? ''}
     >
       <Box sx={{ position: 'relative', width: 190, flexShrink: 0 }}>
-        <svg
-          viewBox="0 0 180 180"
-          style={{ width: '100%', display: 'block' }}
-          role="img"
-          aria-label={L('monitoring.chart.distribution')}
+        <WorkbenchChart
+          option={option}
+          height={DONUT_HEIGHT}
+          ariaLabel={L('monitoring.chart.distribution')}
+          testId="donut-chart"
+          highlightAction={highlightAction}
+          onMouseOver={handleChartHover}
+          onMouseOut={handleChartOut}
+        />
+        <Box
+          sx={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            px: 5,
+            pointerEvents: 'none',
+            textAlign: 'center'
+          }}
         >
-          <circle cx="90" cy="90" r={radius} fill="none" stroke="#F1F3F4" strokeWidth="26" />
-          {slices.map((slice, index) => {
-            const value = Number(slice.value) || 0;
-            const portion = value / total;
-            const dash = portion * circumference;
-            const element = (
-              <circle
-                key={slice.key ?? index}
-                cx="90"
-                cy="90"
-                r={radius}
-                fill="none"
-                stroke={DONUT_PALETTE[index % DONUT_PALETTE.length]}
-                strokeWidth={hovered === index ? 29 : 26}
-                strokeDasharray={`${Math.max(0, dash - 1)} ${circumference}`}
-                strokeDashoffset={-offset}
-                transform="rotate(-90 90 90)"
-                opacity={hovered == null || hovered === index ? 1 : 0.42}
-                onMouseEnter={() => setHovered(index)}
-                onMouseLeave={() => setHovered(null)}
-                style={{ transition: 'opacity .15s ease, stroke-width .15s ease' }}
-              />
-            );
-            offset += dash;
-            return element;
-          })}
-          <text x="90" y="84" textAnchor="middle" fontSize="12" fill={googleTokens.textSecondary}>
-            {active ? active.label : totalLabel}
-          </text>
-          <text
-            x="90"
-            y="107"
-            textAnchor="middle"
-            fontSize="22"
-            fontWeight="600"
-            fill={googleTokens.text}
+          <Typography
+            variant="caption"
+            sx={{ fontSize: 11, color: 'var(--wb-text-secondary)', maxWidth: '100%' }}
+            noWrap
           >
-            {active
-              ? `${Number(active.value).toLocaleString()}${valueSuffix}`
+            {activeRow ? activeRow.label : totalLabel}
+          </Typography>
+          <Typography
+            data-testid="donut-chart-center-value"
+            sx={{
+              fontSize: 20,
+              fontWeight: 600,
+              lineHeight: 1.25,
+              color: 'var(--wb-text)',
+              fontVariantNumeric: 'tabular-nums'
+            }}
+          >
+            {activeRow
+              ? `${activeRow.value.toLocaleString()}${valueSuffix}`
               : total.toLocaleString()}
-          </text>
-          {active && (
-            <text
-              x="90"
-              y="124"
-              textAnchor="middle"
-              fontSize="11"
-              fill={googleTokens.textSecondary}
-            >
-              {percentText(active.value, total)}
-            </text>
+          </Typography>
+          {activeRow && (
+            <Typography variant="caption" sx={{ fontSize: 11, color: 'var(--wb-text-secondary)' }}>
+              {percentText(activeRow.value, total)}
+            </Typography>
           )}
-        </svg>
+        </Box>
       </Box>
-      <Stack spacing={0.75} sx={{ flex: 1, minWidth: 0, width: '100%' }}>
-        {slices.map((slice, index) => (
-          <Stack
-            key={slice.key ?? index}
-            direction="row"
-            spacing={0.8}
-            sx={{ alignItems: 'center', minWidth: 0 }}
-            onMouseEnter={() => setHovered(index)}
-            onMouseLeave={() => setHovered(null)}
-          >
+
+      <Box
+        component="ul"
+        aria-label={L('chart.donut.legend')}
+        sx={{
+          listStyle: 'none',
+          m: 0,
+          p: 0,
+          flex: 1,
+          minWidth: 0,
+          width: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 0.75
+        }}
+      >
+        {rows.map((row, index) => {
+          const isActive = activeSafeIndex === index;
+          return (
             <Box
+              component="li"
+              key={row.key}
+              tabIndex={0}
+              data-testid={`donut-legend-row-${index}`}
+              data-active={isActive ? 'true' : 'false'}
+              onMouseEnter={() => setActiveIndex(index)}
+              onMouseLeave={() => setActiveIndex(current => (current === index ? null : current))}
+              onFocus={() => setActiveIndex(index)}
+              onBlur={() => setActiveIndex(current => (current === index ? null : current))}
               sx={{
-                width: 9,
-                height: 9,
-                borderRadius: '50%',
-                bgcolor: DONUT_PALETTE[index % DONUT_PALETTE.length],
-                flexShrink: 0
-              }}
-            />
-            <Typography
-              variant="caption"
-              sx={{
-                flex: 1,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 0.8,
                 minWidth: 0,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap'
+                px: 0.5,
+                py: 0.35,
+                borderRadius: 1.5,
+                cursor: 'default',
+                outline: 'none',
+                bgcolor: isActive ? 'var(--wb-hover)' : 'transparent',
+                transition: 'background-color .15s ease',
+                '&:hover': { bgcolor: 'var(--wb-hover)' },
+                '&:focus-visible': {
+                  bgcolor: 'var(--wb-hover)',
+                  boxShadow: 'inset 0 0 0 2px var(--wb-primary)'
+                }
               }}
             >
-              {slice.label}
-            </Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>
-              {Number(slice.value).toLocaleString()}
-              {valueSuffix} · {percentText(slice.value, total)}
-            </Typography>
-          </Stack>
-        ))}
-      </Stack>
+              <Box
+                sx={{
+                  width: 9,
+                  height: 9,
+                  borderRadius: '50%',
+                  bgcolor: row.color,
+                  flexShrink: 0
+                }}
+              />
+              <Typography
+                variant="caption"
+                sx={{
+                  flex: 1,
+                  minWidth: 0,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                {row.label}
+              </Typography>
+              <Typography
+                variant="caption"
+                sx={{
+                  flexShrink: 0,
+                  color: 'var(--wb-text-secondary)',
+                  fontVariantNumeric: 'tabular-nums'
+                }}
+              >
+                {`${row.value.toLocaleString()}${valueSuffix} · ${percentText(row.value, total)}`}
+              </Typography>
+            </Box>
+          );
+        })}
+      </Box>
     </Stack>
   );
 }

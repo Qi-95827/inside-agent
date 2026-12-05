@@ -57,7 +57,7 @@ export default function ModelConnectionPanel() {
   return (
     <Box
       sx={{
-        bgcolor: '#FFFFFF',
+        bgcolor: 'var(--wb-surface)',
         border: `1px solid ${googleTokens.outline}`,
         borderRadius: 4,
         p: 2.5
@@ -110,7 +110,7 @@ export default function ModelConnectionPanel() {
               key={connection.id}
               sx={{
                 border: `1px solid ${connection.isDefault ? googleTokens.primarySoft : googleTokens.outline}`,
-                bgcolor: connection.isDefault ? '#F8FBFF' : '#FFFFFF',
+                bgcolor: connection.isDefault ? 'var(--wb-primary-tint)' : 'var(--wb-surface)',
                 borderRadius: 3,
                 p: 1.5
               }}

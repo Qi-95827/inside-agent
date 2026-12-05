@@ -110,6 +110,30 @@ public class OwnershipService implements dev.workbench.framework.ownership.Owner
     if (!canRead(owner(WORKSPACE, workspaceId).orElse(null))) throw denied();
   }
 
+  /**
+   * 当前会话可读取的工作区标识；与 {@link #readableTaskIds()} 完全对称。
+   *
+   * <p>单机未初始化时全部可见；初始化后仅返回 {@code canRead(ownerScopeKey)} 为真的工作区，以及
+   * {@code auth.canReadLegacy()} 为真时无归属登记的历史工作区。同样不 {@code workspaces.findAll()}
+   * 拉全表，空集合直接跳过 {@code IN (:ids)} 查询，避免 H2/PostgreSQL 的空 {@code in ()} 语法异常。
+   */
+  @Transactional(readOnly = true)
+  public List<String> readableWorkspaceIds() {
+    var ownersByWorkspace = new java.util.HashMap<String, String>();
+    for (var row : owners.findByResourceType(WORKSPACE))
+      ownersByWorkspace.put(row.getResourceId(), row.getOwnerScopeKey());
+    var result = new java.util.LinkedHashSet<String>();
+    boolean legacyVisible = !auth.initialized() || auth.canReadLegacy();
+    if (legacyVisible) result.addAll(workspaces.findIdsWithoutOwnership(WORKSPACE));
+    var visibleOwned =
+        ownersByWorkspace.entrySet().stream()
+            .filter(entry -> canRead(entry.getValue()))
+            .map(java.util.Map.Entry::getKey)
+            .toList();
+    if (!visibleOwned.isEmpty()) result.addAll(workspaces.findExistingIds(visibleOwned));
+    return List.copyOf(result);
+  }
+
   public void requireRun(String runId) {
     String taskId =
         runs.findOwner(runId)

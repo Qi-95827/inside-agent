@@ -105,11 +105,13 @@ async function openComparison() {
   await userEvent.click(screen.getByRole('button', { name: /compare/i }));
 }
 
-it('renders six radar axes and the case table on a public batch', () => {
+it('renders six radar axes and the case table on a public batch', async () => {
   renderPanel(<EvalRunsPanel meta={meta} />);
-  const radar = screen.getByRole('img', { name: 'Six-domain capability radar' });
-  expect(radar.querySelectorAll('text')).toHaveLength(6);
-  expect(radar.querySelectorAll('line[stroke-dasharray="4 4"]')).toHaveLength(5);
+  // Canvas 雷达在 jsdom 中不初始化，角色容器与可访问摘要就是稳定契约。
+  const radar = await screen.findByRole('img', { name: 'Six-domain capability radar' });
+  expect(radar).toHaveAttribute('data-testid', 'eval-radar-chart');
+  const summary = screen.getByRole('list', { name: 'Scores and sample counts by dimension' });
+  expect(summary.querySelectorAll('li')).toHaveLength(6);
   expect(screen.getByText('English question')).toBeInTheDocument();
 });
 
@@ -117,8 +119,10 @@ it('overlays both six-axis public batch series and displays real input token del
   setComparable(true);
   await openComparison();
   const radar = await screen.findByRole('img', { name: 'Six-domain capability radar' });
-  expect(radar.querySelectorAll('text')).toHaveLength(6);
-  expect(radar.querySelectorAll('g > polygon')).toHaveLength(2);
+  expect(radar).toHaveAttribute('data-testid', 'eval-radar-chart');
+  expect(screen.getAllByTestId('eval-radar-series')).toHaveLength(2);
+  const summary = screen.getByRole('list', { name: 'Scores and sample counts by dimension' });
+  expect(summary.querySelectorAll('li')).toHaveLength(6);
   expect(screen.getByText('English question')).toBeInTheDocument();
   expect(screen.getByText('Mean provider-reported input tokens')).toBeInTheDocument();
 });
@@ -128,7 +132,9 @@ it('keeps the radar visible and suppresses per-case deltas when public hashes di
   setAttribution({ configDiff: [], fullyAttributable: true, attributionWarnings: [] });
   await openComparison();
   expect(await screen.findByRole('alert')).toHaveTextContent(/question sets/i);
-  expect(screen.getByRole('img', { name: 'Six-domain capability radar' })).toBeInTheDocument();
+  expect(
+    await screen.findByRole('img', { name: 'Six-domain capability radar' })
+  ).toBeInTheDocument();
   expect(screen.queryByText('English question')).not.toBeInTheDocument();
 });
 

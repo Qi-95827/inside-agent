@@ -56,7 +56,11 @@ export default function AuthorizedFilePicker({ workspaceId, value, onChange }) {
           从 Git 已跟踪文件中选择
         </Typography>
         {selected.length > 0 && (
-          <Chip size="small" label={`已选 ${selected.length}`} sx={{ ml: 1, bgcolor: '#E8F0FE' }} />
+          <Chip
+            size="small"
+            label={`已选 ${selected.length}`}
+            sx={{ ml: 1, bgcolor: 'var(--wb-primary-softer)' }}
+          />
         )}
       </AccordionSummary>
       <AccordionDetails>
@@ -117,7 +121,11 @@ export default function AuthorizedFilePicker({ workspaceId, value, onChange }) {
                     direction="row"
 
                     spacing={1}
-                    sx={{ py: 0.4, borderBottom: '1px solid #F1F3F4', alignItems: 'center' }}
+                    sx={{
+                      py: 0.4,
+                      borderBottom: '1px solid var(--wb-neutral-bg)',
+                      alignItems: 'center'
+                    }}
                   >
                     <Typography
                       variant="caption"

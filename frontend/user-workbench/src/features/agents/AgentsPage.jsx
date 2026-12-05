@@ -223,7 +223,7 @@ export default function AgentsPage() {
                       <Chip
                         size="small"
                         label={isEnglish ? 'Recommendable' : '可推荐'}
-                        sx={{ bgcolor: '#E6F4EA', color: '#137333' }}
+                        sx={{ bgcolor: 'var(--wb-success-bg)', color: 'var(--wb-success-fg)' }}
                       />
                     )}
                     <Chip size="small" label={`Skill ${row.skills?.length ?? 0}`} />
@@ -256,7 +256,7 @@ export default function AgentsPage() {
             {!loading && agentRows.length === 0 && (
               <Box
                 sx={{
-                  bgcolor: '#FFFFFF',
+                  bgcolor: 'var(--wb-surface)',
                   border: `1px solid ${googleTokens.outline}`,
                   borderRadius: 4
                 }}
@@ -320,7 +320,7 @@ export default function AgentsPage() {
                       sx={{
                         mt: 1,
                         p: 1.25,
-                        bgcolor: '#F8F9FA',
+                        bgcolor: 'var(--wb-canvas)',
                         borderRadius: 2,
                         maxHeight: 110,
                         overflow: 'hidden',
@@ -334,7 +334,7 @@ export default function AgentsPage() {
                           m: 0,
                           whiteSpace: 'pre-wrap',
                           fontFamily: googleTokens.mono,
-                          color: '#5F6368'
+                          color: 'var(--wb-text-secondary)'
                         }}
                       >
                         {row.contentMd.slice(0, 420)}
@@ -347,7 +347,7 @@ export default function AgentsPage() {
             {!loading && skillRows.length === 0 && (
               <Box
                 sx={{
-                  bgcolor: '#FFFFFF',
+                  bgcolor: 'var(--wb-surface)',
                   border: `1px solid ${googleTokens.outline}`,
                   borderRadius: 4
                 }}
@@ -437,7 +437,7 @@ export default function AgentsPage() {
             {!loading && toolRows.length === 0 && (
               <Box
                 sx={{
-                  bgcolor: '#FFFFFF',
+                  bgcolor: 'var(--wb-surface)',
                   border: `1px solid ${googleTokens.outline}`,
                   borderRadius: 4
                 }}

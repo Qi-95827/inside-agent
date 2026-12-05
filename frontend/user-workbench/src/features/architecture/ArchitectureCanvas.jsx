@@ -24,11 +24,36 @@ import { googleTokens } from '../../theme/googleTheme';
 import { useI18n } from '../../i18n/I18nProvider';
 
 const SPOTLIGHT_TONES = {
-  blue: { bg: '#F4F8FF', border: '#D2E3FC', chipBg: '#E8F0FE', chipFg: '#174EA6' },
-  green: { bg: '#F3FAF5', border: '#CEEAD6', chipBg: '#E6F4EA', chipFg: '#137333' },
-  amber: { bg: '#FFFBF0', border: '#FDE293', chipBg: '#FEF7E0', chipFg: '#B06000' },
-  purple: { bg: '#FAF5FF', border: '#E4C7FB', chipBg: '#F3E8FD', chipFg: '#681DA8' },
-  red: { bg: '#FEF6F5', border: '#F6AEA9', chipBg: '#FCE8E6', chipFg: '#A50E0E' }
+  blue: {
+    bg: 'var(--wb-primary-tint)',
+    border: 'var(--wb-primary-border-soft)',
+    chipBg: 'var(--wb-primary-softer)',
+    chipFg: 'var(--wb-primary-deep)'
+  },
+  green: {
+    bg: 'var(--wb-success-tint)',
+    border: 'var(--wb-success-border)',
+    chipBg: 'var(--wb-success-bg)',
+    chipFg: 'var(--wb-success-fg)'
+  },
+  amber: {
+    bg: 'var(--wb-warning-surface)',
+    border: 'var(--wb-warning-border)',
+    chipBg: 'var(--wb-warning-bg)',
+    chipFg: 'var(--wb-warning-fg)'
+  },
+  purple: {
+    bg: 'var(--wb-purple-surface)',
+    border: 'var(--wb-purple-border-soft)',
+    chipBg: 'var(--wb-purple-bg)',
+    chipFg: 'var(--wb-purple-fg)'
+  },
+  red: {
+    bg: 'var(--wb-error-surface)',
+    border: 'var(--wb-error-border)',
+    chipBg: 'var(--wb-error-bg)',
+    chipFg: 'var(--wb-error-deep)'
+  }
 };
 
 /**
@@ -81,12 +106,12 @@ export default function ArchitectureCanvas({
             sx={{
               px: 1.25,
               py: 0.3,
-              borderRadius: 9999,
+              borderRadius: 8,
               textTransform: 'none',
               fontSize: 12.5,
-              color: '#1967D2',
-              bgcolor: '#EEF4FF',
-              '&:hover': { bgcolor: '#DCE8FE' }
+              color: 'var(--wb-info-fg)',
+              bgcolor: 'var(--wb-primary-soft)',
+              '&:hover': { bgcolor: 'var(--wb-primary-soft)' }
             }}
           >
             {t('architecture.backToParent', {
@@ -116,8 +141,8 @@ export default function ArchitectureCanvas({
                 height: 22,
                 fontSize: 11.5,
                 fontWeight: 700,
-                bgcolor: parentTopic ? '#F3E8FD' : '#E8F0FE',
-                color: parentTopic ? '#681DA8' : '#1967D2'
+                bgcolor: parentTopic ? 'var(--wb-purple-bg)' : 'var(--wb-primary-softer)',
+                color: parentTopic ? 'var(--wb-purple-fg)' : 'var(--wb-info-fg)'
               }}
             />
             <Typography
@@ -158,10 +183,13 @@ export default function ArchitectureCanvas({
                     height: 26,
                     fontSize: 12,
                     fontWeight: 500,
-                    bgcolor: '#FFFFFF',
-                    color: '#1967D2',
-                    border: '1px solid #D2E3FC',
-                    '&:hover': { bgcolor: '#E8F0FE', borderColor: '#AECBFA' }
+                    bgcolor: 'var(--wb-surface)',
+                    color: 'var(--wb-info-fg)',
+                    border: '1px solid var(--wb-primary-border-soft)',
+                    '&:hover': {
+                      bgcolor: 'var(--wb-primary-softer)',
+                      borderColor: 'var(--wb-primary-border)'
+                    }
                   }}
                 />
               ))}
@@ -177,22 +205,22 @@ export default function ArchitectureCanvas({
             onChange={handleSubViewChange}
             sx={{
               flexShrink: 0,
-              bgcolor: '#F1F3F4',
+              bgcolor: 'var(--wb-neutral-bg)',
               p: 0.4,
-              borderRadius: 9999,
+              borderRadius: 8,
               '& .MuiToggleButton-root': {
                 border: 0,
-                borderRadius: '9999px !important',
+                borderRadius: '6px !important',
                 px: 1.5,
                 py: 0.45,
                 fontSize: 12.5,
                 textTransform: 'none',
-                color: '#5F6368',
+                color: 'var(--wb-text-secondary)',
                 '&.Mui-selected': {
-                  bgcolor: '#FFFFFF',
-                  color: '#1967D2',
+                  bgcolor: 'var(--wb-surface)',
+                  color: 'var(--wb-info-fg)',
                   fontWeight: 600,
-                  boxShadow: '0 1px 2px rgba(60,64,67,.18)'
+                  boxShadow: '0 1px 2px rgba(var(--wb-shadow-rgb), 0.18)'
                 }
               }
             }}
@@ -256,7 +284,7 @@ export default function ArchitectureCanvas({
                   color: spotlightTone.chipFg
                 }}
               />
-              <Typography sx={{ fontSize: 14.5, fontWeight: 600, color: '#202124' }}>
+              <Typography sx={{ fontSize: 14.5, fontWeight: 600, color: 'var(--wb-text-strong)' }}>
                 {pickText(activeNode.label, locale)}
               </Typography>
             </Stack>
@@ -273,9 +301,9 @@ export default function ArchitectureCanvas({
                       height: 23,
                       fontSize: 11.5,
                       fontFamily: "'JetBrains Mono', 'Cascadia Code', monospace",
-                      bgcolor: '#FFFFFF',
+                      bgcolor: 'var(--wb-surface)',
                       border: `1px solid ${googleTokens.outline}`,
-                      color: '#3C4043'
+                      color: 'var(--wb-text-secondary)'
                     }}
                   />
                 ))}
@@ -288,7 +316,10 @@ export default function ArchitectureCanvas({
             spacing={1.25}
             sx={{ justifyContent: 'space-between', alignItems: { sm: 'flex-end' } }}
           >
-            <Typography variant="body2" sx={{ color: '#3C4043', lineHeight: 1.65, flex: 1 }}>
+            <Typography
+              variant="body2"
+              sx={{ color: 'var(--wb-text-secondary)', lineHeight: 1.65, flex: 1 }}
+            >
               {pickText(activeNode.intent, locale)}
             </Typography>
             {drillTarget && onNavigateTopic && (
@@ -300,7 +331,7 @@ export default function ArchitectureCanvas({
                 onClick={() => onNavigateTopic(drillTarget.id)}
                 sx={{
                   flexShrink: 0,
-                  borderRadius: 9999,
+                  borderRadius: 8,
                   px: 1.75,
                   py: 0.45,
                   fontSize: 12.5,
@@ -328,7 +359,12 @@ export default function ArchitectureCanvas({
                 <Box>
                   <Typography
                     variant="caption"
-                    sx={{ fontWeight: 700, color: '#202124', display: 'block', mb: 0.5 }}
+                    sx={{
+                      fontWeight: 700,
+                      color: 'var(--wb-text-strong)',
+                      display: 'block',
+                      mb: 0.5
+                    }}
                   >
                     {t('architecture.safety.controlsHeading')}
                   </Typography>
@@ -337,7 +373,7 @@ export default function ArchitectureCanvas({
                       <Typography
                         key={item['zh-CN']}
                         variant="caption"
-                        sx={{ color: '#3C4043', lineHeight: 1.55 }}
+                        sx={{ color: 'var(--wb-text-secondary)', lineHeight: 1.55 }}
                       >
                         • {pickText(item, locale)}
                       </Typography>
@@ -350,7 +386,12 @@ export default function ArchitectureCanvas({
                 <Box>
                   <Typography
                     variant="caption"
-                    sx={{ fontWeight: 700, color: '#202124', display: 'block', mb: 0.6 }}
+                    sx={{
+                      fontWeight: 700,
+                      color: 'var(--wb-text-strong)',
+                      display: 'block',
+                      mb: 0.6
+                    }}
                   >
                     {t('architecture.safety.classesHeading')}
                   </Typography>
@@ -367,7 +408,7 @@ export default function ArchitectureCanvas({
                         sx={{
                           p: 1.1,
                           borderRadius: 2,
-                          bgcolor: '#FFFFFF',
+                          bgcolor: 'var(--wb-surface)',
                           border: `1px solid ${googleTokens.outline}`
                         }}
                       >
@@ -376,7 +417,7 @@ export default function ArchitectureCanvas({
                             fontSize: 12,
                             fontWeight: 700,
                             fontFamily: "'JetBrains Mono', 'Cascadia Code', monospace",
-                            color: '#174EA6'
+                            color: 'var(--wb-primary-deep)'
                           }}
                         >
                           {detail.className}
@@ -394,7 +435,10 @@ export default function ArchitectureCanvas({
                         >
                           {detail.sourcePath}
                         </Typography>
-                        <Typography variant="caption" sx={{ color: '#3C4043', lineHeight: 1.45 }}>
+                        <Typography
+                          variant="caption"
+                          sx={{ color: 'var(--wb-text-secondary)', lineHeight: 1.45 }}
+                        >
                           {pickText(detail.summary, locale)}
                         </Typography>
                       </Box>
@@ -407,7 +451,12 @@ export default function ArchitectureCanvas({
                 <Box>
                   <Typography
                     variant="caption"
-                    sx={{ fontWeight: 700, color: '#137333', display: 'block', mb: 0.6 }}
+                    sx={{
+                      fontWeight: 700,
+                      color: 'var(--wb-success-fg)',
+                      display: 'block',
+                      mb: 0.6
+                    }}
                   >
                     {t('architecture.safety.compatibilityHeading')}
                   </Typography>
@@ -418,16 +467,24 @@ export default function ArchitectureCanvas({
                         sx={{
                           p: 1.1,
                           borderRadius: 2,
-                          bgcolor: '#FFFFFF',
-                          border: '1px solid #CEEAD6'
+                          bgcolor: 'var(--wb-surface)',
+                          border: '1px solid var(--wb-success-border)'
                         }}
                       >
                         <Typography
-                          sx={{ fontSize: 12, fontWeight: 700, color: '#137333', mb: 0.25 }}
+                          sx={{
+                            fontSize: 12,
+                            fontWeight: 700,
+                            color: 'var(--wb-success-fg)',
+                            mb: 0.25
+                          }}
                         >
                           {pickText(item.scenario, locale)}
                         </Typography>
-                        <Typography variant="caption" sx={{ color: '#3C4043', lineHeight: 1.5 }}>
+                        <Typography
+                          variant="caption"
+                          sx={{ color: 'var(--wb-text-secondary)', lineHeight: 1.5 }}
+                        >
                           {pickText(item.strategy, locale)}
                         </Typography>
                       </Box>
@@ -454,11 +511,13 @@ export default function ArchitectureCanvas({
             sx={{
               p: 1.75,
               borderRadius: 3,
-              bgcolor: '#FFFFFF',
+              bgcolor: 'var(--wb-surface)',
               border: `1px solid ${googleTokens.outline}`
             }}
           >
-            <Typography sx={{ fontSize: 13.5, fontWeight: 600, color: '#202124', mb: 0.5 }}>
+            <Typography
+              sx={{ fontSize: 13.5, fontWeight: 600, color: 'var(--wb-text-strong)', mb: 0.5 }}
+            >
               {pickText(item.title, locale)}
             </Typography>
             <Typography

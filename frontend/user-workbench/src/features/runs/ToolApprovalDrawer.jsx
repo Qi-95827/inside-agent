@@ -20,7 +20,9 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { googleTokens } from '../../theme/googleTheme';
 
 const riskColor = risk =>
-  risk === 'HIGH' ? { bg: '#FCE8E6', fg: '#C5221F' } : { bg: '#FEF7E0', fg: '#B06000' };
+  risk === 'HIGH'
+    ? { bg: 'var(--wb-error-bg)', fg: 'var(--wb-error-fg)' }
+    : { bg: 'var(--wb-warning-bg)', fg: 'var(--wb-warning-fg)' };
 
 /**
  * Gate 5.5 审批抽屉：批准、改参放行（服务端二次 Gate 5 复验）或拒绝并回传理由。
@@ -121,7 +123,7 @@ export default function ToolApprovalDrawer({ runId, live = true }) {
                       p: 1.5,
                       borderRadius: 3,
                       border: `1px solid ${googleTokens.outline}`,
-                      bgcolor: '#FFFFFF'
+                      bgcolor: 'var(--wb-surface)'
                     }}
                   >
                     <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', mb: 0.75 }}>

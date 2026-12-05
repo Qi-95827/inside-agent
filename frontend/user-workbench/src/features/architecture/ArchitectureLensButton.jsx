@@ -73,7 +73,7 @@ export default function ArchitectureLensButton({ topic, label, size = 'small' })
           startIcon={<SchemaOutlined sx={{ fontSize: 16 }} />}
           onClick={handleOpen}
           sx={{
-            borderRadius: 9999,
+            borderRadius: 8,
             px: 1.5,
             py: 0.4,
             minHeight: 30,
@@ -82,12 +82,12 @@ export default function ArchitectureLensButton({ topic, label, size = 'small' })
             textTransform: 'none',
             whiteSpace: 'nowrap',
             flexShrink: 0,
-            color: '#1967D2',
-            borderColor: '#D2E3FC',
-            bgcolor: '#F8FAFF',
+            color: 'var(--wb-info-fg)',
+            borderColor: 'var(--wb-primary-border-soft)',
+            bgcolor: 'var(--wb-primary-tint)',
             '&:hover': {
-              bgcolor: '#E8F0FE',
-              borderColor: '#AECBFA'
+              bgcolor: 'var(--wb-primary-softer)',
+              borderColor: 'var(--wb-primary-border)'
             }
           }}
         >
@@ -104,7 +104,7 @@ export default function ArchitectureLensButton({ topic, label, size = 'small' })
           paper: {
             sx: {
               borderRadius: 4,
-              bgcolor: '#FFFFFF',
+              bgcolor: 'var(--wb-surface)',
               backgroundImage: 'none',
               maxHeight: '90vh'
             }
@@ -128,8 +128,8 @@ export default function ArchitectureLensButton({ topic, label, size = 'small' })
                 width: 28,
                 height: 28,
                 borderRadius: 2,
-                bgcolor: '#E8F0FE',
-                color: '#1967D2',
+                bgcolor: 'var(--wb-primary-softer)',
+                color: 'var(--wb-info-fg)',
                 display: 'grid',
                 placeItems: 'center'
               }}
@@ -155,7 +155,7 @@ export default function ArchitectureLensButton({ topic, label, size = 'small' })
             py: 1.5,
             justifyContent: 'space-between',
             borderTop: `1px solid ${googleTokens.outline}`,
-            bgcolor: '#FFFFFF'
+            bgcolor: 'var(--wb-surface)'
           }}
         >
           <SafeAtlasLink topicId={currentTopic} onClose={() => setOpen(false)} />

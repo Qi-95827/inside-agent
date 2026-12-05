@@ -162,6 +162,8 @@ class FakeEventSource {
     this.url = url;
     this.listeners = {};
     this.closed = false;
+    // 真实 EventSource.OPEN === 1；水位协议要求连接仍活跃才锁定水位。
+    this.readyState = 1;
     FakeEventSource.instances.push(this);
   }
   addEventListener(name, callback) {
@@ -169,6 +171,7 @@ class FakeEventSource {
   }
   close() {
     this.closed = true;
+    this.readyState = 0;
   }
 }
 
@@ -245,10 +248,11 @@ describe('useRunExecution 的流与轮询协同', () => {
     act(() => {
       for (let index = 0; index < 8; index += 1) source.listeners.RUN_EVENT({ data: '{}' });
     });
-    // 一次 flush 固定失效 4 个查询键（含 node-detail）；8 个事件若逐个失效会是 32 次。
+    // 一次 flush 固定失效 5 个查询键（run-events / execution-view / run / node-detail / tool-approvals）；
+    // 8 个事件若逐个失效会是 40 次。3C 新增待审批键：裁决后必须即时退出待审态。
     await waitFor(() => expect(invalidate).toHaveBeenCalled());
     await new Promise(resolve => setTimeout(resolve, 420));
-    expect(invalidate).toHaveBeenCalledTimes(4);
+    expect(invalidate).toHaveBeenCalledTimes(5);
   });
 
   it('推理增量与正文增量走各自独立的通道', async () => {
@@ -366,6 +370,351 @@ describe('useRunExecution 的流与轮询协同', () => {
 
     act(() => source.listeners.RUN_EVENT({ data: '{"type":"RUN_COMPLETED"}' }));
     await waitFor(() => expect(result.current.streamsByNode).toEqual({}));
+  });
+
+  it('SSE 断线立刻撤下在途瞬态安检提示，不把陈旧关卡钉在画布上', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useRunStream('run-disconnect', true), {
+      wrapper: makeWrapper(client)
+    });
+    const source = FakeEventSource.instances[0];
+    act(() => source.onopen());
+    act(() =>
+      source.listeners.TOOL_GATE_PROGRESS({
+        data: JSON.stringify({
+          nodeId: 'a',
+          text: 'workspace_write',
+          detail: { gate: 'RISK_ASSESSMENT', status: 'MEDIUM' }
+        })
+      })
+    );
+    await waitFor(() => expect(result.current.streamsByNode.a?.gate?.gate).toBe('RISK_ASSESSMENT'));
+
+    act(() => source.onerror());
+
+    await waitFor(() => expect(result.current.streamsByNode.a?.gate).toBeNull());
+    // 正文缓冲可以保留（历史文本仍有效），只撤下失去时效的瞬态安检提示。
+    expect(result.current.streamsByNode.a?.timingValid).toBe(false);
+  });
+
+  it('工具结束或被拒时清空该节点的瞬态安检提示', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useRunStream('run-tool-done', true), {
+      wrapper: makeWrapper(client)
+    });
+    const source = FakeEventSource.instances[0];
+    act(() => source.onopen());
+    act(() =>
+      source.listeners.TOOL_GATE_PROGRESS({
+        data: JSON.stringify({
+          nodeId: 'a',
+          text: 'read_file',
+          detail: { gate: 'PATH_WHITELIST', status: 'PASS' }
+        })
+      })
+    );
+    await waitFor(() => expect(result.current.streamsByNode.a?.gate?.gate).toBe('PATH_WHITELIST'));
+
+    act(() => source.listeners.RUN_EVENT({ data: '{"type":"TOOL_FINISHED","nodeId":"a"}' }));
+    await waitFor(() => expect(result.current.streamsByNode.a?.gate).toBeNull());
+
+    act(() =>
+      source.listeners.TOOL_GATE_PROGRESS({
+        data: JSON.stringify({
+          nodeId: 'a',
+          text: 'write_file',
+          detail: { gate: 'PATH_WHITELIST', status: 'DENY' }
+        })
+      })
+    );
+    await waitFor(() => expect(result.current.streamsByNode.a?.gate?.gate).toBe('PATH_WHITELIST'));
+    act(() => source.listeners.RUN_EVENT({ data: '{"type":"TOOL_REJECTED","nodeId":"a"}' }));
+    await waitFor(() => expect(result.current.streamsByNode.a?.gate).toBeNull());
+  });
+
+  it('交接脉冲水位：取水位前静默、显式 lastEventSeq:0 可启用、重复 runSeq 只播一次', async () => {
+    const executionView = vi.spyOn(runsApi, 'executionView').mockResolvedValue({
+      runId: 'run-pulse',
+      runStatus: 'RUNNING',
+      nodes: [],
+      edges: [],
+      lastEventSeq: 0
+    });
+    const onHandoffAccepted = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderHook(() => useRunStream('run-pulse', true, { onHandoffAccepted }), {
+      wrapper: makeWrapper(client)
+    });
+    const source = FakeEventSource.instances[0];
+
+    // 水位建立前到达的实时交接必须静默。
+    act(() =>
+      source.listeners.RUN_EVENT({
+        data: '{"type":"HANDOFF_ACCEPTED","nodeId":"b","runSeq":1}'
+      })
+    );
+    expect(onHandoffAccepted).not.toHaveBeenCalled();
+
+    act(() => source.onopen());
+    await waitFor(() => expect(executionView).toHaveBeenCalledWith('run-pulse'));
+    await waitFor(() => expect(onHandoffAccepted).toHaveBeenCalledTimes(0));
+
+    // 水位锁定（显式 0）后的新交接播一次；同 runSeq 重叠帧不重播。
+    act(() =>
+      source.listeners.RUN_EVENT({
+        data: '{"type":"HANDOFF_ACCEPTED","nodeId":"b","runSeq":2}'
+      })
+    );
+    await waitFor(() => expect(onHandoffAccepted).toHaveBeenCalledTimes(1));
+    expect(onHandoffAccepted).toHaveBeenCalledWith({ runSeq: 2, nodeId: 'b' });
+
+    act(() =>
+      source.listeners.RUN_EVENT({
+        data: '{"type":"HANDOFF_ACCEPTED","nodeId":"b","runSeq":2}'
+      })
+    );
+    expect(onHandoffAccepted).toHaveBeenCalledTimes(1);
+  });
+
+  it('新鲜视图缺失 lastEventSeq 时保持静默：迟到历史交接播 0 次', async () => {
+    vi.spyOn(runsApi, 'executionView').mockResolvedValue({
+      runId: 'run-silent',
+      runStatus: 'RUNNING',
+      nodes: [],
+      edges: []
+    });
+    const onHandoffAccepted = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderHook(() => useRunStream('run-silent', true, { onHandoffAccepted }), {
+      wrapper: makeWrapper(client)
+    });
+    const source = FakeEventSource.instances[0];
+    act(() => source.onopen());
+    await waitFor(() => expect(runsApi.executionView).toHaveBeenCalled());
+
+    act(() =>
+      source.listeners.RUN_EVENT({
+        data: '{"type":"HANDOFF_ACCEPTED","nodeId":"b","runSeq":9}'
+      })
+    );
+    // 给 promise 与状态更新留出机会后仍为零。
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(onHandoffAccepted).not.toHaveBeenCalled();
+  });
+
+  it('交接事件先于权威视图刷新到达时先暂存，待视图覆盖 runSeq 后只播一次（M2）', async () => {
+    let viewVersion = 0;
+    const views = [
+      // 初始视图 + 水位新鲜视图：上游 a 仍在 RUNNING，lastEventSeq = 8。
+      {
+        runId: 'run-order',
+        runStatus: 'RUNNING',
+        lastEventSeq: 8,
+        nodes: [
+          { id: 'a', status: 'RUNNING' },
+          { id: 'b', status: 'PENDING' }
+        ],
+        edges: [{ fromNodeId: 'a', toNodeId: 'b' }]
+      },
+      // 交接落库后的权威视图：上游 a 已 COMPLETED，lastEventSeq = 10。
+      {
+        runId: 'run-order',
+        runStatus: 'RUNNING',
+        lastEventSeq: 10,
+        nodes: [
+          { id: 'a', status: 'COMPLETED' },
+          { id: 'b', status: 'RUNNING' }
+        ],
+        edges: [{ fromNodeId: 'a', toNodeId: 'b' }]
+      },
+      // 后续视图继续推进：同一 runSeq 绝不重播。
+      {
+        runId: 'run-order',
+        runStatus: 'RUNNING',
+        lastEventSeq: 11,
+        nodes: [
+          { id: 'a', status: 'COMPLETED' },
+          { id: 'b', status: 'RUNNING' }
+        ],
+        edges: [{ fromNodeId: 'a', toNodeId: 'b' }]
+      }
+    ];
+    vi.spyOn(runsApi, 'get').mockResolvedValue({ run: { ID: 'run-order', STATUS: 'RUNNING' } });
+    vi.spyOn(runsApi, 'executionView').mockImplementation(async () => views[viewVersion]);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useRunExecution('run-order'), {
+      wrapper: makeWrapper(client)
+    });
+
+    await waitFor(() => expect(FakeEventSource.instances.length).toBe(1));
+    const source = FakeEventSource.instances[0];
+    act(() => source.onopen());
+    // 等 onopen 触发的新鲜水位视图完成锁定（baseline = 8）。
+    await waitFor(() => expect(runsApi.executionView).toHaveBeenCalledTimes(2));
+
+    // HANDOFF_ACCEPTED(runSeq: 10) 先到，而缓存视图仍在 lastEventSeq=8 且上游 a=RUNNING。
+    act(() => {
+      source.listeners.RUN_EVENT({
+        data: '{"type":"HANDOFF_ACCEPTED","nodeId":"b","runSeq":10}'
+      });
+    });
+    expect(result.current.pulse).toBeNull();
+
+    // 视图刷新覆盖 runSeq=10 且上游变为 COMPLETED：脉冲立即可见且仅此一次。
+    viewVersion = 1;
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['execution-view', 'run-order'] });
+    });
+    await waitFor(() =>
+      expect(result.current.pulses).toEqual([{ runId: 'run-order', edgeId: 'a:b', runSeq: 10 }])
+    );
+    expect(result.current.pulse).toEqual({ runId: 'run-order', edgeId: 'a:b', runSeq: 10 });
+
+    // 等待 800ms 脉冲自动清空后再次刷新视图：绝不再重播 runSeq=10。
+    await waitFor(() => expect(result.current.pulses).toEqual([]), { timeout: 2000 });
+    expect(result.current.pulse).toBeNull();
+    viewVersion = 2;
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['execution-view', 'run-order'] });
+    });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(result.current.pulses).toEqual([]);
+    expect(result.current.pulse).toBeNull();
+  });
+
+  it('一次权威视图刷新覆盖两个不同下游的合法交接时两条边各播一次，绝不漏播前条（M2）', async () => {
+    let viewVersion = 0;
+    const views = [
+      {
+        runId: 'run-batch',
+        runStatus: 'RUNNING',
+        lastEventSeq: 8,
+        nodes: [
+          { id: 'a', status: 'RUNNING' },
+          { id: 'b', status: 'PENDING' },
+          { id: 'c', status: 'PENDING' }
+        ],
+        edges: [
+          { fromNodeId: 'a', toNodeId: 'b' },
+          { fromNodeId: 'a', toNodeId: 'c' }
+        ]
+      },
+      {
+        runId: 'run-batch',
+        runStatus: 'RUNNING',
+        lastEventSeq: 11,
+        nodes: [
+          { id: 'a', status: 'COMPLETED' },
+          { id: 'b', status: 'RUNNING' },
+          { id: 'c', status: 'RUNNING' }
+        ],
+        edges: [
+          { fromNodeId: 'a', toNodeId: 'b' },
+          { fromNodeId: 'a', toNodeId: 'c' }
+        ]
+      }
+    ];
+    vi.spyOn(runsApi, 'get').mockResolvedValue({ run: { ID: 'run-batch', STATUS: 'RUNNING' } });
+    vi.spyOn(runsApi, 'executionView').mockImplementation(async () => views[viewVersion]);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useRunExecution('run-batch'), {
+      wrapper: makeWrapper(client)
+    });
+
+    await waitFor(() => expect(FakeEventSource.instances.length).toBe(1));
+    const source = FakeEventSource.instances[0];
+    act(() => source.onopen());
+    await waitFor(() => expect(runsApi.executionView).toHaveBeenCalledTimes(2));
+
+    // 两条发往不同下游（b、c）的交接均先于视图刷新到达。
+    act(() => {
+      source.listeners.RUN_EVENT({
+        data: '{"type":"HANDOFF_ACCEPTED","nodeId":"b","runSeq":10}'
+      });
+      source.listeners.RUN_EVENT({
+        data: '{"type":"HANDOFF_ACCEPTED","nodeId":"c","runSeq":11}'
+      });
+    });
+    expect(result.current.pulses).toEqual([]);
+
+    // 单次权威视图刷新同时覆盖 runSeq 10 与 11：两条命中边均保留并播一次。
+    viewVersion = 1;
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['execution-view', 'run-batch'] });
+    });
+    await waitFor(() =>
+      expect(result.current.pulses).toEqual([
+        { runId: 'run-batch', edgeId: 'a:b', runSeq: 10 },
+        { runId: 'run-batch', edgeId: 'a:c', runSeq: 11 }
+      ])
+    );
+
+    // 800ms 后全部自动清空，不再重播。
+    await waitFor(() => expect(result.current.pulses).toEqual([]), { timeout: 2000 });
+  });
+
+  it('脉冲播放期间切换到含同名边的另一运行时立即清零，零跨运行串播（M2）', async () => {
+    vi.spyOn(runsApi, 'get').mockImplementation(async id => ({
+      run: { ID: id, STATUS: 'RUNNING' }
+    }));
+    vi.spyOn(runsApi, 'executionView').mockImplementation(async id => ({
+      runId: id,
+      runStatus: 'RUNNING',
+      lastEventSeq: id === 'run-a' ? 10 : 0,
+      nodes: [
+        { id: 'a', status: 'COMPLETED' },
+        { id: 'b', status: 'RUNNING' }
+      ],
+      edges: [{ fromNodeId: 'a', toNodeId: 'b' }]
+    }));
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result, rerender } = renderHook(({ id }) => useRunExecution(id), {
+      initialProps: { id: 'run-a' },
+      wrapper: makeWrapper(client)
+    });
+
+    await waitFor(() => expect(FakeEventSource.instances.length).toBe(1));
+    const sourceA = FakeEventSource.instances[0];
+    act(() => sourceA.onopen());
+    await waitFor(() => expect(runsApi.executionView).toHaveBeenCalledTimes(2));
+
+    // run-a 触发 a:b 交接脉冲（用 >=11 的新视图覆盖）。
+    vi.spyOn(runsApi, 'executionView').mockImplementation(async id => ({
+      runId: id,
+      runStatus: 'RUNNING',
+      lastEventSeq: id === 'run-a' ? 12 : 0,
+      nodes: [
+        { id: 'a', status: 'COMPLETED' },
+        { id: 'b', status: 'RUNNING' }
+      ],
+      edges: [{ fromNodeId: 'a', toNodeId: 'b' }]
+    }));
+    act(() => {
+      sourceA.listeners.RUN_EVENT({
+        data: '{"type":"HANDOFF_ACCEPTED","nodeId":"b","runSeq":12}'
+      });
+    });
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['execution-view', 'run-a'] });
+    });
+    await waitFor(() =>
+      expect(result.current.pulses).toEqual([{ runId: 'run-a', edgeId: 'a:b', runSeq: 12 }])
+    );
+
+    // 脉冲仍在播放中，立刻切换到同样包含边 a:b 的 run-b：切换首帧 pulse / pulses 必须为空。
+    rerender({ id: 'run-b' });
+    expect(result.current.pulse).toBeNull();
+    expect(result.current.pulses).toEqual([]);
+
+    // 即使 run-b 的视图与 SSE 陆续就绪，run-a 的脉冲也绝不串播到 run-b。
+    await waitFor(() => expect(FakeEventSource.instances.length).toBeGreaterThanOrEqual(2));
+    act(() => FakeEventSource.instances.at(-1).onopen());
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(result.current.pulse).toBeNull();
+    expect(result.current.pulses).toEqual([]);
   });
 });
 describe('useRunStream', () => {

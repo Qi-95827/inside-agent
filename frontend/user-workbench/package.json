@@ -41,6 +41,7 @@
     "@tanstack/react-virtual": "3.14.32",
     "@xyflow/react": "^13.0.2",
     "cmdk": "1.1.1",
+    "echarts": "6.1.0",
     "hast-util-to-jsx-runtime": "2.3.7",
     "lucide-react": "1.87.0",
     "motion": "14.14.0",

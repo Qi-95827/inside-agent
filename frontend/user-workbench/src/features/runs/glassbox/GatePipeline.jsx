@@ -16,14 +16,14 @@ function tone(status) {
       return {
         bg: googleTokens.successBg,
         fg: googleTokens.successFg,
-        border: '#CEEAD6',
+        border: 'var(--wb-success-border)',
         icon: <CheckRounded sx={{ fontSize: 14 }} />
       };
     case 'MEDIUM':
       return {
-        bg: '#FEF7E0',
-        fg: '#B06000',
-        border: '#FEE8A8',
+        bg: 'var(--wb-warning-bg)',
+        fg: 'var(--wb-warning-fg)',
+        border: 'var(--wb-warning-border-soft)',
         icon: <ErrorOutlineRounded sx={{ fontSize: 14 }} />
       };
     case 'DENY':
@@ -31,7 +31,7 @@ function tone(status) {
       return {
         bg: googleTokens.errorBg,
         fg: googleTokens.errorFg,
-        border: '#F2B8B5',
+        border: 'var(--wb-error-border)',
         icon: <CloseRounded sx={{ fontSize: 14 }} />
       };
     default:
@@ -153,7 +153,7 @@ export default function GatePipeline({ checks = [], selected = -1, onSelect }) {
             mt: 0.9,
             p: 1.1,
             borderRadius: 2,
-            bgcolor: '#FAFAFA',
+            bgcolor: 'var(--wb-surface-subtle)',
             border: `1px solid ${activeTone.border}`
           }}
         >

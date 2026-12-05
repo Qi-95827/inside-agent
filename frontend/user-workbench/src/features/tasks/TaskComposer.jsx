@@ -100,10 +100,10 @@ function ConfigChip({ icon, label, onClick, strong }) {
       sx={{
         height: 30,
         px: 1.25,
-        borderRadius: 9999,
+        borderRadius: 8,
         border: `1px solid ${strong ? googleTokens.primarySoft : googleTokens.outlineStrong}`,
-        bgcolor: strong ? '#F5F9FF' : '#FFFFFF',
-        color: strong ? '#1967D2' : '#3C4043',
+        bgcolor: strong ? 'var(--wb-primary-tint)' : 'var(--wb-surface)',
+        color: strong ? 'var(--wb-info-fg)' : 'var(--wb-text-secondary)',
         gap: 0.6,
         fontSize: 12.5,
         maxWidth: '100%'
@@ -307,11 +307,11 @@ export default function TaskComposer({ onCreated, onModelChange }) {
 
       <Box
         sx={{
-          bgcolor: '#FFFFFF',
+          bgcolor: 'var(--wb-surface)',
           border: `1px solid ${googleTokens.outline}`,
           borderRadius: 6,
           p: { xs: 1.5, sm: 2 },
-          boxShadow: '0 1px 2px rgba(60,64,67,.06)'
+          boxShadow: '0 1px 2px rgba(var(--wb-shadow-rgb), 0.06)'
         }}
       >
         <TextField
@@ -339,14 +339,14 @@ export default function TaskComposer({ onCreated, onModelChange }) {
         >
           <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap' }}>
             <ConfigChip
-              icon={<AutoAwesomeRounded sx={{ fontSize: 16, color: '#1A73E8' }} />}
+              icon={<AutoAwesomeRounded sx={{ fontSize: 16, color: 'var(--wb-primary)' }} />}
               label={modelSelectionLabel(connections.data, draft.model, locale)}
               strong={Boolean(selection.modelConnectionId)}
               onClick={event => setModelMenu(event.currentTarget)}
             />
 
             <ConfigChip
-              icon={<FolderOpenOutlined sx={{ fontSize: 16, color: '#5F6368' }} />}
+              icon={<FolderOpenOutlined sx={{ fontSize: 16, color: 'var(--wb-text-secondary)' }} />}
               label={workspace ? workspace.branchName : t('composer.chooseWorkspace')}
               strong={Boolean(workspace)}
               onClick={event => setWorkspaceMenu(event.currentTarget)}
@@ -354,7 +354,7 @@ export default function TaskComposer({ onCreated, onModelChange }) {
 
             {draft.entryKind === 'BUG' && (
               <ConfigChip
-                icon={<BugReportOutlined sx={{ fontSize: 16, color: '#B06000' }} />}
+                icon={<BugReportOutlined sx={{ fontSize: 16, color: 'var(--wb-warning-fg)' }} />}
                 label={draft.bugId}
                 onClick={() => setBugOpen(true)}
               />

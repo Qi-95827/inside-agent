@@ -49,8 +49,8 @@ export function diffLines(leftText, rightText) {
 
 const TONE = {
   same: { bg: 'transparent', glyph: ' ' },
-  added: { bg: '#E6F4EA', glyph: '+' },
-  removed: { bg: '#FCE8E6', glyph: '-' }
+  added: { bg: 'var(--wb-success-bg)', glyph: '+' },
+  removed: { bg: 'var(--wb-error-bg)', glyph: '-' }
 };
 
 /**

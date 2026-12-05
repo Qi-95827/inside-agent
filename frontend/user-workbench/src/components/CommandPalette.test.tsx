@@ -10,6 +10,8 @@ import CodeEditor from './CodeEditor';
 import { I18nProvider, useI18n } from '../i18n/I18nProvider';
 import { setModuleLocale } from '../i18n';
 import { useAuth } from '../features/auth/AuthGate';
+import { ThemeModeProvider } from '../theme/ThemeModeProvider';
+import { THEME_MODE_STORAGE_KEY } from '../theme/workbenchTheme';
 
 const tasks = vi.hoisted(() => ({ list: vi.fn() }));
 const workspaces = vi.hoisted(() => ({ list: vi.fn() }));
@@ -49,34 +51,40 @@ function Harness({
   const [open, setOpen] = useState(false);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return (
-    <QueryClientProvider client={client}>
-      <I18nProvider initialLocale="zh-CN">
-        <MemoryRouter initialEntries={['/runs']}>
-          {showTrigger && (
-            <button
-              type="button"
-              data-testid="palette-trigger"
-              onClick={() => setOpen(true)}
-              aria-label="打开命令面板"
-            >
-              open
+    <ThemeModeProvider>
+      <QueryClientProvider client={client}>
+        <I18nProvider initialLocale="zh-CN">
+          <MemoryRouter initialEntries={['/runs']}>
+            {showTrigger && (
+              <button
+                type="button"
+                data-testid="palette-trigger"
+                onClick={() => setOpen(true)}
+                aria-label="打开命令面板"
+              >
+                open
+              </button>
+            )}
+            <button type="button" data-testid="outside-action">
+              outside
             </button>
-          )}
-          <button type="button" data-testid="outside-action">
-            outside
-          </button>
-          <main id="workspace" tabIndex={-1} data-testid="workspace-main" />
-          <LocationProbe />
-          <LocaleProbe />
-          {withEditor && (
-            <Suspense fallback={<div data-testid="editor-loading" />}>
-              <CodeEditor path="src/a.ts" value="const a = 1;" testId="probe-code-editor" />
-            </Suspense>
-          )}
-          <CommandPalette open={open} onOpenChange={setOpen} onToggleCollapsed={toggleCollapsed} />
-        </MemoryRouter>
-      </I18nProvider>
-    </QueryClientProvider>
+            <main id="workspace" tabIndex={-1} data-testid="workspace-main" />
+            <LocationProbe />
+            <LocaleProbe />
+            {withEditor && (
+              <Suspense fallback={<div data-testid="editor-loading" />}>
+                <CodeEditor path="src/a.ts" value="const a = 1;" testId="probe-code-editor" />
+              </Suspense>
+            )}
+            <CommandPalette
+              open={open}
+              onOpenChange={setOpen}
+              onToggleCollapsed={toggleCollapsed}
+            />
+          </MemoryRouter>
+        </I18nProvider>
+      </QueryClientProvider>
+    </ThemeModeProvider>
   );
 }
 
@@ -102,6 +110,8 @@ describe('CommandPalette（真实渲染 cmdk，不 mock）', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     window.localStorage.clear();
+    document.documentElement.removeAttribute('data-wb-theme');
+    document.documentElement.style.colorScheme = '';
   });
 
   it('Ctrl+K 唤起、再次 Ctrl+K 关闭；Cmd+K 同样生效', async () => {
@@ -141,14 +151,41 @@ describe('CommandPalette（真实渲染 cmdk，不 mock）', () => {
     expect(await screen.findByTestId('command-nav-/monitoring')).toBeInTheDocument();
   });
 
-  it('不包含任何主题切换假命令', async () => {
+  it('外观命令包含浅色 / 深色 / 跟随系统三条，并标注当前模式', async () => {
     mockedUseAuth.mockReturnValue({ user: { id: 'admin', username: 'root', role: 'ADMIN' } });
     render(<Harness />);
     await openPalette();
 
-    const options = screen.getAllByRole('option');
-    const labels = options.map(option => option.textContent ?? '');
-    expect(labels.some(label => /主题|深浅|theme/i.test(label))).toBe(false);
+    expect(await screen.findByTestId('command-theme-light')).toBeInTheDocument();
+    expect(screen.getByTestId('command-theme-dark')).toBeInTheDocument();
+    expect(screen.getByTestId('command-theme-system')).toBeInTheDocument();
+
+    // 默认跟随系统：仅 system 这一项带“当前”标注，不会三项都挂。
+    expect(screen.getByTestId('command-theme-system').textContent).toContain('当前');
+    expect(screen.getByTestId('command-theme-dark').textContent).not.toContain('当前');
+  });
+
+  it('外观命令真实生效：切换深色后 html 属性与持久化键同步，并归还焦点', async () => {
+    render(<Harness />);
+    const trigger = screen.getByTestId('palette-trigger');
+    trigger.focus();
+    openWithShortcut();
+    await screen.findByTestId('command-palette');
+
+    fireEvent.click(await screen.findByTestId('command-theme-dark'));
+
+    await waitFor(() => expect(screen.queryByTestId('command-palette')).toBeNull());
+    await waitFor(() =>
+      expect(document.documentElement.getAttribute('data-wb-theme')).toBe('dark')
+    );
+    expect(window.localStorage.getItem(THEME_MODE_STORAGE_KEY)).toBe('dark');
+    await waitFor(() => expect(trigger).toHaveFocus());
+
+    // 再切回跟随系统：命令同样真实执行，不是只改文案的假命令。
+    openWithShortcut();
+    await screen.findByTestId('command-palette');
+    fireEvent.click(await screen.findByTestId('command-theme-system'));
+    await waitFor(() => expect(window.localStorage.getItem(THEME_MODE_STORAGE_KEY)).toBe('system'));
   });
 
   it('新建任务走既有 /?new=1 深链', async () => {

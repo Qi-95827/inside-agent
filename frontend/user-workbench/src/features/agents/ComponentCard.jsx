@@ -15,7 +15,7 @@ export default function ComponentCard({
   return (
     <Box
       sx={{
-        bgcolor: '#FFFFFF',
+        bgcolor: 'var(--wb-surface)',
         border: `1px solid ${googleTokens.outline}`,
         borderRadius: 4,
         p: { xs: 2, sm: 2.25 }
@@ -39,14 +39,14 @@ export default function ComponentCard({
           <Chip
             size="small"
             label={`v${row.currentVersion}`}
-            sx={{ bgcolor: '#E8F0FE', color: '#1967D2' }}
+            sx={{ bgcolor: 'var(--wb-primary-softer)', color: 'var(--wb-info-fg)' }}
           />
 
           {row.draftChanged && (
             <Chip
               size="small"
               label="草稿有未发布修改"
-              sx={{ bgcolor: '#FEF7E0', color: '#B06000' }}
+              sx={{ bgcolor: 'var(--wb-warning-bg)', color: 'var(--wb-warning-fg)' }}
             />
           )}
         </Stack>

@@ -28,7 +28,7 @@ function JsonBlock({ value, maxHeight = 220 }) {
       sx={{
         m: 0,
         p: 1.5,
-        bgcolor: '#F8F9FA',
+        bgcolor: 'var(--wb-canvas)',
         border: `1px solid ${googleTokens.outline}`,
         borderRadius: 2,
         fontSize: 11.5,
@@ -61,9 +61,9 @@ function CheckRow({ check, detail }) {
   return (
     <Stack direction="row" spacing={0.8} sx={{ alignItems: 'flex-start', py: 0.35 }}>
       {denied ? (
-        <CancelRounded sx={{ fontSize: 15, color: '#B3261E', mt: '1px' }} />
+        <CancelRounded sx={{ fontSize: 15, color: 'var(--wb-error-fg)', mt: '1px' }} />
       ) : check.status === 'PASS' ? (
-        <CheckCircleRounded sx={{ fontSize: 15, color: '#188038', mt: '1px' }} />
+        <CheckCircleRounded sx={{ fontSize: 15, color: 'var(--wb-success-fg)', mt: '1px' }} />
       ) : null}
       <Box>
         <Typography variant="caption" sx={{ fontWeight: 600 }}>

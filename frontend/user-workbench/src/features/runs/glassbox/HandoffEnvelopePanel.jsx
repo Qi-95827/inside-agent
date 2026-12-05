@@ -20,7 +20,7 @@ function checkTone(status) {
     return {
       bg: googleTokens.successBg,
       fg: googleTokens.successFg,
-      border: '#CEEAD6',
+      border: 'var(--wb-success-border)',
       icon: <CheckCircleRounded sx={{ fontSize: 15, color: googleTokens.successFg }} />
     };
   }
@@ -28,7 +28,7 @@ function checkTone(status) {
     return {
       bg: googleTokens.errorBg,
       fg: googleTokens.errorFg,
-      border: '#F2B8B5',
+      border: 'var(--wb-error-border)',
       icon: <CancelRounded sx={{ fontSize: 15, color: googleTokens.errorFg }} />
     };
   }
@@ -59,7 +59,7 @@ function EnvelopeCard({ record, direction, defaultExpandBody = false }) {
       sx={{
         p: 2,
         borderRadius: 3,
-        bgcolor: '#FFFFFF',
+        bgcolor: 'var(--wb-surface)',
         border: `1px solid ${googleTokens.outline}`
       }}
     >
@@ -92,7 +92,7 @@ function EnvelopeCard({ record, direction, defaultExpandBody = false }) {
             sx={{
               p: 1.25,
               borderRadius: 2,
-              bgcolor: '#F8F9FA',
+              bgcolor: 'var(--wb-canvas)',
               border: `1px solid ${googleTokens.outline}`
             }}
           >
@@ -158,7 +158,7 @@ function EnvelopeCard({ record, direction, defaultExpandBody = false }) {
                 p: 1.25,
                 borderRadius: 2,
                 bgcolor: googleTokens.warningBg,
-                border: '1px solid #FDE293'
+                border: '1px solid var(--wb-warning-border)'
               }}
             >
               <Typography
@@ -210,7 +210,7 @@ function EnvelopeCard({ record, direction, defaultExpandBody = false }) {
                       sx={{
                         p: 1.1,
                         borderRadius: 2,
-                        bgcolor: '#FAFAFA',
+                        bgcolor: 'var(--wb-surface-subtle)',
                         border: `1px solid ${tone.border}`
                       }}
                     >
@@ -302,7 +302,7 @@ function EnvelopeCard({ record, direction, defaultExpandBody = false }) {
           sx={{
             p: 1.5,
             borderRadius: 2,
-            bgcolor: '#F8F9FA',
+            bgcolor: 'var(--wb-canvas)',
             border: `1px solid ${googleTokens.outline}`
           }}
         >

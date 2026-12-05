@@ -3,7 +3,13 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
-  server: { proxy: { '/api': 'http://127.0.0.1:8088' } },
+  // 本地来源守卫（LocalOriginFilter）要求 Origin 的端口与后端看到的 Host 端口一致；
+  // 开发代理必须保留浏览器原始 Host（localhost:5173），否则所有状态修改请求都会被 403。
+  server: {
+    proxy: {
+      '/api': { target: 'http://127.0.0.1:8088', changeOrigin: false }
+    }
+  },
   build: {
     outDir: 'dist',
     chunkSizeWarningLimit: 900,
@@ -14,6 +20,9 @@ export default defineConfig({
           mui: ['@mui/material', '@mui/icons-material', '@emotion/react', '@emotion/styled'],
           flow: ['@xyflow/react', '@dagrejs/dagre'],
           query: ['@tanstack/react-query'],
+          // 3B：专业图表引擎。仅 `WorkbenchChart` 经 React.lazy 动态引入，
+          // 入口与首页静态闭包必须零引用；Canvas 渲染器只随该 chunk 下载。
+          charts: ['echarts', 'zrender'],
           // 2B：Markdown 渲染与本地语法高亮。仅运行页子组件按需引用，
           // 入口与首页的静态依赖图必须零引用本 chunk。
           markdown: [

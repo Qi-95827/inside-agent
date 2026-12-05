@@ -61,7 +61,11 @@ function ExternalGantt({ spans }) {
               minWidth: 3,
               borderRadius: 0.75,
               bgcolor:
-                span.kind === 'MODEL' ? '#12A4A4' : span.kind === 'TOOL' ? '#E8710A' : '#1A73E8'
+                span.kind === 'MODEL'
+                  ? 'var(--wb-teal-fg)'
+                  : span.kind === 'TOOL'
+                    ? 'var(--wb-warning-deep)'
+                    : 'var(--wb-primary)'
             }}
           />
         );

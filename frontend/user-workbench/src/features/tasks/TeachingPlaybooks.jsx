@@ -107,7 +107,7 @@ export default function TeachingPlaybooks() {
             sx={{
               p: 2,
               borderRadius: 4,
-              bgcolor: '#FFFFFF',
+              bgcolor: 'var(--wb-surface)',
               border: `1px solid ${googleTokens.outline}`,
               justifyContent: 'space-between'
             }}

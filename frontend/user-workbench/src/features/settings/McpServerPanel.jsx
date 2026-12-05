@@ -66,7 +66,7 @@ export default function McpServerPanel() {
   return (
     <Box
       sx={{
-        bgcolor: '#FFFFFF',
+        bgcolor: 'var(--wb-surface)',
         border: `1px solid ${googleTokens.outline}`,
         borderRadius: 4,
         p: 2.5
@@ -96,7 +96,7 @@ export default function McpServerPanel() {
               p: 1.5,
               borderRadius: 3,
               border: `1px solid ${googleTokens.outline}`,
-              bgcolor: '#FAFAFA'
+              bgcolor: 'var(--wb-surface-subtle)'
             }}
           >
             <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
@@ -130,7 +130,7 @@ export default function McpServerPanel() {
                     alignItems: { sm: 'center' },
                     px: 0.75,
                     py: 0.5,
-                    bgcolor: '#FFFFFF',
+                    bgcolor: 'var(--wb-surface)',
                     borderRadius: 2
                   }}
                 >

@@ -20,8 +20,8 @@ function ToolCallCard({ call, index }) {
       sx={{
         p: 2,
         borderRadius: 3,
-        bgcolor: '#FFFFFF',
-        border: `1px solid ${failed ? '#F2B8B5' : googleTokens.outline}`
+        bgcolor: 'var(--wb-surface)',
+        border: `1px solid ${failed ? 'var(--wb-error-border)' : googleTokens.outline}`
       }}
     >
       <Stack

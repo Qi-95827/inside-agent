@@ -49,7 +49,7 @@ function Kpi({ label, value, hint }) {
         p: 2,
         border: `1px solid ${googleTokens.outline}`,
         borderRadius: 3,
-        bgcolor: '#fff',
+        bgcolor: 'var(--wb-surface)',
         minWidth: 0
       }}
     >
@@ -143,7 +143,7 @@ export default function EvalRunsPanel({ meta, onOpenCase, initialLaunchPack, onL
                 sx={{
                   borderRadius: 3,
                   borderColor: selected ? googleTokens.primary : googleTokens.outline,
-                  bgcolor: selected ? googleTokens.primarySoft : '#fff'
+                  bgcolor: selected ? googleTokens.primarySoft : 'var(--wb-surface)'
                 }}
               >
                 <CardActionArea onClick={() => setSelectedId(item.id)} sx={{ p: 1.5 }}>
@@ -256,7 +256,7 @@ export default function EvalRunsPanel({ meta, onOpenCase, initialLaunchPack, onL
                   p: 2,
                   border: `1px solid ${googleTokens.outline}`,
                   borderRadius: 3,
-                  bgcolor: '#fff'
+                  bgcolor: 'var(--wb-surface)'
                 }}
               >
                 <Typography sx={{ fontSize: 13, fontWeight: 600 }}>

@@ -58,7 +58,7 @@ function ResultAndTimelineView({ detail, checks, nodeEvents }) {
           sx={{
             p: 2.25,
             borderRadius: 3,
-            bgcolor: '#FFFFFF',
+            bgcolor: 'var(--wb-surface)',
             border: `1px solid ${googleTokens.outline}`
           }}
         >
@@ -74,7 +74,7 @@ function ResultAndTimelineView({ detail, checks, nodeEvents }) {
           sx={{
             p: 2,
             borderRadius: 3,
-            bgcolor: '#FFFFFF',
+            bgcolor: 'var(--wb-surface)',
             border: `1px solid ${googleTokens.outline}`
           }}
         >
@@ -88,7 +88,7 @@ function ResultAndTimelineView({ detail, checks, nodeEvents }) {
                 sx={{
                   p: 1.25,
                   borderRadius: 2,
-                  bgcolor: '#F8F9FA',
+                  bgcolor: 'var(--wb-canvas)',
                   border: `1px solid ${googleTokens.outline}`
                 }}
               >
@@ -234,7 +234,7 @@ export default function NodeGlassboxDialog({
           py: 1.75,
           alignItems: 'center',
           justifyContent: 'space-between',
-          bgcolor: '#FFFFFF',
+          bgcolor: 'var(--wb-surface)',
           borderBottom: `1px solid ${googleTokens.outline}`
         }}
       >
@@ -252,7 +252,7 @@ export default function NodeGlassboxDialog({
               <Chip
                 size="small"
                 label={planRoleLabel(node.role, locale)}
-                sx={{ bgcolor: '#F1F3F4', color: '#3C4043' }}
+                sx={{ bgcolor: 'var(--wb-neutral-bg)', color: 'var(--wb-text-secondary)' }}
               />
             )}
             {node && onToggleBreakpoint && breakpointPolicy?.visible && (
@@ -263,7 +263,10 @@ export default function NodeGlassboxDialog({
                   onClick={onToggleBreakpoint}
                   icon={
                     <FiberManualRecordRounded
-                      sx={{ fontSize: 12, color: hasBreakpoint ? '#C5221F' : '#9AA0A6' }}
+                      sx={{
+                        fontSize: 12,
+                        color: hasBreakpoint ? 'var(--wb-error-fg)' : 'var(--wb-text-disabled)'
+                      }}
                     />
                   }
                   label={
@@ -272,8 +275,8 @@ export default function NodeGlassboxDialog({
                       : t('glassboxDialog.setBreakpoint')
                   }
                   sx={{
-                    bgcolor: hasBreakpoint ? '#FCE8E6' : '#F1F3F4',
-                    color: hasBreakpoint ? '#C5221F' : '#5F6368',
+                    bgcolor: hasBreakpoint ? 'var(--wb-error-bg)' : 'var(--wb-neutral-bg)',
+                    color: hasBreakpoint ? 'var(--wb-error-fg)' : 'var(--wb-text-secondary)',
                     fontWeight: 500
                   }}
                 />
@@ -323,7 +326,7 @@ export default function NodeGlassboxDialog({
             px: 1.5,
             minHeight: 42,
             borderBottom: `1px solid ${googleTokens.outline}`,
-            bgcolor: '#FFFFFF'
+            bgcolor: 'var(--wb-surface)'
           }}
         >
           {sections.map(item => (
@@ -343,7 +346,7 @@ export default function NodeGlassboxDialog({
             sx={{
               width: 212,
               flexShrink: 0,
-              bgcolor: '#FFFFFF',
+              bgcolor: 'var(--wb-surface)',
               borderRight: `1px solid ${googleTokens.outline}`,
               p: 1.25,
               overflowY: 'auto'
@@ -370,16 +373,16 @@ export default function NodeGlassboxDialog({
                       px: 1.25,
                       py: 0.9,
                       '&.Mui-selected': {
-                        bgcolor: '#E8F0FE',
-                        color: '#1967D2',
-                        '&:hover': { bgcolor: '#D2E3FC' }
+                        bgcolor: 'var(--wb-primary-softer)',
+                        color: 'var(--wb-info-fg)',
+                        '&:hover': { bgcolor: 'var(--wb-primary-border-soft)' }
                       }
                     }}
                   >
                     <ListItemIcon
                       sx={{
                         minWidth: 30,
-                        color: selected ? '#1967D2' : googleTokens.textSecondary
+                        color: selected ? 'var(--wb-info-fg)' : googleTokens.textSecondary
                       }}
                     >
                       {item.icon}
@@ -399,8 +402,8 @@ export default function NodeGlassboxDialog({
                         sx={{
                           height: 20,
                           fontSize: 11,
-                          bgcolor: selected ? '#FFFFFF' : '#F1F3F4',
-                          color: selected ? '#1967D2' : '#5F6368',
+                          bgcolor: selected ? 'var(--wb-surface)' : 'var(--wb-neutral-bg)',
+                          color: selected ? 'var(--wb-info-fg)' : 'var(--wb-text-secondary)',
                           fontWeight: 600
                         }}
                       />

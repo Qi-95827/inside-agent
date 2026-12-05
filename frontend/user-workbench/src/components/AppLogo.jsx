@@ -1,4 +1,9 @@
-const colors = ['#1A73E8', '#34A853', '#FBBC04', '#EA4335'];
+const colors = [
+  'var(--wb-brand-blue)',
+  'var(--wb-brand-green)',
+  'var(--wb-brand-yellow)',
+  'var(--wb-brand-red)'
+];
 
 /** Agent Studio 标识：四色 Google 风格星芒。 */
 export default function AppLogo({ size = 28 }) {

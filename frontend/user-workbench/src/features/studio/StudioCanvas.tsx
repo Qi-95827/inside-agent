@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState, type CSSProperties } from 'react';
 import { Box, Stack, Typography } from '@mui/material';
 import {
   Background,
@@ -12,6 +12,7 @@ import {
 import type { Connection, Edge, Node, NodeChangeset, NodeProps, NodeTypes } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { googleTokens } from '../../theme/googleTheme';
+import { useThemeMode } from '../../theme/ThemeModeProvider';
 import { useI18n } from '../../i18n/I18nProvider';
 import type { StudioDraft, StudioEdge, StudioNode, StudioRevisionEdge } from '../../types/studio';
 import { edgeId, STUDIO_KEY_PATTERN, type StudioAgentAsset } from './studioDraft';
@@ -22,9 +23,9 @@ export const STUDIO_ASSET_MIME = 'application/x-studio-asset';
 const handleStyle = { opacity: 0, pointerEvents: 'none' as const };
 
 const roleTone: Record<string, string> = {
-  COORDINATOR: '#1A73E8',
-  WORKER: '#34A853',
-  REVIEWER: '#B06000'
+  COORDINATOR: 'var(--wb-primary)',
+  WORKER: 'var(--wb-success-accent)',
+  REVIEWER: 'var(--wb-warning-fg)'
 };
 
 interface StudioNodeData extends Record<string, unknown> {
@@ -57,14 +58,18 @@ function StudioNodeCard({ data }: NodeProps<StudioFlowNode>) {
         data-testid={`studio-node-${node.key}`}
         sx={{
           width: 188,
-          bgcolor: '#FFFFFF',
+          bgcolor: 'var(--wb-surface)',
           border: `${data.selected || data.invalid ? '2px' : '1px'} solid ${
-            data.invalid ? googleTokens.errorFg : data.selected ? '#5F6368' : googleTokens.outline
+            data.invalid
+              ? googleTokens.errorFg
+              : data.selected
+                ? 'var(--wb-text-secondary)'
+                : googleTokens.outline
           }`,
           borderRadius: '14px',
           boxShadow: data.selected
-            ? '0 4px 14px rgba(60,64,67,.16)'
-            : '0 1px 2px rgba(60,64,67,.10)',
+            ? '0 4px 14px rgba(var(--wb-shadow-rgb), 0.16)'
+            : '0 1px 2px rgba(var(--wb-shadow-rgb), 0.1)',
           overflow: 'hidden',
           display: 'flex'
         }}
@@ -102,7 +107,7 @@ function StudioNodeCard({ data }: NodeProps<StudioFlowNode>) {
                 component="span"
                 sx={{
                   px: 0.5,
-                  borderRadius: 9999,
+                  borderRadius: 6,
                   bgcolor: googleTokens.warningBg,
                   color: googleTokens.warningFg,
                   fontSize: 9.5,
@@ -117,7 +122,7 @@ function StudioNodeCard({ data }: NodeProps<StudioFlowNode>) {
                 component="span"
                 sx={{
                   px: 0.5,
-                  borderRadius: 9999,
+                  borderRadius: 6,
                   bgcolor: googleTokens.errorBg,
                   color: googleTokens.errorFg,
                   fontSize: 9.5,
@@ -171,6 +176,7 @@ function FlowCanvas({
   onMoveNode
 }: StudioCanvasProps) {
   const { t } = useI18n();
+  const { resolvedMode } = useThemeMode();
   const { screenToFlowPosition } = useReactFlow();
   // 拖拽期间的临时坐标：拖完才写回草稿，避免每移动一像素就触发一次防抖校验。
   const [dragging, setDragging] = useState<Record<string, { x: number; y: number }>>({});
@@ -200,7 +206,11 @@ function FlowCanvas({
         const id = edgeId(edge.from, edge.to);
         const invalid = invalidEdgeKeys.has(id);
         const selected = selectedEdgeId === id;
-        const stroke = invalid ? googleTokens.errorFg : selected ? '#1967D2' : '#B6C2D2';
+        const stroke = invalid
+          ? googleTokens.errorFg
+          : selected
+            ? 'var(--wb-info-fg)'
+            : 'var(--wb-node-border)';
         return {
           id,
           source: edge.from,
@@ -213,8 +223,8 @@ function FlowCanvas({
           },
           markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: stroke },
           label: edge.handoffContract ? t('studio.canvas.contractEdge') : undefined,
-          labelStyle: { fill: '#5F6368', fontSize: 10 },
-          labelBgStyle: { fill: '#FFFFFF', fillOpacity: 0.9 },
+          labelStyle: { fill: 'var(--wb-text-secondary)', fontSize: 10 },
+          labelBgStyle: { fill: 'var(--wb-surface)', fillOpacity: 0.9 },
           data: { edge, revisionEdge: null }
         };
       });
@@ -227,9 +237,9 @@ function FlowCanvas({
         type: 'default',
         interactionWidth: 20,
         label: t('studio.canvas.revisionEdge', { max: edge.maxRevisions }),
-        labelStyle: { fill: '#B06000', fontSize: 10, fontWeight: 600 },
-        labelBgStyle: { fill: '#FEF7E0', fillOpacity: 0.95 },
-        style: { stroke: '#B06000', strokeWidth: 1.5, strokeDasharray: '6 4' },
+        labelStyle: { fill: 'var(--wb-warning-fg)', fontSize: 10, fontWeight: 600 },
+        labelBgStyle: { fill: 'var(--wb-warning-bg)', fillOpacity: 0.95 },
+        style: { stroke: 'var(--wb-warning-fg)', strokeWidth: 1.5, strokeDasharray: '6 4' },
         data: { edge: null, revisionEdge: edge }
       }));
     return [...dependencyEdges, ...revisionEdges];
@@ -307,6 +317,8 @@ function FlowCanvas({
         </Box>
       )}
       <ReactFlow
+        forceColorMode={resolvedMode}
+        style={{ '--xy-background-color': 'transparent' } as CSSProperties}
         nodes={graphNodes}
         edges={graphEdges}
         nodeTypes={nodeTypes}
@@ -345,7 +357,7 @@ function FlowCanvas({
         maxZoom={1.6}
         proOptions={{ hideAttribution: true }}
       >
-        <Background color="#D5DBE3" gap={20} size={1.2} />
+        <Background color="var(--wb-grid-dot)" gap={20} size={1.2} />
       </ReactFlow>
     </Box>
   );

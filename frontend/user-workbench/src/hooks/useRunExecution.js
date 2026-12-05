@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { runsApi } from '../api/runs';
 import { isLiveStatus } from '../constants/labels';
+import { PendingHandoffResolver, PulseWatermark } from '../features/workflows/handoffPulse';
 import useDocumentVisible from './useDocumentVisible';
 
 const MAX_CACHED_RUN_STREAMS = 10;
@@ -78,11 +79,15 @@ const EMPTY_LIVE = {
  * <p>增量帧按 `nodeId` 分桶：并行节点会交错推送，共用一个字符串缓冲会把两个节点的正文
  * 拼在一起。缓冲在「该节点开启新一轮模型调用」时清空，在运行进入终态时整体清空。
  */
-export function useRunStream(runId, live) {
+export function useRunStream(runId, live, options = {}) {
   const queryClient = useQueryClient();
   const [connected, setConnected] = useState(false);
   const [streamsByNode, setStreamsByNode] = useState({});
   const [streamNodeId, setStreamNodeId] = useState(null);
+  // 3C：交接光点的连接代际 + 新鲜水位 + runSeq 去重状态机（纯逻辑在 handoffPulse.ts）。
+  const watermarkRef = useRef(new PulseWatermark());
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
   // 桶序号与「节点 → 当前桶」映射只增不减，用于给同一节点的每一轮模型调用分配稳定 ID。
   const bucketSeqRef = useRef(0);
   const bucketByNodeRef = useRef(new Map());
@@ -166,7 +171,22 @@ export function useRunStream(runId, live) {
     });
   };
 
-  /** 断线：立刻作废所有在途桶的观察计时，并在事件边界统一把在途节点标为失去连续性。 */
+  /**
+   * 撤下该节点的瞬态安检提示（3C）。
+   *
+   * <p>瞬态 `gate` 只代表「此刻正在过哪道门」，一旦工具结束/被拒或进入下一轮，
+   * 它就已经失效；继续钉在画布与侧栏上会误导用户。落库证据由 `gatewayChecks` 独立提供。
+   */
+  const clearGate = nodeId => {
+    if (!nodeId) return;
+    setStreamsByNode(previous => {
+      const bucket = previous[nodeId];
+      if (!bucket || bucket.gate == null) return previous;
+      return { ...previous, [nodeId]: { ...bucket, gate: null } };
+    });
+  };
+
+  /** 断线：立刻作废所有在途桶的观察计时，撤下失效的瞬态安检提示，并标记失去连续性。 */
   const stopTiming = () => {
     interruptedRef.current = true;
     resumedNodesRef.current.clear();
@@ -182,6 +202,8 @@ export function useRunStream(runId, live) {
       for (const [nodeId, bucket] of entries) {
         next[nodeId] = {
           ...bucket,
+          // 断线后无法证明该工具仍在过安检门：撤下瞬态提示，重连后以落库 gatewayChecks 为准。
+          gate: null,
           reasoningStartedAt: null,
           reasoningEndedAt: null,
           timingValid: false
@@ -209,6 +231,8 @@ export function useRunStream(runId, live) {
       // SSE 连通期间 useNodeDetail 已停止轮询；不在这里失效的话，
       // 正开着的节点抽屉/玻璃盒会一直停在打开那一刻的快照。
       queryClient.invalidateQueries({ queryKey: ['node-detail', runId] });
+      // 3C：待审批列表同样来自服务端事实，裁决后必须即时退出待审态。
+      queryClient.invalidateQueries({ queryKey: ['tool-approvals', runId] });
     };
     const invalidate = () => {
       // 合并高频事件：只有最后一个事件真正触发一次失效。
@@ -219,6 +243,14 @@ export function useRunStream(runId, live) {
       invalidate();
       try {
         const event = JSON.parse(message.data);
+        // 任何 RUN_EVENT 的 runSeq 都参与「建水位前最大序号」记录：onopen 与新鲜视图返回之间的
+        // 实时帧不能被随后的历史回放重复消费。
+        watermarkRef.current.observeRunSeq(event?.runSeq);
+        // 交接脉冲：水位未锁定、早于水位或重复 runSeq 的帧全部静默（历史回放不误播）。
+        if (event?.type === 'HANDOFF_ACCEPTED') {
+          const accepted = watermarkRef.current.accept(event);
+          if (accepted) optionsRef.current.onHandoffAccepted?.(accepted);
+        }
         // MODEL_FINISHED 表示该轮回答已经落库：不清空会让同一条回答既出现在历史轮次卡里，
         // 又继续挂在底部「实时输出」区；节点终态事件同理。
         if (
@@ -230,6 +262,9 @@ export function useRunStream(runId, live) {
             resumedNodesRef.current.add(event.nodeId);
           }
           clearNode(event.nodeId);
+        } else if (event?.type === 'TOOL_FINISHED' || event?.type === 'TOOL_REJECTED') {
+          // 工具已经结束或被拒：瞬态安检提示立即失效，等待下一次 TOOL_GATE_PROGRESS。
+          clearGate(event.nodeId);
         } else if (RUN_TERMINAL_EVENTS.has(event?.type)) {
           bucketByNodeRef.current.clear();
           resumedNodesRef.current.clear();
@@ -240,8 +275,12 @@ export function useRunStream(runId, live) {
         // 事件正文异常不应影响缓存失效；实时缓冲由后续帧自行修正。
       }
     };
+    // 清理函数里必须使用同一个实例引用：React 提醒 ref.current 可能在清理前被替换。
+    const watermark = watermarkRef.current;
     const connect = () => {
       if (closed) return;
+      // 每个 EventSource 都是新代际：旧代际的一切在途水位/请求立即作废，取到前全部事件静默。
+      const epoch = watermark.beginConnection();
       try {
         source = new EventSource(`/api/runs/${runId}/stream`, { withCredentials: true });
       } catch {
@@ -249,9 +288,20 @@ export function useRunStream(runId, live) {
         if (!closed && failures < 3) retryTimer = setTimeout(connect, 800 * failures);
         return;
       }
+      const currentSource = source;
       source.onopen = () => {
         failures = 0;
         setConnected(true);
+        // 关键：直接调用 API 拉取**绕过 React Query 缓存**的新鲜视图，而不是读旧缓存里的 lastEventSeq。
+        runsApi
+          .executionView(runId)
+          .then(view => {
+            const active = !closed && currentSource.readyState === 1;
+            watermarkRef.current.commitBaseline(epoch, view, runId, active);
+          })
+          .catch(() => {
+            // 取水位失败：本连接全程静默，绝不借缺失值或旧快照冒险播放脉冲。
+          });
       };
       source.addEventListener('RUN_EVENT', handleRunEvent);
       source.addEventListener('MODEL_DELTA', message => {
@@ -295,6 +345,7 @@ export function useRunStream(runId, live) {
       if (retryTimer) clearTimeout(retryTimer);
       if (invalidateTimer) clearTimeout(invalidateTimer);
       source?.close();
+      watermark.reset();
       setConnected(false);
     };
     // 事件处理器只读取 runId/live 与稳定的 setState，重建连接不应随每次渲染发生。
@@ -310,6 +361,7 @@ export function useRunStream(runId, live) {
     interruptedRef.current = false;
     resumedNodesRef.current.clear();
     staleBucketsRef.current.clear();
+    // 水位由连接副作用自己管理：这里再 reset 会把刚建立的代际清回 0，导致水位永远锁不上。
   }, [runId]);
 
   const active = streamNodeId ? streamsByNode[streamNodeId] : null;
@@ -354,7 +406,89 @@ export function useRunExecution(runId) {
   const status = serverStatus ?? 'PENDING';
   // 服务端状态未知时不算「运行中」：否则首屏会为一个早已结束的运行建立 SSE。
   const live = serverStatus != null && isLiveStatus(serverStatus);
-  const stream = useRunStream(runId, Boolean(runId) && live);
+
+  // 3C 交接光点：显式绑定 runId，待权威视图覆盖各 runSeq 后批量消歧，支持并行多条边同帧各播一次。
+  const [pulseEntries, setPulseEntries] = useState([]);
+  const viewRef = useRef(viewQuery.data);
+  viewRef.current = viewQuery.data;
+  const runIdRef = useRef(runId);
+  runIdRef.current = runId;
+  const pulseTimersRef = useRef(new Map());
+  const pendingHandoffRef = useRef(new PendingHandoffResolver());
+
+  const triggerPulses = useCallback(resolvedList => {
+    if (!Array.isArray(resolvedList) || resolvedList.length === 0) return;
+    setPulseEntries(previous => {
+      const next = [...previous];
+      for (const item of resolvedList) {
+        const key = `${item.runId}:${item.edgeId}:${item.runSeq}`;
+        if (!next.some(entry => `${entry.runId}:${entry.edgeId}:${entry.runSeq}` === key)) {
+          next.push(item);
+        }
+      }
+      return next;
+    });
+    for (const item of resolvedList) {
+      const timerKey = `${item.runId}:${item.runSeq}`;
+      const existing = pulseTimersRef.current.get(timerKey);
+      if (existing) clearTimeout(existing);
+      const timer = setTimeout(() => {
+        pulseTimersRef.current.delete(timerKey);
+        setPulseEntries(current =>
+          current.filter(entry => !(entry.runId === item.runId && entry.runSeq === item.runSeq))
+        );
+      }, 800);
+      pulseTimersRef.current.set(timerKey, timer);
+    }
+  }, []);
+
+  const onHandoffAccepted = useCallback(
+    ({ runSeq, nodeId }) => {
+      const currentRunId = runIdRef.current;
+      if (!currentRunId) return;
+      pendingHandoffRef.current.enqueue(currentRunId, { runSeq, nodeId });
+      // 若权威视图已经覆盖该 runSeq 则立即消歧；若视图尚落后，留在队列等最新视图落地后再消歧。
+      const resolved = pendingHandoffRef.current.resolveAgainstView(currentRunId, viewRef.current);
+      if (resolved.length > 0) triggerPulses(resolved);
+    },
+    [triggerPulses]
+  );
+
+  // 权威执行视图刷新后，批量消歧所有已被该视图覆盖的待处理交接事件（多下游各保留不丢弃）。
+  useEffect(() => {
+    if (!runId || !viewQuery.data) return;
+    const resolved = pendingHandoffRef.current.resolveAgainstView(runId, viewQuery.data);
+    if (resolved.length > 0) triggerPulses(resolved);
+  }, [runId, viewQuery.data, triggerPulses]);
+
+  // 切换运行或卸载时立即复位队列、全部定时器与显示态，绝不把上一运行的脉冲带进新画布。
+  useEffect(() => {
+    const resolver = pendingHandoffRef.current;
+    const timers = pulseTimersRef.current;
+    resolver.reset(runId ?? null);
+    setPulseEntries([]);
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+      resolver.reset(null);
+    };
+  }, [runId]);
+
+  // 渲染期同步按 runId 隔离：切换 runId 的首帧即刻返回空数组 / null，绝不闪现上一运行同名边脉冲。
+  const pulses = useMemo(
+    () => pulseEntries.filter(entry => entry.runId === runId),
+    [pulseEntries, runId]
+  );
+  const pulse =
+    pulses.length > 0
+      ? {
+          runId: pulses[pulses.length - 1].runId,
+          edgeId: pulses[pulses.length - 1].edgeId,
+          runSeq: pulses[pulses.length - 1].runSeq
+        }
+      : null;
+
+  const stream = useRunStream(runId, Boolean(runId) && live, { onHandoffAccepted });
 
   useEffect(() => {
     // 供 refetchInterval 闭包读取最新连接状态；定时器在渲染之后才触发，读到的一定是当前值。
@@ -374,6 +508,9 @@ export function useRunExecution(runId) {
     streamsByNode: stream.streamsByNode,
     streamNodeId: stream.streamNodeId,
     lastGateEvent: stream.lastGateEvent,
+    // 3C：最新单条 `pulse`（兼容单边读取）+ 同帧多下游全集 `pulses`（每条绑定 runId）。
+    pulse,
+    pulses,
     loading: runQuery.isLoading || viewQuery.isLoading,
     error: runQuery.error || viewQuery.error,
     refetch: () => {

@@ -189,7 +189,7 @@ export default function ArchitecturePage() {
           flexDirection: 'column',
           width: 276,
           flexShrink: 0,
-          bgcolor: '#FFFFFF',
+          bgcolor: 'var(--wb-surface)',
           borderRight: `1px solid ${googleTokens.outline}`,
           overflowY: 'auto',
           p: 2
@@ -243,9 +243,9 @@ export default function ArchitecturePage() {
                             alignItems: 'center',
                             gap: 1,
                             '&.Mui-selected': {
-                              bgcolor: '#E8F0FE',
-                              color: '#1967D2',
-                              '&:hover': { bgcolor: '#D2E3FC' }
+                              bgcolor: 'var(--wb-primary-softer)',
+                              color: 'var(--wb-info-fg)',
+                              '&:hover': { bgcolor: 'var(--wb-primary-border-soft)' }
                             }
                           }}
                         >
@@ -258,8 +258,8 @@ export default function ArchitecturePage() {
                               placeItems: 'center',
                               fontSize: 10.5,
                               fontWeight: 700,
-                              bgcolor: selected ? '#FFFFFF' : '#F1F3F4',
-                              color: selected ? '#1967D2' : '#5F6368'
+                              bgcolor: selected ? 'var(--wb-surface)' : 'var(--wb-neutral-bg)',
+                              color: selected ? 'var(--wb-info-fg)' : 'var(--wb-text-secondary)'
                             }}
                           >
                             {item.badge}
@@ -322,9 +322,9 @@ export default function ArchitecturePage() {
                                       py: 0.6,
                                       gap: 0.75,
                                       '&.Mui-selected': {
-                                        bgcolor: '#F3E8FD',
-                                        color: '#681DA8',
-                                        '&:hover': { bgcolor: '#E9D5FB' }
+                                        bgcolor: 'var(--wb-purple-bg)',
+                                        color: 'var(--wb-purple-fg)',
+                                        '&:hover': { bgcolor: 'var(--wb-purple-border-soft)' }
                                       }
                                     }}
                                   >
@@ -332,7 +332,9 @@ export default function ArchitecturePage() {
                                       sx={{
                                         fontSize: 10.5,
                                         fontWeight: 700,
-                                        color: subSelected ? '#681DA8' : '#80868B',
+                                        color: subSelected
+                                          ? 'var(--wb-purple-fg)'
+                                          : 'var(--wb-text-secondary)',
                                         minWidth: 26
                                       }}
                                     >
@@ -387,9 +389,9 @@ export default function ArchitecturePage() {
                   label={`${item.badge} · ${pickText(item.shortTitle, locale)}`}
                   sx={{
                     flexShrink: 0,
-                    bgcolor: selected ? '#E8F0FE' : '#FFFFFF',
-                    color: selected ? '#1967D2' : '#3C4043',
-                    border: `1px solid ${selected ? '#AECBFA' : googleTokens.outline}`,
+                    bgcolor: selected ? 'var(--wb-primary-softer)' : 'var(--wb-surface)',
+                    color: selected ? 'var(--wb-info-fg)' : 'var(--wb-text-secondary)',
+                    border: `1px solid ${selected ? 'var(--wb-primary-border)' : googleTokens.outline}`,
                     fontWeight: selected ? 600 : 500
                   }}
                 />
@@ -417,7 +419,7 @@ export default function ArchitecturePage() {
                 size="small"
                 startIcon={<ArrowBackRounded sx={{ fontSize: 16 }} />}
                 onClick={() => selectTopic(prevTopic.id)}
-                sx={{ borderRadius: 9999, textTransform: 'none', px: 1.75 }}
+                sx={{ borderRadius: 8, textTransform: 'none', px: 1.75 }}
               >
                 {prevTopic.badge} · {pickText(prevTopic.shortTitle, locale)}
               </Button>
@@ -435,7 +437,7 @@ export default function ArchitecturePage() {
                 size="small"
                 endIcon={<ArrowForwardRounded sx={{ fontSize: 16 }} />}
                 onClick={() => selectTopic(nextTopic.id)}
-                sx={{ borderRadius: 9999, textTransform: 'none', px: 1.75 }}
+                sx={{ borderRadius: 8, textTransform: 'none', px: 1.75 }}
               >
                 {nextTopic.badge} · {pickText(nextTopic.shortTitle, locale)}
               </Button>

@@ -93,7 +93,7 @@ export default function WorkspacesPage() {
         >
           <Box
             sx={{
-              bgcolor: '#FFFFFF',
+              bgcolor: 'var(--wb-surface)',
               border: `1px solid ${googleTokens.outline}`,
               borderRadius: 4,
               p: 1.25,
@@ -119,13 +119,18 @@ export default function WorkspacesPage() {
                       py: 1,
                       borderRadius: 2.5,
                       cursor: 'pointer',
-                      bgcolor: active ? '#E8F0FE' : 'transparent',
-                      '&:hover': { bgcolor: active ? '#E8F0FE' : '#F8F9FA' }
+                      bgcolor: active ? 'var(--wb-primary-softer)' : 'transparent',
+                      '&:hover': {
+                        bgcolor: active ? 'var(--wb-primary-softer)' : 'var(--wb-canvas)'
+                      }
                     }}
                   >
                     <Stack direction="row" spacing={0.6} sx={{ alignItems: 'center' }}>
                       <AccountTreeOutlined
-                        sx={{ fontSize: 16, color: active ? '#1967D2' : '#9AA0A6' }}
+                        sx={{
+                          fontSize: 16,
+                          color: active ? 'var(--wb-info-fg)' : 'var(--wb-text-disabled)'
+                        }}
                       />
 
                       <Typography
@@ -165,7 +170,7 @@ export default function WorkspacesPage() {
 
           <Box
             sx={{
-              bgcolor: '#FFFFFF',
+              bgcolor: 'var(--wb-surface)',
               border: `1px solid ${googleTokens.outline}`,
               borderRadius: 4,
               minWidth: 0,
@@ -280,8 +285,12 @@ export default function WorkspacesPage() {
                             status.data?.changes ? t('workspace.hasChanges') : t('workspace.clean')
                           }
                           sx={{
-                            bgcolor: status.data?.changes ? '#FEF7E0' : '#E6F4EA',
-                            color: status.data?.changes ? '#B06000' : '#137333'
+                            bgcolor: status.data?.changes
+                              ? 'var(--wb-warning-bg)'
+                              : 'var(--wb-success-bg)',
+                            color: status.data?.changes
+                              ? 'var(--wb-warning-fg)'
+                              : 'var(--wb-success-fg)'
                           }}
                         />
                       </Stack>

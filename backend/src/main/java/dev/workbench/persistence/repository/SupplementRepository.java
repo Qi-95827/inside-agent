@@ -46,6 +46,27 @@ public class SupplementRepository {
         .getResultList().stream().findFirst().orElse(null);
   }
 
+  /**
+   * 收件箱读取：给定运行集合下仍为 {@code OPEN} 的补充单最小投影。
+   *
+   * <p>刻意不取 {@code question}/{@code answerPath}，摘要只用原因码；运行是否处于
+   * {@code BLOCKED + CHECK_FAILED} 由调用方用运行投影复核。调用方负责空集短路。
+   */
+  public List<SupplementInboxRow> findOpenByRunIdIn(java.util.Collection<String> runIds) {
+    return sessions
+        .createQuery(
+            """
+            select new dev.workbench.persistence.repository.SupplementInboxRow(
+              s.id, s.runId, s.reasonCode, s.status, s.createdAt)
+            from RunSupplementEntity s
+            where s.runId in :runIds and s.status = :status
+            """,
+            SupplementInboxRow.class)
+        .setParameter("runIds", runIds)
+        .setParameter("status", Status.OPEN)
+        .getResultList();
+  }
+
   @Transactional(propagation = Propagation.MANDATORY)
   public void insert(
       String id,

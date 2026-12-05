@@ -417,7 +417,7 @@ export default function StudioPage() {
           px: { xs: 1.5, md: 2.25 },
           py: 1.25,
           borderBottom: `1px solid ${googleTokens.outline}`,
-          bgcolor: '#FFFFFF'
+          bgcolor: 'var(--wb-surface)'
         }}
       >
         <Stack

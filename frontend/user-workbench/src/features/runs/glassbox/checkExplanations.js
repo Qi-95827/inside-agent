@@ -75,6 +75,25 @@ export const GATEWAY_CHECK_RULES = {
     purpose: '兜底保护执行期间暴露的动态参数边界问题，避免未受控异常直接污染上下文。',
     passRule: '工具执行期所有边界条件均合法。',
     failRule: '执行期触发非法参数异常时拦截（DENY）并向模型返回受控错误。'
+  },
+  RISK_ASSESSMENT: {
+    purpose:
+      '在执行前对本次调用做静态风险分级：LOW 自动放行；MEDIUM 需要人工确认；HIGH 直接拦截，不等人工审批。',
+    passRule: '风险分级为 LOW 时记录 PASS 并继续执行。',
+    failRule:
+      '风险分级为 HIGH 时写入 DENY 并提前返回（因此本次调用不会产生 CANCEL_STATE 记录）；MEDIUM 转入动态人工确认。'
+  },
+  DYNAMIC_APPROVAL: {
+    purpose: '把 MEDIUM / HIGH 风险调用交给人做最终裁决，并把裁决结果作为本次调用的权威证据落库。',
+    passRule: '人工批准（含「批准并修改参数」）后写入 PASS，随后继续执行。',
+    failRule:
+      '人工拒绝时写入 DENY 并提前返回；该闸门在裁决完成后才落库，因此裁决前不存在「待审批」记录。'
+  },
+  EDITED_ARGS_REVALIDATION: {
+    purpose:
+      '人工修改参数后必须重新做一遍完整契约校验，防止借「批准并编辑」绕过参数边界或路径白名单。',
+    passRule: '编辑后的参数重新通过结构、必填字段与业务约束校验，记录 PASS。',
+    failRule: '编辑后的参数仍然非法时拦截（DENY），绝不带着越界参数执行。'
   }
 };
 
@@ -169,6 +188,28 @@ export const GATEWAY_CHECK_RULES_EN = {
     passRule: 'All runtime boundary conditions are valid.',
     failRule:
       'Blocked (DENY) and a controlled error is returned to the model on invalid runtime arguments.'
+  },
+  RISK_ASSESSMENT: {
+    purpose:
+      'Grade the call before execution: LOW proceeds automatically, MEDIUM needs human confirmation, HIGH is denied outright.',
+    passRule: 'A LOW risk grade records PASS and execution continues.',
+    failRule:
+      'A HIGH grade records DENY and returns early (so this call never produces a CANCEL_STATE record); MEDIUM moves to dynamic human approval.'
+  },
+  DYNAMIC_APPROVAL: {
+    purpose:
+      'Hand MEDIUM / HIGH risk calls to a human for the final verdict and persist that verdict as the authoritative evidence of this call.',
+    passRule: 'PASS is written after human approval (including approve-with-edited-args).',
+    failRule:
+      'DENY is written when the human rejects and execution returns early; this gate is persisted after the verdict, so no pending record exists before it.'
+  },
+  EDITED_ARGS_REVALIDATION: {
+    purpose:
+      'Re-validate edited arguments against the full contract so approve-and-edit can never bypass argument boundaries or the path allowlist.',
+    passRule:
+      'Edited arguments pass structure, required-field and business-constraint checks; PASS is recorded.',
+    failRule:
+      'Blocked (DENY) when edited arguments remain invalid; out-of-bounds arguments never execute.'
   }
 };
 
@@ -186,6 +227,9 @@ export const GATEWAY_CHECK_TITLES = {
   BUDGET_AND_LOOP: { zh: '预算与循环保护', en: 'Budget and loop protection' },
   PATH_WHITELIST: { zh: '路径白名单', en: 'Path allowlist' },
   ARGUMENT_SCHEMA: { zh: '参数结构校验', en: 'Argument schema' },
+  RISK_ASSESSMENT: { zh: '风险分级评估', en: 'Risk assessment' },
+  DYNAMIC_APPROVAL: { zh: '动态人工确认', en: 'Dynamic approval' },
+  EDITED_ARGS_REVALIDATION: { zh: '编辑参数复检', en: 'Edited args revalidation' },
   CANCEL_STATE: { zh: '取消与暂停状态', en: 'Cancel and pause state' },
   VERSION_GUARD: { zh: '版本乐观锁', en: 'Optimistic version lock' },
   EXECUTION_GUARD: { zh: '执行边界兜底', en: 'Execution boundary guard' }

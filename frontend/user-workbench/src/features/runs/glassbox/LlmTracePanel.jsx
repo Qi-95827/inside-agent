@@ -9,10 +9,13 @@ import ContextMeterBar from './ContextMeterBar';
 
 const roleStyle = role => {
   const upper = String(role || '').toUpperCase();
-  if (upper === 'SYSTEM') return { bg: '#E8F0FE', fg: '#1967D2', label: 'SYSTEM' };
-  if (upper === 'ASSISTANT') return { bg: '#E6F4EA', fg: '#137333', label: 'ASSISTANT' };
-  if (upper === 'TOOL') return { bg: '#FEF7E0', fg: '#B06000', label: 'TOOL' };
-  return { bg: '#F1F3F4', fg: '#3C4043', label: upper || 'USER' };
+  if (upper === 'SYSTEM')
+    return { bg: 'var(--wb-primary-softer)', fg: 'var(--wb-info-fg)', label: 'SYSTEM' };
+  if (upper === 'ASSISTANT')
+    return { bg: 'var(--wb-success-bg)', fg: 'var(--wb-success-fg)', label: 'ASSISTANT' };
+  if (upper === 'TOOL')
+    return { bg: 'var(--wb-warning-bg)', fg: 'var(--wb-warning-fg)', label: 'TOOL' };
+  return { bg: 'var(--wb-neutral-bg)', fg: 'var(--wb-text-secondary)', label: upper || 'USER' };
 };
 
 /** 玻璃盒面板二：模型调用透视（发给模型的 Messages/Schema + 模型原始回复与 tool_calls）。 */
@@ -34,7 +37,7 @@ export default function LlmTracePanel({ models }) {
             sx={{
               p: 1.5,
               borderRadius: 3,
-              bgcolor: '#FFFFFF',
+              bgcolor: 'var(--wb-surface)',
               border: `1px solid ${googleTokens.outline}`
             }}
           >
@@ -117,7 +120,7 @@ export default function LlmTracePanel({ models }) {
                               {t('common.chars', { count: msg.charCount ?? 0 })}
                             </Typography>
                           </Stack>
-                          <Box sx={{ p: 1, bgcolor: '#FAFAFA' }}>
+                          <Box sx={{ p: 1, bgcolor: 'var(--wb-surface-subtle)' }}>
                             <Readout mono maxHeight={180}>
                               {msg.content || t('llm.emptyContent')}
                             </Readout>
@@ -167,7 +170,7 @@ export default function LlmTracePanel({ models }) {
                         mt: 0.4,
                         p: 1.25,
                         borderRadius: 2,
-                        bgcolor: '#F8F9FA',
+                        bgcolor: 'var(--wb-canvas)',
                         border: `1px solid ${googleTokens.outline}`
                       }}
                     >
@@ -188,7 +191,7 @@ export default function LlmTracePanel({ models }) {
                           sx={{
                             p: 1,
                             borderRadius: 2,
-                            bgcolor: '#E8F0FE',
+                            bgcolor: 'var(--wb-primary-softer)',
                             border: `1px solid ${googleTokens.primarySoft}`
                           }}
                         >
@@ -197,7 +200,7 @@ export default function LlmTracePanel({ models }) {
                             sx={{
                               fontFamily: googleTokens.mono,
                               fontWeight: 600,
-                              color: '#041E49'
+                              color: 'var(--wb-primary-text)'
                             }}
                           >
                             tool_call: {tc.name}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -45,6 +45,7 @@ import ErrorBoundary from '../../components/ErrorBoundary';
 import SplitPane from '../../components/SplitPane';
 import { useToast } from '../../components/ToastProvider';
 import { useNodeDetail, useRunEvents, useRunExecution } from '../../hooks/useRunExecution';
+import { pendingApprovalNodeIds } from './pendingApprovals';
 import { runsApi } from '../../api/runs';
 import { tasksApi } from '../../api/tasks';
 import {
@@ -90,17 +91,36 @@ export default function RunDetailPage() {
   // 交接透视：保存被点开的边端点，抽屉自己负责取 occurrences 与三列。
   const [handoffEdge, setHandoffEdge] = useState(null);
 
+  // 窄屏检查器抽屉的打开来源，与交接抽屉同一套「先记录、提交后归还」模式。
+  // 必须定义在 `selectNode` 之前：`useCallback` 是 const 声明，先使用后定义会触发 TDZ。
+  const inspectorTriggerRef = useRef(null);
+
+  /**
+   * 记录「是谁打开了检查器」。
+   *
+   * <p>窄屏 `<Drawer>` 关闭后必须把键盘焦点还回去：先记下当时的 `document.activeElement`，
+   * 等抽屉关闭、DOM 提交后再归还；`body` 不算有效来源（自动选中节点时常见）。
+   */
+  const rememberInspectorTrigger = useCallback(() => {
+    const active = document.activeElement;
+    inspectorTriggerRef.current =
+      active instanceof HTMLElement && active !== document.body ? active : null;
+  }, []);
+
   // 统一节点定位：任何「换节点」入口都必须同时清掉旧的边/回边选中态，
   // 否则上一节点的反思回边会串到新节点上，拼出从未发生过的评审关系。
-  const selectNode = (nodeId, { switchToFlow = false } = {}) => {
-    rememberInspectorTrigger();
-    setSelectedEdge(null);
-    setSelectedRevisionEdge(null);
-    setGlassboxRequest(null);
-    setSelectedId(nodeId);
-    setInspectorOpen(true);
-    if (switchToFlow) setTab('flow');
-  };
+  const selectNode = useCallback(
+    (nodeId, { switchToFlow = false } = {}) => {
+      rememberInspectorTrigger();
+      setSelectedEdge(null);
+      setSelectedRevisionEdge(null);
+      setGlassboxRequest(null);
+      setSelectedId(nodeId);
+      setInspectorOpen(true);
+      if (switchToFlow) setTab('flow');
+    },
+    [rememberInspectorTrigger]
+  );
   const [compareTargetRunId, setCompareTargetRunId] = useState('');
   const consumedQueryRequest = useRef('');
   // 画布稳定容器：胶囊按钮因切档被卸载时，把键盘焦点还到这里而不是丢到 body。
@@ -109,24 +129,10 @@ export default function RunDetailPage() {
   const handoffTriggerRef = useRef(null);
   // 标记「抽屉刚刚被关闭」，用于在 DOM 提交后归还焦点。
   const pendingHandoffFocusRef = useRef(false);
-  // 窄屏检查器抽屉的打开来源，与交接抽屉同一套「先记录、提交后归还」模式。
-  const inspectorTriggerRef = useRef(null);
   const pendingInspectorFocusRef = useRef(false);
   // 上一次导航的 location.key：用于识别「同 runId 的无深链新导航」。
   const lastLocationKeyRef = useRef(location.key);
   const inlineInspector = useMediaQuery('(min-width:1024px)');
-
-  /**
-   * 记录「是谁打开了检查器」。
-   *
-   * <p>窄屏 `<Drawer>` 关闭后必须把键盘焦点还回去：先记下当时的 `document.activeElement`，
-   * 等抽屉关闭、DOM 提交后再归还；`body` 不算有效来源（自动选中节点时常见）。
-   */
-  function rememberInspectorTrigger() {
-    const active = document.activeElement;
-    inspectorTriggerRef.current =
-      active instanceof HTMLElement && active !== document.body ? active : null;
-  }
 
   /** 关闭窄屏检查器抽屉：焦点归还延后到 DOM 提交后（见下方 effect）。 */
   const closeInspectorDrawer = () => {
@@ -186,11 +192,35 @@ export default function RunDetailPage() {
     streamConnected,
     streamNodeId,
     streamsByNode,
+    pulse,
+    pulses,
     loading,
     error,
     refetch
   } = useRunExecution(runId);
   const eventsQuery = useRunEvents(runId, tab === 'replay', live && !streamConnected);
+
+  // 3C 待审批唯一权威源：只有 status === 'PENDING' 的真实记录才点亮画布提示，
+  // 绝不把 DYNAMIC_APPROVAL 实时帧当待审批触发器。
+  const toolApprovalsQuery = useQuery({
+    queryKey: ['tool-approvals', runId],
+    queryFn: ({ signal }) => runsApi.toolApprovals(runId, { signal }),
+    enabled: Boolean(runId) && live,
+    staleTime: 5_000
+  });
+
+  // 画布微状态的零请求数据源：实时单条 gate + 真实待审批节点集合。
+  const liveGateByNode = useMemo(() => {
+    const map = new Map();
+    for (const [nodeId, bucket] of Object.entries(streamsByNode ?? {})) {
+      if (bucket?.gate) map.set(nodeId, bucket.gate);
+    }
+    return map;
+  }, [streamsByNode]);
+  const pendingApprovalIds = useMemo(
+    () => pendingApprovalNodeIds(toolApprovalsQuery.data),
+    [toolApprovalsQuery.data]
+  );
 
   // 分支候选：只把本运行自己分叉出的子运行作为对照项，避免拿不相关的运行做对比。
   const forksQuery = useQuery({
@@ -247,6 +277,11 @@ export default function RunDetailPage() {
     });
     return map;
   }, [view?.focus]);
+  const focusIds = useMemo(
+    () => new Set((view?.focus?.active ?? []).map(item => item.nodeId)),
+    [view?.focus]
+  );
+  const breakpoints = useMemo(() => new Set(view?.breakpoints ?? []), [view?.breakpoints]);
   const node = useMemo(
     () => (view?.nodes ?? []).find(item => item.id === selectedId) ?? null,
     [view?.nodes, selectedId]
@@ -502,7 +537,6 @@ export default function RunDetailPage() {
       !(workspaceDelivered && item.code === 'RUN_BLOCKED')
   );
 
-  const breakpoints = new Set(view.breakpoints ?? []);
   // 双入口（检查器 + 玻璃盒弹窗）共用的断点权限：L1/L2 仅可取消既有断点。
   const breakpointPolicy = resolveBreakpointPolicy(
     effectiveMode,
@@ -670,18 +704,28 @@ export default function RunDetailPage() {
                       selectedEdgeId={
                         selectedEdge ? `${selectedEdge.fromNodeId}:${selectedEdge.toNodeId}` : null
                       }
-                      focusIds={new Set(focusItems.map(item => item.nodeId))}
+                      focusIds={focusIds}
                       breakpoints={breakpoints}
                       generatedAt={view.generatedAt}
                       // 开关检查器不再触发 fitView：配合 SplitPane 保持左栏实例稳定，保留用户已调缩放与平移。
                       viewportKey={runId}
                       activityByNode={activityByNode}
                       streamingNodeId={streamNodeId}
+                      // 3C：微状态与生命感数据源（画布零新增请求）。
+                      liveGateByNode={liveGateByNode}
+                      pendingApprovalIds={pendingApprovalIds}
+                      // 跟随目标仅由服务端权威 focus / RUNNING 节点派生，绝不随高频 MODEL_DELTA 的 streamNodeId 抖动。
+                      activeNodeId={
+                        view?.focus?.active?.[0]?.nodeId ??
+                        (view?.nodes ?? []).find(item => item.status === 'RUNNING')?.id ??
+                        null
+                      }
+                      pulse={pulse}
+                      pulses={pulses}
                       // L1 隐藏边中点胶囊与右上边清单，减少首屏噪音；L2/L3 显性化交接入口。
                       showHandoffCapsule={effectiveMode !== 'simple'}
-                      onSelectNode={id => {
-                        selectNode(id);
-                      }}
+                      // 引用稳定：`selectNode` 由 useCallback 恒定，绝不因父页面状态刷新击穿 FlowNode 的 memo。
+                      onSelectNode={selectNode}
                       onSelectEdge={edge => {
                         rememberInspectorTrigger();
                         setSelectedId(edge.toNodeId);
@@ -741,9 +785,10 @@ export default function RunDetailPage() {
                             px: 1.5,
                             py: 0.9,
                             borderRadius: 2.5,
-                            bgcolor: 'rgba(232,240,254,.94)',
-                            border: '1px solid #D2E3FC',
-                            color: '#1967D2',
+                            bgcolor:
+                              'color-mix(in srgb, var(--wb-primary-softer) 94%, transparent)',
+                            border: '1px solid var(--wb-primary-border-soft)',
+                            color: 'var(--wb-info-fg)',
                             fontSize: 12
                           }}
                         >
@@ -783,7 +828,7 @@ export default function RunDetailPage() {
                         <Alert
                           key={`${item.code}:${index}`}
                           severity="warning"
-                          sx={{ boxShadow: '0 2px 10px rgba(60,64,67,.12)' }}
+                          sx={{ boxShadow: '0 2px 10px rgba(var(--wb-shadow-rgb), 0.12)' }}
                         >
                           <Typography variant="body2" sx={{ fontWeight: 500 }}>
                             {translate(locale, `run.blocking.${item.code}`) ===

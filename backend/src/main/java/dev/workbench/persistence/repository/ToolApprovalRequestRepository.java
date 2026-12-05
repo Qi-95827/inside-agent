@@ -84,4 +84,19 @@ public interface ToolApprovalRequestRepository
   Optional<ToolApprovalRequestEntity>
       findFirstByRunIdAndNodeIdAndToolNameAndStatusOrderByRequestedAtDesc(
           String runId, String nodeId, String toolName, ToolApprovalStatus status);
+
+  /**
+   * 收件箱读取：给定运行集合下指定状态的审批单最小投影。
+   *
+   * <p>只投影标题与活跃判定所需列，参数正文与决策理由完全不进入内存；调用方负责空集短路。
+   */
+  @org.springframework.data.jpa.repository.Query(
+      "select new dev.workbench.persistence.repository.ToolApprovalInboxRow("
+          + "r.id, r.runId, r.toolName, r.riskLevel, r.status, r.requestedAt, r.expiresAt)"
+          + " from ToolApprovalRequestEntity r"
+          + " where r.runId in :runIds and r.status = :status")
+  List<ToolApprovalInboxRow> findInboxByRunIdIn(
+      @org.springframework.data.repository.query.Param("runIds")
+          java.util.Collection<String> runIds,
+      @org.springframework.data.repository.query.Param("status") ToolApprovalStatus status);
 }

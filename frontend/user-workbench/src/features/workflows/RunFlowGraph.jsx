@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Stack, Typography, useMediaQuery } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import {
@@ -15,18 +15,20 @@ import StatusChip from '../../components/StatusChip';
 import { statusTone, nodeTitle } from '../../constants/labels';
 import { nodeDuration } from '../../utils/format';
 import { googleTokens } from '../../theme/googleTheme';
+import { useThemeMode } from '../../theme/ThemeModeProvider';
 import { useI18n } from '../../i18n/I18nProvider';
+import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
 import HandoffLabeledEdge from '../runs/HandoffLabeledEdge';
 
 const handleStyle = { opacity: 0, pointerEvents: 'none' };
 
 const toneColor = {
-  success: '#34A853',
-  active: '#1A73E8',
-  warning: '#F29900',
-  error: '#EA4335',
-  neutral: '#9AA0A6',
-  info: '#1A73E8'
+  success: 'var(--wb-success-accent)',
+  active: 'var(--wb-primary)',
+  warning: 'var(--wb-warning-accent)',
+  error: 'var(--wb-error-accent-soft)',
+  neutral: 'var(--wb-text-disabled)',
+  info: 'var(--wb-primary)'
 };
 
 /**
@@ -39,170 +41,14 @@ const toneColor = {
  * <p>React Query 的结构共享保证未变化的节点对象保持同一引用，因此比较器按引用比较 `node`
  * 即可；不为每个字段做深比较，避免把节省下来的渲染时间又花在比较上。
  */
-const FlowNode = memo(
-  function FlowNode({ data }) {
-    const {
-      node,
-      selected,
-      compact,
-      onSelect,
-      generatedAt,
-      hasBreakpoint,
-      t,
-      activity,
-      streaming
-    } = data;
-    const running = node.status === 'RUNNING';
-    const duration = nodeDuration(node, generatedAt);
-    const liveLabel = activity?.activityLabel || activity?.activityKind || null;
-    return (
-      <>
-        <Handle type="target" position={Position.Left} style={handleStyle} />
-        <Box
-          role="button"
-          tabIndex={0}
-          aria-label={nodeTitle(node, t('common.unnamedStep'))}
-          aria-pressed={selected}
-          onClick={() => onSelect?.(node.id)}
-          onKeyDown={event => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              onSelect?.(node.id);
-            }
-          }}
-          sx={{
-            width: compact ? 150 : 224,
-            minHeight: compact ? 64 : 88,
-            display: 'flex',
-            bgcolor: '#FFFFFF',
-            border: `${selected || running ? '2px' : '1px'} solid ${
-              running ? '#1A73E8' : selected ? '#5F6368' : googleTokens.outline
-            }`,
-            borderRadius: compact ? '12px' : '14px',
-            overflow: 'hidden',
-            cursor: 'pointer',
-            boxShadow: running
-              ? '0 0 0 4px rgba(26,115,232,.10), 0 8px 20px rgba(26,115,232,.16)'
-              : selected
-                ? '0 4px 14px rgba(60,64,67,.16)'
-                : '0 1px 2px rgba(60,64,67,.10)',
-            transition: 'border-color .18s ease, box-shadow .18s ease',
-            '&:hover': { borderColor: '#1A73E8' }
-          }}
-        >
-          <Box
-            sx={{
-              width: 4,
-              flexShrink: 0,
-              bgcolor: toneColor[statusTone(node.status)] || toneColor.neutral
-            }}
-          />
-          <Stack
-            spacing={compact ? 0.55 : 0.9}
-            sx={{
-              flex: 1,
-              minWidth: 0,
-              px: compact ? 1.1 : 1.6,
-              py: compact ? 0.8 : 1.3,
-              justifyContent: 'center'
-            }}
-          >
-            <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', minWidth: 0 }}>
-              <Typography
-                noWrap
-                title={nodeTitle(node)}
-                sx={{
-                  flex: 1,
-                  minWidth: 0,
-                  fontSize: compact ? 12.5 : 14,
-                  fontWeight: 600,
-                  lineHeight: 1.35,
-                  color: googleTokens.text
-                }}
-              >
-                {nodeTitle(node)}
-              </Typography>
-              {hasBreakpoint && (
-                <Box
-                  component="span"
-                  title={t('run.breakpointTooltip')}
-                  sx={{
-                    px: 0.6,
-                    py: 0.1,
-                    borderRadius: 9999,
-                    bgcolor: '#FCE8E6',
-                    color: '#C5221F',
-                    fontSize: 10,
-                    fontWeight: 600,
-                    flexShrink: 0
-                  }}
-                >
-                  {t('run.breakpointBadge')}
-                </Box>
-              )}
-            </Stack>
-            <Stack direction="row" spacing={compact ? 0.6 : 1} sx={{ alignItems: 'center' }}>
-              <StatusChip value={node.status} />
-              {duration != null && (
-                <Typography
-                  sx={{ fontSize: compact ? 10.5 : 11.5, color: googleTokens.textSecondary }}
-                >
-                  {duration < 1000
-                    ? `${Math.round(duration)}ms`
-                    : `${(duration / 1000).toFixed(1)}s`}
-                </Typography>
-              )}
-              {node.attemptCount > 1 && !compact && (
-                <Typography sx={{ fontSize: 11.5, color: googleTokens.textSecondary }}>
-                  {t('run.attemptCount', { count: node.attemptCount })}
-                </Typography>
-              )}
-            </Stack>
-            {(liveLabel || streaming) && (
-              // 运行期微状态：内容全部来自服务端 focus 与实时增量帧，不做本地推测。
-              <Stack
-                direction="row"
-                spacing={0.5}
-                data-testid="flow-node-live"
-                sx={{ alignItems: 'center', minWidth: 0, mt: 0.1 }}
-              >
-                {streaming && (
-                  <Box
-                    component="span"
-                    sx={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: '50%',
-                      bgcolor: '#1A73E8',
-                      flexShrink: 0,
-                      animation: 'pulse 1.1s ease-in-out infinite',
-                      '@keyframes pulse': {
-                        '0%, 100%': { opacity: 0.35 },
-                        '50%': { opacity: 1 }
-                      }
-                    }}
-                  />
-                )}
-                <Typography
-                  noWrap
-                  sx={{
-                    fontSize: 10.5,
-                    color: streaming ? '#1967D2' : googleTokens.textSecondary,
-                    fontWeight: streaming ? 600 : 400,
-                    minWidth: 0
-                  }}
-                >
-                  {streaming ? t('run.liveStreaming') : liveLabel}
-                </Typography>
-              </Stack>
-            )}
-          </Stack>
-        </Box>
-        <Handle type="source" position={Position.Right} style={handleStyle} />
-      </>
-    );
-  },
-  (previous, next) =>
+/**
+ * FlowNode 显式比较器（3C 契约）。
+ *
+ * <p>必须显式纳入新增微状态 `liveGate` 与 `pendingApproval`：目标节点状态变化时即时重绘，
+ * 而引用未变的无关兄弟节点直接跳过——这是「节点级渲染隔离」的可断言部分。
+ */
+export function areFlowNodePropsEqual(previous, next) {
+  return (
     previous.data.node === next.data.node &&
     previous.data.selected === next.data.selected &&
     previous.data.hasBreakpoint === next.data.hasBreakpoint &&
@@ -211,8 +57,246 @@ const FlowNode = memo(
     previous.data.onSelect === next.data.onSelect &&
     previous.data.t === next.data.t &&
     previous.data.activity === next.data.activity &&
-    previous.data.streaming === next.data.streaming
-);
+    previous.data.streaming === next.data.streaming &&
+    previous.data.liveGate === next.data.liveGate &&
+    previous.data.pendingApproval === next.data.pendingApproval
+  );
+}
+
+/**
+ * 「跟随执行」解除判据：按事件来源区分用户真实手势与程序化视口移动。
+ *
+ * <p>`@xyflow/system` 的程序化 `fitView` / `setCenter` 触发 move 时 `event` 为 `null`
+ * 或带 `internal: true`；真实用户拖拽/缩放传入非空 DOM 事件，即便发生在程序化移动过程中
+ * 也必须立即解除跟随，绝不因为定时器窗口吞掉用户操作。
+ */
+export function shouldReleaseFollow(event) {
+  return event != null && !event.internal;
+}
+
+/**
+ * 布局缓存键：节点 ID 序列 + 有效边序列 + 尺寸/间距。状态、计时、文本 delta 都不改变拓扑。
+ */
+export function topologyKeyOf(nodes = [], edges = [], width, height, gap) {
+  return [
+    nodes.map(node => node.id).join(','),
+    edges.map(edge => `${edge.fromNodeId}:${edge.toNodeId}`).join(','),
+    width,
+    height,
+    gap
+  ].join('|');
+}
+
+const FlowNode = memo(function FlowNode({ data }) {
+  const {
+    node,
+    selected,
+    compact,
+    onSelect,
+    generatedAt,
+    hasBreakpoint,
+    t,
+    activity,
+    streaming,
+    liveGate,
+    pendingApproval
+  } = data;
+  const running = node.status === 'RUNNING';
+  const duration = nodeDuration(node, generatedAt);
+  const liveLabel = activity?.activityLabel || activity?.activityKind || null;
+  return (
+    <>
+      <Handle type="target" position={Position.Left} style={handleStyle} />
+      <Box
+        role="button"
+        tabIndex={0}
+        aria-label={nodeTitle(node, t('common.unnamedStep'))}
+        aria-pressed={selected}
+        onClick={() => onSelect?.(node.id)}
+        onKeyDown={event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            onSelect?.(node.id);
+          }
+        }}
+        sx={{
+          width: compact ? 150 : 224,
+          minHeight: compact ? 64 : 88,
+          display: 'flex',
+          bgcolor: 'var(--wb-surface)',
+          border: `${selected || running ? '2px' : '1px'} solid ${
+            running
+              ? 'var(--wb-primary)'
+              : selected
+                ? 'var(--wb-text-secondary)'
+                : googleTokens.outline
+          }`,
+          borderRadius: compact ? '12px' : '14px',
+          overflow: 'hidden',
+          cursor: 'pointer',
+          boxShadow: running
+            ? '0 0 0 4px rgba(var(--wb-primary-rgb), 0.1), 0 8px 20px rgba(var(--wb-primary-rgb), 0.16)'
+            : selected
+              ? '0 4px 14px rgba(var(--wb-shadow-rgb), 0.16)'
+              : '0 1px 2px rgba(var(--wb-shadow-rgb), 0.1)',
+          transition: 'border-color .18s ease, box-shadow .18s ease',
+          '&:hover': { borderColor: 'var(--wb-primary)' }
+        }}
+      >
+        <Box
+          sx={{
+            width: 4,
+            flexShrink: 0,
+            bgcolor: toneColor[statusTone(node.status)] || toneColor.neutral
+          }}
+        />
+        <Stack
+          spacing={compact ? 0.55 : 0.9}
+          sx={{
+            flex: 1,
+            minWidth: 0,
+            px: compact ? 1.1 : 1.6,
+            py: compact ? 0.8 : 1.3,
+            justifyContent: 'center'
+          }}
+        >
+          <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', minWidth: 0 }}>
+            <Typography
+              noWrap
+              title={nodeTitle(node)}
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                fontSize: compact ? 12.5 : 14,
+                fontWeight: 600,
+                lineHeight: 1.35,
+                color: googleTokens.text
+              }}
+            >
+              {nodeTitle(node)}
+            </Typography>
+            {hasBreakpoint && (
+              <Box
+                component="span"
+                title={t('run.breakpointTooltip')}
+                sx={{
+                  px: 0.6,
+                  py: 0.1,
+                  borderRadius: 6,
+                  bgcolor: 'var(--wb-error-bg)',
+                  color: 'var(--wb-error-fg)',
+                  fontSize: 10,
+                  fontWeight: 600,
+                  flexShrink: 0
+                }}
+              >
+                {t('run.breakpointBadge')}
+              </Box>
+            )}
+          </Stack>
+          <Stack direction="row" spacing={compact ? 0.6 : 1} sx={{ alignItems: 'center' }}>
+            <StatusChip value={node.status} />
+            {duration != null && (
+              <Typography
+                sx={{ fontSize: compact ? 10.5 : 11.5, color: googleTokens.textSecondary }}
+              >
+                {duration < 1000 ? `${Math.round(duration)}ms` : `${(duration / 1000).toFixed(1)}s`}
+              </Typography>
+            )}
+            {node.attemptCount > 1 && !compact && (
+              <Typography sx={{ fontSize: 11.5, color: googleTokens.textSecondary }}>
+                {t('run.attemptCount', { count: node.attemptCount })}
+              </Typography>
+            )}
+          </Stack>
+          {(liveLabel || streaming) && (
+            // 运行期微状态：内容全部来自服务端 focus 与实时增量帧，不做本地推测。
+            <Stack
+              direction="row"
+              spacing={0.5}
+              data-testid="flow-node-live"
+              sx={{ alignItems: 'center', minWidth: 0, mt: 0.1 }}
+            >
+              {streaming && (
+                <Box
+                  component="span"
+                  sx={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: '50%',
+                    bgcolor: 'var(--wb-primary)',
+                    flexShrink: 0,
+                    animation: 'pulse 1.1s ease-in-out infinite',
+                    '@keyframes pulse': {
+                      '0%, 100%': { opacity: 0.35 },
+                      '50%': { opacity: 1 }
+                    },
+                    '@media (prefers-reduced-motion: reduce)': {
+                      animation: 'none'
+                    }
+                  }}
+                />
+              )}
+              <Typography
+                noWrap
+                sx={{
+                  fontSize: 10.5,
+                  color: streaming ? 'var(--wb-info-fg)' : googleTokens.textSecondary,
+                  fontWeight: streaming ? 600 : 400,
+                  minWidth: 0
+                }}
+              >
+                {streaming ? t('run.liveStreaming') : liveLabel}
+              </Typography>
+            </Stack>
+          )}
+          {(liveGate || pendingApproval) && (
+            // 零额外请求的微状态：单条实时安检提示 + 真实待审批态，绝不为画布全量节点扇出 node-detail。
+            <Stack
+              direction="row"
+              spacing={0.5}
+              data-testid="flow-node-gate-row"
+              sx={{ alignItems: 'center', minWidth: 0, mt: 0.1 }}
+            >
+              {pendingApproval && (
+                <Box
+                  component="span"
+                  data-testid="flow-node-pending"
+                  sx={{
+                    px: 0.5,
+                    borderRadius: 1,
+                    bgcolor: 'var(--wb-warning-bg)',
+                    color: 'var(--wb-warning-fg)',
+                    fontSize: 10,
+                    fontWeight: 600,
+                    flexShrink: 0
+                  }}
+                >
+                  {t('run.pendingApprovalBadge')}
+                </Box>
+              )}
+              {liveGate && (
+                <Typography
+                  noWrap
+                  data-testid={`flow-node-gate-${node.id}`}
+                  title={[liveGate.tool, liveGate.label || liveGate.gate, liveGate.status]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  sx={{ fontSize: 10, color: 'var(--wb-warning-fg)', minWidth: 0 }}
+                >
+                  {[liveGate.tool, liveGate.label || liveGate.gate, liveGate.status]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Typography>
+              )}
+            </Stack>
+          )}
+        </Stack>
+      </Box>
+      <Handle type="source" position={Position.Right} style={handleStyle} />
+    </>
+  );
+}, areFlowNodePropsEqual);
 
 const nodeTypes = { trace: FlowNode };
 const edgeTypes = { handoff: HandoffLabeledEdge };
@@ -256,6 +340,11 @@ function FlowCanvas({
   viewportKey,
   activityByNode,
   streamingNodeId,
+  liveGateByNode,
+  pendingApprovalIds,
+  activeNodeId,
+  pulse,
+  pulses,
   showHandoffCapsule = false,
   onSelectNode,
   onSelectEdge,
@@ -263,12 +352,22 @@ function FlowCanvas({
   onOpenHandoff
 }) {
   const { t, locale } = useI18n();
+  const { resolvedMode } = useThemeMode();
   const theme = useTheme();
   const compact = useMediaQuery(theme.breakpoints.down('lg'));
+  const reducedMotion = usePrefersReducedMotion();
   const width = compact ? 150 : 224;
   const height = compact ? 64 : 88;
   const gap = compact ? 24 : 38;
-  const { fitView } = useReactFlow();
+  const { fitView, setCenter, getZoom } = useReactFlow();
+
+  // 3C 跟随执行：按事件来源识别用户手势；真实拖拽随时立即解除，程序化 fitView/setCenter 传空事件不误解除。
+  const [followActive, setFollowActive] = useState(true);
+  const lastCenteredRef = useRef(null);
+  // 交接脉冲只存「已播完的键集合」，有效边在渲染期直接按当前 runId 与入参同步派生，
+  // 切换 runId 的首次提交即刻隔离旧光点，绝不依赖 useEffect 事后清理。
+  const [expiredPulseKeys, setExpiredPulseKeys] = useState(() => new Set());
+  const pulseExpiryTimersRef = useRef(new Map());
 
   // 回调引用稳定：父组件每次渲染都会传入新的内联函数，直接放进 data 会让 memo 完全失效。
   const handleSelect = useCallback(id => onSelectNode?.(id), [onSelectNode]);
@@ -291,17 +390,111 @@ function FlowCanvas({
     [onOpenHandoff]
   );
 
-  const positions = useMemo(
-    () => layout(nodes, edges, width, height, gap),
+  // 布局层防重排：只有拓扑（节点 ID 序列 + 有效边序列 + 尺寸/间距）变化才重算 Dagre。
+  // 轮询、计时推进、文本 delta 与安检进度都不会改变拓扑，因此 `dagre.layout` 恒为 0 新增。
+  const nodesRef = useRef(nodes);
+  const edgesRef = useRef(edges);
+  nodesRef.current = nodes;
+  edgesRef.current = edges;
+  const topologyKey = useMemo(
+    () => topologyKeyOf(nodes, edges, width, height, gap),
     [nodes, edges, width, height, gap]
+  );
+  const positions = useMemo(
+    () => layout(nodesRef.current, edgesRef.current, width, height, gap),
+    // 依赖刻意收窄到稳定拓扑签名：nodes/edges 通过 ref 读取最新值。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [topologyKey]
   );
   const byId = useMemo(() => new Map(nodes.map(node => [node.id, node])), [nodes]);
 
   useEffect(() => {
     if (!nodes.length) return undefined;
-    const timer = setTimeout(() => fitView({ padding: 0.2, maxZoom: 1, duration: 220 }), 60);
+    const timer = setTimeout(() => {
+      fitView({ padding: 0.2, maxZoom: 1, duration: reducedMotion ? 0 : 220 });
+    }, 60);
     return () => clearTimeout(timer);
-  }, [fitView, nodes.length, runId, viewportKey, compact]);
+  }, [fitView, nodes.length, runId, viewportKey, compact, reducedMotion]);
+
+  // 只在「活跃节点真实切换」或用户手动重开时居中一次；文本增量绝不触发。
+  useEffect(() => {
+    if (!followActive) {
+      lastCenteredRef.current = null;
+      return undefined;
+    }
+    if (!activeNodeId || lastCenteredRef.current === activeNodeId) return undefined;
+    const point = positions.get(activeNodeId);
+    if (!point) return undefined;
+    const zoom = Math.min(1, Math.max(0.5, getZoom()));
+    setCenter(point.x + width / 2, point.y + height / 2, {
+      zoom,
+      duration: reducedMotion ? 0 : 320
+    });
+    lastCenteredRef.current = activeNodeId;
+    return undefined;
+  }, [followActive, activeNodeId, positions, width, height, setCenter, getZoom, reducedMotion]);
+
+  // 汇总当前 runId 有效的交接脉冲（支持批量 pulses 数组与单条 pulse，渲染期同步按 runId 隔离）。
+  const currentRunPulses = useMemo(() => {
+    const raw = Array.isArray(pulses) ? pulses : pulse?.edgeId ? [pulse] : [];
+    return raw
+      .filter(item => item?.edgeId && (item.runId == null || item.runId === runId))
+      .map(item => ({
+        edgeId: item.edgeId,
+        key: `${runId ?? ''}:${item.edgeId}:${item.runSeq ?? ''}`
+      }));
+  }, [pulses, pulse, runId]);
+
+  // 渲染期直接算出当前仍在播放的边集合：切换 runId 的首次提交绝不携带旧运行的 pulseEdgeId。
+  const activePulseEdgeIds = useMemo(() => {
+    const set = new Set();
+    for (const item of currentRunPulses) {
+      if (!expiredPulseKeys.has(item.key)) set.add(item.edgeId);
+    }
+    return set;
+  }, [currentRunPulses, expiredPulseKeys]);
+
+  // 每条交接光点独立定时 750ms 后过期，播完自动清除；不连续闪烁。
+  useEffect(() => {
+    const timers = pulseExpiryTimersRef.current;
+    for (const item of currentRunPulses) {
+      if (expiredPulseKeys.has(item.key) || timers.has(item.key)) continue;
+      const timer = setTimeout(() => {
+        timers.delete(item.key);
+        setExpiredPulseKeys(previous => {
+          if (previous.has(item.key)) return previous;
+          const next = new Set(previous);
+          next.add(item.key);
+          return next;
+        });
+      }, 750);
+      timers.set(item.key, timer);
+    }
+  }, [currentRunPulses, expiredPulseKeys]);
+
+  // 切换 runId 或卸载时清理全部过期计时器与过期键集合。
+  useEffect(() => {
+    const timers = pulseExpiryTimersRef.current;
+    setExpiredPulseKeys(new Set());
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, [runId]);
+
+  const handleMoveStart = useCallback(event => {
+    // 真实用户手势传入非空 DOM 事件，随时立即解除跟随；程序化 move 传入 null，绝不误解除。
+    if (shouldReleaseFollow(event)) setFollowActive(false);
+  }, []);
+
+  const toggleFollow = useCallback(() => {
+    setFollowActive(previous => {
+      const next = !previous;
+      // 重新开启时允许立即对当前活跃节点居中一次。
+      if (next) lastCenteredRef.current = null;
+      return next;
+    });
+  }, []);
 
   const graphNodes = useMemo(
     () =>
@@ -317,10 +510,16 @@ function FlowCanvas({
           hasBreakpoint: Boolean(breakpoints?.has(node.id)),
           compact,
           onSelect: handleSelect,
-          generatedAt,
+          // 仅运行中且未结束的节点依赖快照生成时间计算实时耗时；已完成/待执行兄弟固定传 null，
+          // 防止每次 executionView 刷新伴随 generatedAt 递增击穿无关兄弟节点的 React.memo。
+          generatedAt:
+            node.status === 'RUNNING' && node.startedAt && !node.finishedAt ? generatedAt : null,
           t,
           activity: activityByNode?.get(node.id) ?? null,
-          streaming: streamingNodeId === node.id
+          streaming: streamingNodeId === node.id,
+          // 3C 微状态：单条实时安检提示 + 真实待审批态，均不新增任何请求。
+          liveGate: liveGateByNode?.get(node.id) ?? null,
+          pendingApproval: Boolean(pendingApprovalIds?.has(node.id))
         }
       })),
     [
@@ -333,7 +532,9 @@ function FlowCanvas({
       generatedAt,
       t,
       activityByNode,
-      streamingNodeId
+      streamingNodeId,
+      liveGateByNode,
+      pendingApprovalIds
     ]
   );
 
@@ -351,12 +552,12 @@ function FlowCanvas({
           focusIds?.has(edge.fromNodeId) ||
           focusIds?.has(edge.toNodeId);
         const stroke = selectedEdge
-          ? '#1967D2'
+          ? 'var(--wb-info-fg)'
           : highlighted
             ? googleTokens.primary
             : hasFocus
-              ? '#9DB3C8'
-              : '#B6C2D2';
+              ? 'var(--wb-edge-muted)'
+              : 'var(--wb-node-border)';
         const fromLabel = nodeTitle(byId.get(edge.fromNodeId), edge.fromNodeId, locale);
         const toLabel = nodeTitle(byId.get(edge.toNodeId), edge.toNodeId, locale);
         return {
@@ -376,7 +577,8 @@ function FlowCanvas({
             fromLabel,
             toLabel,
             showHandoffCapsule,
-            onOpenHandoff: handleCapsuleOpen
+            onOpenHandoff: handleCapsuleOpen,
+            pulseActive: activePulseEdgeIds.has(id)
           },
           ariaLabel: t('run.flowDependency')
         };
@@ -396,11 +598,11 @@ function FlowCanvas({
           type: 'default',
           interactionWidth: 20,
           label,
-          labelStyle: { fill: '#B06000', fontSize: 10.5, fontWeight: 600 },
-          labelBgStyle: { fill: '#FEF7E0', fillOpacity: 0.95 },
+          labelStyle: { fill: 'var(--wb-warning-fg)', fontSize: 10.5, fontWeight: 600 },
+          labelBgStyle: { fill: 'var(--wb-warning-bg)', fillOpacity: 0.95 },
           labelBgPadding: [4, 2],
           labelBgBorderRadius: 4,
-          style: { stroke: '#B06000', strokeWidth: 1.5, strokeDasharray: '6 4' },
+          style: { stroke: 'var(--wb-warning-fg)', strokeWidth: 1.5, strokeDasharray: '6 4' },
           data: { revisionEdge: edge },
           ariaLabel: label
         };
@@ -417,7 +619,8 @@ function FlowCanvas({
     t,
     locale,
     showHandoffCapsule,
-    handleCapsuleOpen
+    handleCapsuleOpen,
+    activePulseEdgeIds
   ]);
 
   return (
@@ -432,6 +635,8 @@ function FlowCanvas({
     >
       <ReactFlow
         key={runId || 'draft'}
+        forceColorMode={resolvedMode}
+        style={{ '--xy-background-color': 'transparent' }}
         nodes={graphNodes}
         edges={graphEdges}
         nodeTypes={nodeTypes}
@@ -454,9 +659,55 @@ function FlowCanvas({
         fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
         minZoom={0.25}
         maxZoom={1.6}
+        onMoveStart={handleMoveStart}
       >
-        <Background color="#D5DBE3" gap={20} size={1.2} />
+        <Background color="var(--wb-grid-dot)" gap={20} size={1.2} />
       </ReactFlow>
+      {/*
+        「跟随执行」开关：解除后永不置灰，可随时一键重开。只有用户真实拖拽/缩放
+        （onMoveStart 的 event 非空）才自动解除，程序化 fitView / setCenter 绝不误判。
+      */}
+      <Box
+        component="button"
+        type="button"
+        data-testid="flow-follow-toggle"
+        aria-pressed={followActive}
+        aria-label={t('run.followToggle')}
+        title={t('run.followHint')}
+        onClick={toggleFollow}
+        sx={{
+          position: 'absolute',
+          bottom: 10,
+          left: 10,
+          zIndex: 5,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 0.5,
+          px: 1,
+          py: 0.35,
+          borderRadius: 1.5,
+          border: '1px solid',
+          borderColor: followActive ? 'var(--wb-primary)' : 'divider',
+          bgcolor: 'var(--wb-overlay-bg)',
+          color: followActive ? 'var(--wb-info-fg)' : 'text.secondary',
+          fontSize: 11.5,
+          fontWeight: 500,
+          cursor: 'pointer',
+          font: 'inherit'
+        }}
+      >
+        <Box
+          component="span"
+          aria-hidden
+          sx={{
+            width: 6,
+            height: 6,
+            borderRadius: '50%',
+            bgcolor: followActive ? 'var(--wb-primary)' : 'var(--wb-text-disabled)'
+          }}
+        />
+        {t('run.followToggle')}
+      </Box>
       <Box
         role="note"
         sx={{
@@ -468,7 +719,7 @@ function FlowCanvas({
           borderRadius: 1,
           border: '1px solid',
           borderColor: 'divider',
-          bgcolor: 'rgba(255,255,255,0.88)',
+          bgcolor: 'var(--wb-overlay-bg)',
           color: 'text.secondary',
           fontSize: 11.5,
           pointerEvents: 'none'

@@ -41,7 +41,10 @@ body {
  */
 @media (prefers-reduced-motion: reduce) {
   [data-sonner-toast],
-  [data-sonner-toast] > * {
+  [data-sonner-toast] > *,
+  [data-testid='flow-node-live'] span,
+  [data-testid='swimlane-live'] span,
+  [data-testid='swimlane-live-content']::after {
     transition: none !important;
     animation: none !important;
   }

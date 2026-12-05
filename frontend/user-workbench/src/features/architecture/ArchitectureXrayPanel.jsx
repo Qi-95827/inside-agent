@@ -46,10 +46,10 @@ function ModuleCard({ module, t, onOpen }) {
       sx={{
         border: '1px solid',
         borderColor: active ? googleTokens.primary : 'divider',
-        borderLeft: `4px solid ${active ? googleTokens.primary : '#DADCE0'}`,
+        borderLeft: `4px solid ${active ? googleTokens.primary : 'var(--wb-outline-strong)'}`,
         borderRadius: 2,
         p: 1.25,
-        bgcolor: active ? '#F3F8FF' : '#FFFFFF',
+        bgcolor: active ? 'var(--wb-primary-tint)' : 'var(--wb-surface)',
         flex: '1 1 240px',
         minWidth: 240
       }}

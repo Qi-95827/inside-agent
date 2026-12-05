@@ -132,8 +132,8 @@ function FileRow({
           width: 34,
           height: 34,
           borderRadius: 2,
-          bgcolor: '#F1F3F4',
-          color: '#5F6368',
+          bgcolor: 'var(--wb-neutral-bg)',
+          color: 'var(--wb-text-secondary)',
           display: 'grid',
           placeItems: 'center',
           flexShrink: 0
@@ -162,8 +162,8 @@ function FileRow({
         icon={<TaskAltRounded sx={{ fontSize: '14px !important' }} />}
         label={file.currentMatches === false ? t('outputs.changed') : t('outputs.verified')}
         sx={{
-          bgcolor: file.currentMatches === false ? '#FEF7E0' : '#E6F4EA',
-          color: file.currentMatches === false ? '#B06000' : '#137333'
+          bgcolor: file.currentMatches === false ? 'var(--wb-warning-bg)' : 'var(--wb-success-bg)',
+          color: file.currentMatches === false ? 'var(--wb-warning-fg)' : 'var(--wb-success-fg)'
         }}
       />
 
@@ -239,8 +239,8 @@ export default function RunOutputsPanel({
       <Stack spacing={2} sx={{ maxWidth: 1180, mx: 'auto', px: { xs: 2, sm: 3 }, py: 2.5 }}>
         <Box
           sx={{
-            bgcolor: '#F6F9FF',
-            border: '1px solid #D2E3FC',
+            bgcolor: 'var(--wb-primary-tint)',
+            border: '1px solid var(--wb-primary-border-soft)',
             borderRadius: 4,
             p: { xs: 2, sm: 2.5 }
           }}
@@ -264,19 +264,19 @@ export default function RunOutputsPanel({
               <Chip
                 size="small"
                 label={t('outputs.fileCount', { count: files.length })}
-                sx={{ bgcolor: '#FFFFFF' }}
+                sx={{ bgcolor: 'var(--wb-surface)' }}
               />
               <Chip
                 size="small"
                 label={t('outputs.checkCounts', { passed, failed })}
-                sx={{ bgcolor: '#FFFFFF' }}
+                sx={{ bgcolor: 'var(--wb-surface)' }}
               />
 
               {unverified.length > 0 && (
                 <Chip
                   size="small"
                   label={t('outputs.unverifiedCount', { count: unverified.length })}
-                  sx={{ bgcolor: '#FEF7E0', color: '#B06000' }}
+                  sx={{ bgcolor: 'var(--wb-warning-bg)', color: 'var(--wb-warning-fg)' }}
                 />
               )}
             </Stack>
@@ -332,7 +332,7 @@ export default function RunOutputsPanel({
         >
           <Box
             sx={{
-              bgcolor: '#FFFFFF',
+              bgcolor: 'var(--wb-surface)',
               border: `1px solid ${googleTokens.outline}`,
               borderRadius: 4,
               p: { xs: 2, sm: 2.5 }
@@ -431,7 +431,7 @@ export default function RunOutputsPanel({
           <Stack spacing={2}>
             <Box
               sx={{
-                bgcolor: '#FFFFFF',
+                bgcolor: 'var(--wb-surface)',
                 border: `1px solid ${googleTokens.outline}`,
                 borderRadius: 4,
                 p: { xs: 2, sm: 2.5 }
@@ -466,16 +466,16 @@ export default function RunOutputsPanel({
                         sx={{
                           bgcolor:
                             check.status === 'PASSED'
-                              ? '#E6F4EA'
+                              ? 'var(--wb-success-bg)'
                               : check.evidenceCurrent === false
-                                ? '#FEF7E0'
-                                : '#FCE8E6',
+                                ? 'var(--wb-warning-bg)'
+                                : 'var(--wb-error-bg)',
                           color:
                             check.status === 'PASSED'
-                              ? '#137333'
+                              ? 'var(--wb-success-fg)'
                               : check.evidenceCurrent === false
-                                ? '#B06000'
-                                : '#C5221F'
+                                ? 'var(--wb-warning-fg)'
+                                : 'var(--wb-error-fg)'
                         }}
                       />
                     </Stack>
@@ -497,7 +497,7 @@ export default function RunOutputsPanel({
             {handoffNodes.length > 0 && (
               <Box
                 sx={{
-                  bgcolor: '#FFFFFF',
+                  bgcolor: 'var(--wb-surface)',
                   border: `1px solid ${googleTokens.outline}`,
                   borderRadius: 4,
                   p: { xs: 2, sm: 2.5 }
@@ -525,7 +525,7 @@ export default function RunOutputsPanel({
 
             <Box
               sx={{
-                bgcolor: '#FFFFFF',
+                bgcolor: 'var(--wb-surface)',
                 border: `1px solid ${googleTokens.outline}`,
                 borderRadius: 4,
                 p: { xs: 2, sm: 2.5 }

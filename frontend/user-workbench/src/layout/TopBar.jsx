@@ -17,6 +17,7 @@ import MenuRounded from '@mui/icons-material/MenuRounded';
 import HelpOutlineRounded from '@mui/icons-material/HelpOutlineRounded';
 import NotificationsNoneRounded from '@mui/icons-material/NotificationsNoneRounded';
 import SearchRounded from '@mui/icons-material/SearchRounded';
+import { Monitor, Moon, Sun } from 'lucide-react';
 import LogoutRounded from '@mui/icons-material/LogoutRounded';
 import SettingsOutlined from '@mui/icons-material/SettingsOutlined';
 import FactCheckOutlined from '@mui/icons-material/FactCheckOutlined';
@@ -27,8 +28,10 @@ import StatusChip from '../components/StatusChip';
 import { useAuth } from '../features/auth/AuthGate';
 import { useChrome } from './pageChrome';
 import { googleTokens } from '../theme/googleTheme';
+import { useThemeMode } from '../theme/ThemeModeProvider';
 import { useI18n } from '../i18n/I18nProvider';
 import { tasksApi } from '../api/tasks';
+import { inboxApi } from '../api/inbox';
 import useDocumentVisible from '../hooks/useDocumentVisible';
 import { splitAttentionTasks } from './attentionTasks';
 import { timeAgo } from '../utils/format';
@@ -95,7 +98,7 @@ function Breadcrumb({ trail }) {
           sx={{ minWidth: 0, alignItems: 'center' }}
         >
           {index > 0 && (
-            <Box component="span" sx={{ mx: 1, color: '#BDC1C6', fontSize: 12 }}>
+            <Box component="span" sx={{ mx: 1, color: 'var(--wb-text-disabled)', fontSize: 12 }}>
               /
             </Box>
           )}
@@ -104,7 +107,7 @@ function Breadcrumb({ trail }) {
             sx={{
               fontSize: 12.5,
               fontWeight: index === trail.length - 1 ? 500 : 400,
-              color: index === trail.length - 1 ? '#1F1F1F' : googleTokens.textSecondary,
+              color: index === trail.length - 1 ? 'var(--wb-text)' : googleTokens.textSecondary,
               fontFamily: item.mono ? googleTokens.mono : 'inherit',
               letterSpacing: item.mono ? '-0.02em' : 0
             }}
@@ -156,6 +159,7 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
   const { user, logout, loggingOut } = useAuth();
   const { page } = useChrome();
   const { t, locale, toggleLocale, isEnglish } = useI18n();
+  const { mode, cycleMode } = useThemeMode();
   const [userAnchor, setUserAnchor] = useState(null);
   const [notifyAnchor, setNotifyAnchor] = useState(null);
   const visible = useDocumentVisible();
@@ -171,6 +175,38 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
   });
   const attentionGroups = attention.data ?? EMPTY_ATTENTION;
   const attentionCount = attentionGroups.totalCount;
+
+  /*
+    3D 跨运行「待我确认」：独立查询键 ['inbox']（受 AuthGate 换号清空非 auth 缓存保护）。
+    失败时 data 为 undefined，按 0 处理并静默降级为纯任务清单，不制造假告警、不阻塞菜单。
+  */
+  const inboxQuery = useQuery({
+    queryKey: ['inbox'],
+    queryFn: () => inboxApi.get(),
+    enabled: Boolean(user),
+    refetchInterval: visible ? NOTIFICATION_POLL_MS : false,
+    retry: 0
+  });
+  // 刷新进入错误态时停止展示 React Query 保留的旧收件箱缓存，静默降级为纯任务清单。
+  const inbox = inboxQuery.isError ? null : inboxQuery.data;
+  const inboxTotal = inbox?.totalCount ?? 0;
+  const inboxItems = inbox?.items ?? [];
+  // 红点口径：两区任一非空即亮；计数分项展示，绝不跨粒度相加。
+  const hasNotifications = inboxTotal > 0 || attentionCount > 0;
+
+  const openInboxItem = item => {
+    setNotifyAnchor(null);
+    navigate(item.targetRoute);
+  };
+
+  const inboxTypeLabel = item =>
+    t(
+      item.itemType === 'TOOL_APPROVAL'
+        ? 'topbar.inbox.type.TOOL_APPROVAL'
+        : item.itemType === 'SUPPLEMENT'
+          ? 'topbar.inbox.type.SUPPLEMENT'
+          : 'topbar.inbox.type.GIT_DELIVERY'
+    );
 
   const trail = page?.trail?.length ? page.trail : fallbackTrail(location.pathname, t);
   const initial = (user?.displayName || user?.username || 'A').slice(0, 1).toUpperCase();
@@ -190,7 +226,7 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
         alignItems: 'center',
         gap: 1.5,
         px: { xs: 1.5, sm: 2.5 },
-        bgcolor: '#FFFFFF',
+        bgcolor: 'var(--wb-surface)',
         borderBottom: `1px solid ${googleTokens.outline}`
       }}
     >
@@ -220,7 +256,7 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
               height: 32,
               px: 1.25,
               gap: 0.75,
-              borderRadius: 9999,
+              borderRadius: 8,
               border: `1px solid ${googleTokens.outline}`,
               color: 'text.secondary',
               display: { xs: 'none', sm: 'inline-flex' },
@@ -258,11 +294,11 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
             sx={{
               height: 32,
               px: 1.5,
-              borderRadius: 9999,
+              borderRadius: 8,
               border: `1px solid ${googleTokens.outlineStrong}`,
               display: { xs: 'none', sm: 'inline-flex' },
               alignItems: 'center',
-              color: '#3C4043',
+              color: 'var(--wb-text-secondary)',
               fontSize: 12.5,
               whiteSpace: 'nowrap',
               maxWidth: 190,
@@ -275,6 +311,40 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
         </Tooltip>
       )}
 
+      {/*
+        三态外观切换（浅色 / 深色 / 跟随系统）：单键循环，图标与文案同步当前模式，
+        无障碍名称描述“切换外观”，不做只换图标不换状态的假控件。
+      */}
+      <Tooltip title={t('topbar.themeCycle', { mode: t(`appearance.${mode}`) })}>
+        <ButtonBase
+          onClick={cycleMode}
+          aria-label={t('topbar.appearance')}
+          data-testid="topbar-theme-toggle"
+          sx={{
+            height: 30,
+            minWidth: 30,
+            px: 0.9,
+            gap: 0.5,
+            borderRadius: 2,
+            border: `1px solid ${googleTokens.outlineStrong}`,
+            color: 'var(--wb-text-secondary)',
+            fontSize: 12,
+            fontWeight: 500
+          }}
+        >
+          {mode === 'dark' ? (
+            <Moon size={16} aria-hidden />
+          ) : mode === 'light' ? (
+            <Sun size={16} aria-hidden />
+          ) : (
+            <Monitor size={16} aria-hidden />
+          )}
+          <Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>
+            {t(`appearance.${mode}`)}
+          </Box>
+        </ButtonBase>
+      </Tooltip>
+
       <Tooltip title={t('topbar.help')}>
         <IconButton size="small" onClick={() => navigate('/docs')} aria-label={t('topbar.help')}>
           <HelpOutlineRounded fontSize="small" />
@@ -282,9 +352,11 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
       </Tooltip>
       <Tooltip
         title={
-          attentionCount > 0
-            ? t('topbar.notificationsPending', { count: attentionCount })
-            : t('topbar.notifications')
+          inboxTotal > 0
+            ? t('topbar.notificationsInbox', { inbox: inboxTotal, attention: attentionCount })
+            : attentionCount > 0
+              ? t('topbar.notificationsPending', { count: attentionCount })
+              : t('topbar.notifications')
         }
       >
         <IconButton
@@ -296,7 +368,7 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
             variant="dot"
             color="error"
             overlap="circular"
-            invisible={attentionCount === 0}
+            invisible={!hasNotifications}
             data-testid="topbar-notification-badge"
           >
             <NotificationsNoneRounded fontSize="small" />
@@ -312,7 +384,9 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
       >
         <Box sx={{ px: 2, py: 1.2 }}>
           <Typography sx={{ fontSize: 13, fontWeight: 600 }}>
-            {t('topbar.attention.title')}
+            {inboxTotal > 0
+              ? t('topbar.inbox.summary', { inbox: inboxTotal, attention: attentionCount })
+              : t('topbar.attention.title')}
           </Typography>
           <Typography variant="caption" color="text.secondary">
             {attentionCount > 0
@@ -321,6 +395,64 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
           </Typography>
         </Box>
         <Divider />
+        {/*
+          区块 1 ·「待我确认」（跨运行审批/补充/Git 交付，来自 GET /api/inbox）；
+          区块 2 ·「需关注的任务」（既有 7 态任务分类）。两区计数分项展示，绝不跨粒度相加。
+        */}
+        {inboxTotal > 0 && (
+          <>
+            <AttentionGroupLabel label={t('topbar.inbox.title')} />
+            <List dense disablePadding>
+              {inboxItems.map(item => (
+                <MenuItem
+                  key={`inbox-${item.itemType}-${item.id}`}
+                  data-testid={`inbox-item-${item.id}`}
+                  onClick={() => openInboxItem(item)}
+                  sx={{ display: 'block', py: 0.9 }}
+                >
+                  <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', minWidth: 0 }}>
+                    <Typography noWrap sx={{ fontSize: 12.5, fontWeight: 600, minWidth: 0 }}>
+                      {inboxTypeLabel(item)}
+                    </Typography>
+                    {item.riskLevel && (
+                      <Box
+                        component="span"
+                        sx={{
+                          px: 0.5,
+                          borderRadius: 1,
+                          bgcolor:
+                            item.riskLevel === 'HIGH'
+                              ? 'var(--wb-error-bg)'
+                              : 'var(--wb-warning-bg)',
+                          color:
+                            item.riskLevel === 'HIGH'
+                              ? 'var(--wb-error-fg)'
+                              : 'var(--wb-warning-fg)',
+                          fontSize: 10,
+                          fontWeight: 600,
+                          flexShrink: 0
+                        }}
+                      >
+                        {t(
+                          item.riskLevel === 'HIGH'
+                            ? 'topbar.inbox.risk.HIGH'
+                            : 'topbar.inbox.risk.MEDIUM'
+                        )}
+                      </Box>
+                    )}
+                  </Stack>
+                  <Typography noWrap variant="caption" color="text.secondary">
+                    {item.titleSummary}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                    {item.createdAt ? timeAgo(item.createdAt, locale) : '—'}
+                  </Typography>
+                </MenuItem>
+              ))}
+            </List>
+            <Divider />
+          </>
+        )}
         {attentionGroups.truncated && (
           <Box sx={{ px: 2, pt: 1 }}>
             <Typography variant="caption" color="text.secondary">
@@ -387,9 +519,9 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
           sx={{
             height: 30,
             px: 1,
-            borderRadius: 9999,
+            borderRadius: 8,
             border: `1px solid ${googleTokens.outlineStrong}`,
-            color: '#3C4043',
+            color: 'var(--wb-text-secondary)',
             fontSize: 12,
             fontWeight: 500,
             gap: 0.4
@@ -409,11 +541,11 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
           sx={{
             width: 30,
             height: 30,
-            bgcolor: '#E8F0FE',
-            color: '#1967D2',
+            bgcolor: 'var(--wb-primary-softer)',
+            color: 'var(--wb-info-fg)',
             fontSize: 13,
             fontWeight: 600,
-            border: '1px solid #D2E3FC'
+            border: '1px solid var(--wb-primary-border-soft)'
           }}
         >
           {initial}

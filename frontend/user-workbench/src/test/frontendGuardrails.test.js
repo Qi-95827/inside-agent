@@ -40,9 +40,40 @@ const BASELINE_SCAN_SCOPE = {
   ]
 };
 
-/** 硬编码十六进制色值匹配式：固定 6 位 + 词边界（3 位简写与 8 位带透明度不在本守卫范围）。 */
-const COLOR_PATTERN_SOURCE = '#[0-9A-Fa-f]{6}\\b';
+/**
+ * 硬编码十六进制色值匹配式（V9 Phase 3A 收紧）。
+ *
+ * <p>同时拦截 **3 位、6 位、8 位** 十六进制色值，并用负向后视排除标识符/路由片段
+ * （`#/runs` 这类 HashRouter 路由因为 `#` 后不是十六进制字符，天然不会命中）。
+ */
+const COLOR_PATTERN_SOURCE =
+  '(?<![A-Za-z0-9_-])#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})\\b';
 const COLOR_PATTERN = new RegExp(COLOR_PATTERN_SOURCE, 'g');
+
+/**
+ * 静态浅底防反弹规则（V9 Phase 3A 新增，闭环 HLD 的 Minor 1）。
+ *
+ * <p>暗色模式最刺眼的问题不是十六进制色值，而是写死的近白 `rgba(255,255,255,...)` /
+ * `rgba(232,240,254,...)` 半透明蒙层：它们在浅色下几乎不可见，切暗色后立刻变成一块雾白。
+ * 因此这里按「RGB 三通道均 ≥ 224 且不含主题变量」判定静态浅底，命中即拦截。
+ * 合法写法：`rgba(var(--wb-shadow-rgb), .16)`、`color-mix(in srgb, var(--wb-surface) 55%, transparent)`、
+ * `transparent` 与任何深色半透明（阴影、遮罩）。
+ */
+const RGBA_PATTERN = /\brgba?\(([^)]*)\)/gi;
+const LIGHT_BACKGROUND_CHANNEL_FLOOR = 224;
+
+/** 解析单个 RGB 通道：兼容 0–255 数值与 CSS Color 4 百分比写法（`100%` → `255`）。 */
+function parseRgbChannel(token) {
+  const trimmed = String(token ?? '').trim();
+  if (!trimmed) return Number.NaN;
+  if (trimmed.endsWith('%')) {
+    const percent = Number.parseFloat(trimmed.slice(0, -1));
+    return Number.isFinite(percent) ? (percent / 100) * 255 : Number.NaN;
+  }
+  return Number.parseFloat(trimmed);
+}
+
+/** 半透明色 RGB 通道下限：仅用于识别“近白蒙层”，不参与任何业务判定。 */
 
 /** 危险 HTML 入口规则：任意一条命中都必须让守卫失败。 */
 const DANGEROUS_HTML_RULES = [
@@ -175,6 +206,36 @@ function collectColorHits(relPath, source) {
     lines[fingerprint] = (lines[fingerprint] ?? 0) + 1;
   }
   return { file, count, lines };
+}
+
+/**
+ * 采集单个文件里写死的近白半透明底色（暗色模式白块来源）。
+ *
+ * <p>只在「不含 `var(` / `color-mix(`」的前提下判定：主题变量写法永远合法，
+ * 因为它会随 `[data-wb-theme]` 解析成深浅两套真实色值。
+ */
+function collectLightBackgroundHits(relPath, source) {
+  const file = normalizeRelPath(relPath);
+  const hits = [];
+  source.split(/\r?\n/).forEach((line, index) => {
+    for (const match of line.matchAll(RGBA_PATTERN)) {
+      const body = match[1];
+      if (/var\(|color-mix\(/i.test(body)) continue;
+      // 兼容逗号分隔（rgba(255, 255, 255, 0.9)）与 CSS Color 4 空格/斜杠写法（rgb(255 255 255 / 90%)）。
+      const rgbPart = body.split('/')[0] ?? '';
+      const tokens = rgbPart
+        .trim()
+        .split(/[\s,]+/)
+        .filter(Boolean);
+      if (tokens.length < 3) continue;
+      const channels = tokens.slice(0, 3).map(parseRgbChannel);
+      if (channels.some(value => !Number.isFinite(value))) continue;
+      if (channels.every(value => value >= LIGHT_BACKGROUND_CHANNEL_FLOOR)) {
+        hits.push({ file, line: index + 1, value: match[0] });
+      }
+    }
+  });
+  return hits;
 }
 
 /**
@@ -336,6 +397,26 @@ describe('V9 Phase 0 前端静态防退化守卫', () => {
       const currentTotal = currentHits.reduce((total, hit) => total + hit.count, 0);
       expect(currentTotal, '硬编码色值总量必须只减不增。').toBeLessThanOrEqual(baseline.totalCount);
     });
+
+    it('基线已收紧到零：任何新增硬编码色值都会立刻失败', () => {
+      const baseline = readColorBaseline();
+      expect(baseline.totalCount).toBe(0);
+      expect(baseline.fileCount).toBe(0);
+      expect(Object.keys(baseline.files)).toEqual([]);
+    });
+  });
+
+  describe('静态浅底 rgba 白块：零容忍（暗色模式白块防反弹）', () => {
+    it('生产源码中不存在写死的近白半透明底色', () => {
+      const files = listColorScannedFiles();
+      const hits = files.flatMap(file =>
+        collectLightBackgroundHits(toRelPath(file), readUtf8(file))
+      );
+      expect(
+        hits,
+        `发现写死的近白半透明底色（切暗色会变成白块，必须改为 var(--wb-*) 或 color-mix）：\n${formatHits(hits)}`
+      ).toEqual([]);
+    });
   });
 
   describe('守卫纯函数正反自测（防止守卫空转）', () => {
@@ -419,6 +500,51 @@ describe('V9 Phase 0 前端静态防退化守卫', () => {
       expect(
         scanCdnUrls('src/api/client.ts', "const base = 'https://api.deepseek.com/v1';")
       ).toEqual([]);
+    });
+
+    it('拦截 3 / 6 / 8 位十六进制色值，放行 HashRouter 的 #/ 路由', () => {
+      expect(collectColorHits('src/x/A.jsx', "const a = '#fff';").count).toBe(1);
+      expect(collectColorHits('src/x/A.jsx', "const b = '#1A73E8';").count).toBe(1);
+      expect(collectColorHits('src/x/A.jsx', "const c = '#1A73E880';").count).toBe(1);
+      expect(collectColorHits('src/x/A.jsx', 'const d = "#ABCDEF";').count).toBe(1);
+      // HashRouter 路由、标识符与普通文本不得误报。
+      expect(collectColorHits('src/x/A.jsx', "navigate('#/runs');").count).toBe(0);
+      expect(collectColorHits('src/x/A.jsx', 'const hash = sha256Hex;').count).toBe(0);
+      expect(collectColorHits('src/x/A.jsx', 'const id = issueNo123;').count).toBe(0);
+    });
+
+    it('拦截写死的近白半透明底色（含大小写、空格分隔与百分比通道），放行主题变量与 color-mix', () => {
+      const blocked = [
+        "sx={{ bgcolor: 'rgba(255, 255, 255, 0.88)' }}",
+        "border: '1px solid rgba(232,240,254,.94)'",
+        "background: 'rgba(243, 232, 253, 0.18)'",
+        "background: 'rgba(230, 244, 234, 0.2)'",
+        "background: 'rgba(254, 247, 224, 0.28)'",
+        "background: 'rgb(255, 255, 255)'",
+        "background: 'RGB(255, 255, 255)'",
+        "background: 'RGBA(240, 244, 248, 0.9)'",
+        "background: 'rgb(255 255 255 / 90%)'",
+        "background: 'rgba(100% 100% 100% / 0.85)'",
+        "background: 'rgb(92%, 95%, 100%)'"
+      ];
+      for (const line of blocked) {
+        expect(collectLightBackgroundHits('src/x/A.jsx', line).length, `应拦截：${line}`).toBe(1);
+      }
+
+      const allowed = [
+        "boxShadow: '0 1px 3px rgba(var(--wb-shadow-rgb), 0.16)'",
+        "background: 'rgb(var(--wb-surface-rgb) / 90%)'",
+        "background: 'color-mix(in srgb, var(--wb-surface) 55%, transparent)'",
+        "background: 'rgba(25, 103, 210, 0.45)'",
+        "background: 'rgb(25 103 210 / 45%)'",
+        "background: 'rgb(10% 20% 30% / 80%)'",
+        "background: 'rgba(0, 0, 0, 0.56)'",
+        "background: 'transparent'",
+        "background: 'var(--wb-overlay-bg)'"
+      ];
+      for (const line of allowed) {
+        expect(collectLightBackgroundHits('src/x/A.jsx', line), `应放行：${line}`).toEqual([]);
+      }
     });
 
     it('拦截未登记新文件中的硬编码色值', () => {

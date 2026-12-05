@@ -13,34 +13,34 @@ const SUB_TOPIC_IDS = new Set(ARCHITECTURE_SUB_TOPICS.map(item => item.id));
 
 const TONES = {
   blue: {
-    accent: '#1A73E8',
-    soft: '#E8F0FE',
-    border: '#AECBFA',
-    text: '#174EA6'
+    accent: 'var(--wb-primary)',
+    soft: 'var(--wb-primary-softer)',
+    border: 'var(--wb-primary-border)',
+    text: 'var(--wb-primary-deep)'
   },
   green: {
-    accent: '#1E8E3E',
-    soft: '#E6F4EA',
-    border: '#A8DAB5',
-    text: '#137333'
+    accent: 'var(--wb-success-accent)',
+    soft: 'var(--wb-success-bg)',
+    border: 'var(--wb-success-border)',
+    text: 'var(--wb-success-fg)'
   },
   amber: {
-    accent: '#E37400',
-    soft: '#FEF7E0',
-    border: '#FDE293',
-    text: '#B06000'
+    accent: 'var(--wb-warning-deep)',
+    soft: 'var(--wb-warning-bg)',
+    border: 'var(--wb-warning-border)',
+    text: 'var(--wb-warning-fg)'
   },
   purple: {
-    accent: '#8430CE',
-    soft: '#F3E8FD',
-    border: '#D7AEFB',
-    text: '#681DA8'
+    accent: 'var(--wb-purple-accent)',
+    soft: 'var(--wb-purple-bg)',
+    border: 'var(--wb-purple-border)',
+    text: 'var(--wb-purple-fg)'
   },
   red: {
-    accent: '#D93025',
-    soft: '#FCE8E6',
-    border: '#F6AEA9',
-    text: '#A50E0E'
+    accent: 'var(--wb-error-accent)',
+    soft: 'var(--wb-error-bg)',
+    border: 'var(--wb-error-border)',
+    text: 'var(--wb-error-deep)'
   }
 };
 
@@ -48,13 +48,25 @@ function DiagramDefs({ idPrefix }) {
   return (
     <defs>
       <pattern id={`${idPrefix}-grid`} width="20" height="20" patternUnits="userSpaceOnUse">
-        <circle cx="2" cy="2" r="1" fill="#DCE3EC" />
+        <circle cx="2" cy="2" r="1" fill="var(--wb-grid-dot)" />
       </pattern>
       <filter id={`${idPrefix}-shadow`} x="-8%" y="-10%" width="116%" height="128%">
-        <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor="#1F2937" floodOpacity="0.06" />
+        <feDropShadow
+          dx="0"
+          dy="2"
+          stdDeviation="3"
+          floodColor="var(--wb-diagram-shadow)"
+          floodOpacity="0.06"
+        />
       </filter>
       <filter id={`${idPrefix}-glow`} x="-10%" y="-14%" width="120%" height="136%">
-        <feDropShadow dx="0" dy="3" stdDeviation="5" floodColor="#1A73E8" floodOpacity="0.18" />
+        <feDropShadow
+          dx="0"
+          dy="3"
+          stdDeviation="5"
+          floodColor="var(--wb-primary)"
+          floodOpacity="0.18"
+        />
       </filter>
       <marker
         id={`${idPrefix}-arrow`}
@@ -65,7 +77,7 @@ function DiagramDefs({ idPrefix }) {
         markerHeight="6.5"
         orient="auto-start-reverse"
       >
-        <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7B8794" />
+        <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--wb-text-secondary)" />
       </marker>
       <marker
         id={`${idPrefix}-arrow-green`}
@@ -76,7 +88,7 @@ function DiagramDefs({ idPrefix }) {
         markerHeight="6.5"
         orient="auto-start-reverse"
       >
-        <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#1E8E3E" />
+        <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--wb-success-accent)" />
       </marker>
       <marker
         id={`${idPrefix}-arrow-red`}
@@ -87,7 +99,7 @@ function DiagramDefs({ idPrefix }) {
         markerHeight="6.5"
         orient="auto-start-reverse"
       >
-        <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#D93025" />
+        <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--wb-error-accent)" />
       </marker>
       <marker
         id={`${idPrefix}-arrow-blue`}
@@ -98,7 +110,7 @@ function DiagramDefs({ idPrefix }) {
         markerHeight="6.5"
         orient="auto-start-reverse"
       >
-        <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#1A73E8" />
+        <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--wb-primary)" />
       </marker>
     </defs>
   );
@@ -110,8 +122,8 @@ function ZoneBox({
   width,
   height,
   label,
-  color = '#94A3B8',
-  fill = 'rgba(255,255,255,0.55)'
+  color = 'var(--wb-text-disabled)',
+  fill = 'color-mix(in srgb, var(--wb-surface) 55%, transparent)'
 }) {
   return (
     <g>
@@ -132,7 +144,7 @@ function ZoneBox({
           y={y + 20}
           fontSize="11"
           fontWeight="600"
-          fill="#5F6368"
+          fill="var(--wb-text-secondary)"
           letterSpacing="0.02em"
         >
           {label}
@@ -145,12 +157,12 @@ function ZoneBox({
 function FlowPath({ idPrefix, d, variant = 'default', dashed = false, label, labelX, labelY }) {
   const color =
     variant === 'green'
-      ? '#1E8E3E'
+      ? 'var(--wb-success-accent)'
       : variant === 'red'
-        ? '#D93025'
+        ? 'var(--wb-error-accent)'
         : variant === 'blue'
-          ? '#1A73E8'
-          : '#80868B';
+          ? 'var(--wb-primary)'
+          : 'var(--wb-text-secondary)';
   const marker =
     variant === 'green'
       ? `url(#${idPrefix}-arrow-green)`
@@ -177,8 +189,20 @@ function FlowPath({ idPrefix, d, variant = 'default', dashed = false, label, lab
             width={48}
             height={18}
             rx={9}
-            fill={variant === 'red' ? '#FCE8E6' : variant === 'green' ? '#E6F4EA' : '#FFFFFF'}
-            stroke={variant === 'red' ? '#F6AEA9' : variant === 'green' ? '#A8DAB5' : '#DADCE0'}
+            fill={
+              variant === 'red'
+                ? 'var(--wb-error-bg)'
+                : variant === 'green'
+                  ? 'var(--wb-success-bg)'
+                  : 'var(--wb-surface)'
+            }
+            stroke={
+              variant === 'red'
+                ? 'var(--wb-error-border)'
+                : variant === 'green'
+                  ? 'var(--wb-success-border)'
+                  : 'var(--wb-outline-strong)'
+            }
             strokeWidth="1"
           />
           <text x="0" y="3" textAnchor="middle" fontSize="10" fontWeight="700" fill={color}>
@@ -230,8 +254,8 @@ function DiagramNode({
         width={width}
         height={height}
         rx="13"
-        fill={selected ? palette.soft : '#FFFFFF'}
-        stroke={selected ? palette.accent : '#DADCE0'}
+        fill={selected ? palette.soft : 'var(--wb-surface)'}
+        stroke={selected ? palette.accent : 'var(--wb-outline-strong)'}
         strokeWidth={selected ? 2 : 1.2}
         filter={selected ? `url(#${idPrefix}-glow)` : `url(#${idPrefix}-shadow)`}
       />
@@ -266,7 +290,7 @@ function DiagramNode({
         textAnchor="middle"
         fontSize="12.5"
         fontWeight="600"
-        fill="#202124"
+        fill="var(--wb-text-strong)"
       >
         {title}
       </text>
@@ -276,7 +300,7 @@ function DiagramNode({
           y={y + height / 2 + 15}
           textAnchor="middle"
           fontSize="10.5"
-          fill="#5F6368"
+          fill="var(--wb-text-secondary)"
         >
           {subtitle}
         </text>
@@ -292,8 +316,8 @@ function SvgFrame({ idPrefix, viewBox = '0 0 960 360', ariaLabel, children }) {
         width: '100%',
         overflowX: 'auto',
         borderRadius: 3.5,
-        border: '1px solid #E0E3EB',
-        bgcolor: '#FAFBFD'
+        border: '1px solid var(--wb-outline)',
+        bgcolor: 'var(--wb-surface-subtle)'
       }}
     >
       <svg
@@ -333,8 +357,8 @@ function SystemOverviewDiagram({ isEn, selectedId, onSelect }) {
         label={
           isEn ? 'SPRING BOOT LOCAL RUNTIME (JAVA 21)' : 'Spring Boot 本地单进程引擎 (Java 21)'
         }
-        color="#AECBFA"
-        fill="rgba(232,240,254,0.22)"
+        color="var(--wb-primary-border)"
+        fill="color-mix(in srgb, var(--wb-primary-softer) 22%, transparent)"
       />
 
       {/* 连接线 */}
@@ -480,8 +504,8 @@ function LayersStackDiagram({ isEn, subView, selectedId, onSelect }) {
           label={
             isEn ? 'REACT 19 + VITE + MUI M3 WORKBENCH' : 'React 19 + Vite + MUI M3 前端工作台分层'
           }
-          color="#D7AEFB"
-          fill="rgba(243,232,253,0.18)"
+          color="var(--wb-purple-border)"
+          fill="color-mix(in srgb, var(--wb-purple-bg) 18%, transparent)"
         />
         <FlowPath idPrefix={p} d="M 244 166 L 284 166" variant="blue" />
         <FlowPath idPrefix={p} d="M 498 166 L 538 166" variant="blue" />
@@ -563,8 +587,8 @@ function LayersStackDiagram({ isEn, subView, selectedId, onSelect }) {
             ? 'ARCHUNIT GUARDED: ZERO TOP-LEVEL CYCLES · CONTROLLER ≠ JPA · AGENTSCOPE QUARANTINED'
             : 'ArchUnit 自动守卫：顶层零环依赖 · Controller 禁碰 JPA · AgentScope SDK 严格隔离'
         }
-        color="#A8DAB5"
-        fill="rgba(230,244,234,0.18)"
+        color="var(--wb-success-border)"
+        fill="color-mix(in srgb, var(--wb-success-bg) 18%, transparent)"
       />
 
       <FlowPath idPrefix={p} d="M 226 112 L 274 112" variant="blue" />
@@ -674,8 +698,8 @@ function RunLifecycleDiagram({ isEn, selectedId, onSelect }) {
             ? 'PHASE A · PLAN & FREEZE (READ-ONLY BEFORE CONFIRM)'
             : '阶段 A · 规划与确认冻结（确认前零副作用）'
         }
-        color="#AECBFA"
-        fill="rgba(232,240,254,0.2)"
+        color="var(--wb-primary-border)"
+        fill="color-mix(in srgb, var(--wb-primary-softer) 20%, transparent)"
       />
       <ZoneBox
         x={28}
@@ -687,8 +711,8 @@ function RunLifecycleDiagram({ isEn, selectedId, onSelect }) {
             ? 'PHASE B · TOPOLOGICAL EXECUTION, EVIDENCE & RECOVERY'
             : '阶段 B · 拓扑调度、证据关卡与安全恢复'
         }
-        color="#A8DAB5"
-        fill="rgba(230,244,234,0.2)"
+        color="var(--wb-success-border)"
+        fill="color-mix(in srgb, var(--wb-success-bg) 20%, transparent)"
       />
 
       <FlowPath idPrefix={p} d="M 294 98 L 352 98" variant="blue" />
@@ -804,8 +828,8 @@ function ToolGatewayDiagram({ isEn, selectedId, onSelect }) {
             ? 'TOOL GATEWAY · 6 SEQUENTIAL SECURITY GATES (FAIL-CLOSED)'
             : 'Tool Gateway · 六道串联安检门（任一不通过即刻 DENY 拦截）'
         }
-        color="#FDE293"
-        fill="rgba(254,247,224,0.28)"
+        color="var(--wb-warning-border)"
+        fill="color-mix(in srgb, var(--wb-warning-bg) 28%, transparent)"
       />
 
       {/* 主链路箭头 */}
@@ -934,7 +958,14 @@ function ToolGatewayDiagram({ isEn, selectedId, onSelect }) {
         onSelect={onSelect}
       />
 
-      <text x="580" y="366" textAnchor="middle" fontSize="11" fill="#A50E0E" fontWeight="500">
+      <text
+        x="580"
+        y="366"
+        textAnchor="middle"
+        fontSize="11"
+        fill="var(--wb-error-deep)"
+        fontWeight="500"
+      >
         {isEn
           ? 'Any failed gate returns structured DENY feedback to the model & records evidence'
           : '任意安检门不通过：立即阻断执行、记录 DENY 证据，并将可纠正原因回传给模型'}
@@ -958,7 +989,7 @@ function AgentAssemblyDiagram({ isEn, selectedId, onSelect }) {
         width={268}
         height={316}
         label={isEn ? '4 EXPLICIT INGREDIENTS' : '四大显式装配来源'}
-        color="#CBD5E1"
+        color="var(--wb-edge-default)"
       />
 
       <FlowPath idPrefix={p} d="M 270 80 L 368 158" />
@@ -1177,8 +1208,8 @@ function ModelByokDiagram({ isEn, selectedId, onSelect }) {
         width={412}
         height={146}
         label={isEn ? 'LOCAL SECRET VAULT (NEVER ECHOED)' : '本地加密密钥库（API 永不回显明文）'}
-        color="#A8DAB5"
-        fill="rgba(230,244,234,0.2)"
+        color="var(--wb-success-border)"
+        fill="color-mix(in srgb, var(--wb-success-bg) 20%, transparent)"
       />
 
       <FlowPath idPrefix={p} d="M 222 104 L 258 104" variant="green" />
@@ -1283,8 +1314,8 @@ function DeliveryMonitoringDiagram({ isEn, selectedId, onSelect }) {
         label={
           isEn ? 'TRACK 1 · GIT WORKTREE SAFE DELIVERY' : '闭环一 · Git Worktree 隔离审查与安全交付'
         }
-        color="#A8DAB5"
-        fill="rgba(230,244,234,0.18)"
+        color="var(--wb-success-border)"
+        fill="color-mix(in srgb, var(--wb-success-bg) 18%, transparent)"
       />
       <ZoneBox
         x={28}
@@ -1296,8 +1327,8 @@ function DeliveryMonitoringDiagram({ isEn, selectedId, onSelect }) {
             ? 'TRACK 2 · MONITORING DASHBOARD & 5-STEP TRIAGE'
             : '闭环二 · 细粒度监控看板与 5 步深链排障'
         }
-        color="#D7AEFB"
-        fill="rgba(243,232,253,0.18)"
+        color="var(--wb-purple-border)"
+        fill="color-mix(in srgb, var(--wb-purple-bg) 18%, transparent)"
       />
 
       <FlowPath idPrefix={p} d="M 304 100 L 356 100" variant="blue" />
@@ -1397,8 +1428,8 @@ function DeliveryMonitoringDiagram({ isEn, selectedId, onSelect }) {
         width={904}
         height={92}
         label={isEn ? 'TRACK 3 · EVAL LAB (SEPARATE WORKSPACE)' : '独立工作区 · 评测实验室'}
-        color="#AECBFA"
-        fill="rgba(232,240,254,0.18)"
+        color="var(--wb-primary-border)"
+        fill="color-mix(in srgb, var(--wb-primary-softer) 18%, transparent)"
       />
       <DiagramNode
         idPrefix={p}

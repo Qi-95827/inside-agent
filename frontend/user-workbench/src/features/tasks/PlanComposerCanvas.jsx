@@ -25,6 +25,7 @@ import CloudUploadRounded from '@mui/icons-material/CloudUploadRounded';
 import DeleteOutlineRounded from '@mui/icons-material/DeleteOutlineRounded';
 import { plansApi } from '../../api/plans';
 import { googleTokens } from '../../theme/googleTheme';
+import { useThemeMode } from '../../theme/ThemeModeProvider';
 import { useI18n } from '../../i18n/I18nProvider';
 
 const NODE_WIDTH = 190;
@@ -103,19 +104,19 @@ function ComposerNode({ data }) {
           minHeight: NODE_HEIGHT,
           p: 1.1,
           borderRadius: 2.5,
-          bgcolor: '#FFFFFF',
+          bgcolor: 'var(--wb-surface)',
           border: `${bad || selected ? '2px' : '1px'} solid ${
-            bad ? '#C5221F' : selected ? '#1A73E8' : googleTokens.outline
+            bad ? 'var(--wb-error-fg)' : selected ? 'var(--wb-primary)' : googleTokens.outline
           }`,
           boxShadow: bad
-            ? '0 0 0 3px rgba(197,34,31,.14)'
+            ? '0 0 0 3px rgba(var(--wb-error-rgb), 0.14)'
             : selected
-              ? '0 0 0 3px rgba(26,115,232,.14)'
-              : '0 1px 2px rgba(60,64,67,.1)',
+              ? '0 0 0 3px rgba(var(--wb-primary-rgb), 0.14)'
+              : '0 1px 2px rgba(var(--wb-shadow-rgb), 0.1)',
           animation: bad ? 'composerPulse 1.2s ease-in-out infinite' : 'none',
           '@keyframes composerPulse': {
-            '0%, 100%': { boxShadow: '0 0 0 3px rgba(197,34,31,.10)' },
-            '50%': { boxShadow: '0 0 0 5px rgba(197,34,31,.22)' }
+            '0%, 100%': { boxShadow: '0 0 0 3px rgba(var(--wb-error-rgb), 0.1)' },
+            '50%': { boxShadow: '0 0 0 5px rgba(var(--wb-error-rgb), 0.22)' }
           }
         }}
       >
@@ -137,7 +138,7 @@ function ComposerNode({ data }) {
               <Typography
                 key={code}
                 data-testid={`composer-conflict-${code}`}
-                sx={{ fontSize: 10, color: '#C5221F', fontWeight: 600 }}
+                sx={{ fontSize: 10, color: 'var(--wb-error-fg)', fontWeight: 600 }}
               >
                 {CONFLICT_LABEL[code] ? t(CONFLICT_LABEL[code]) : code}
               </Typography>
@@ -165,6 +166,7 @@ const nodeTypes = { composer: ComposerNode };
 
 function Canvas({ draft, analysis, selectedKey, onSelectNode, onSelectReflection }) {
   const { t } = useI18n();
+  const { resolvedMode } = useThemeMode();
   const { fitView } = useReactFlow();
 
   // 服务端已直接给出 byNodeKey；仍保留按 conflicts 归组的兜底，避免历史/代理响应缺字段时红框整体消失。
@@ -189,7 +191,7 @@ function Canvas({ draft, analysis, selectedKey, onSelectNode, onSelectReflection
           source: target,
           target: node.key,
           type: 'default',
-          style: { stroke: '#5F6368', strokeWidth: 1.6 }
+          style: { stroke: 'var(--wb-text-secondary)', strokeWidth: 1.6 }
         });
       });
     });
@@ -204,9 +206,9 @@ function Canvas({ draft, analysis, selectedKey, onSelectNode, onSelectReflection
         target: edge.toTargetNodeKey,
         type: 'default',
         label: t('composer.maxRevisionsShort', { count: edge.maxRevisions }),
-        labelStyle: { fill: '#B06000', fontSize: 10.5, fontWeight: 600 },
-        labelBgStyle: { fill: '#FEF7E0', fillOpacity: 0.95 },
-        style: { stroke: '#B06000', strokeWidth: 1.6, strokeDasharray: '6 4' },
+        labelStyle: { fill: 'var(--wb-warning-fg)', fontSize: 10.5, fontWeight: 600 },
+        labelBgStyle: { fill: 'var(--wb-warning-bg)', fillOpacity: 0.95 },
+        style: { stroke: 'var(--wb-warning-fg)', strokeWidth: 1.6, strokeDasharray: '6 4' },
         data: { reflectionIndex: index }
       })),
     [draft.revisionEdges, t]
@@ -243,6 +245,8 @@ function Canvas({ draft, analysis, selectedKey, onSelectNode, onSelectReflection
   return (
     <Box sx={{ height: 320, bgcolor: googleTokens.canvas, borderRadius: 2 }}>
       <ReactFlow
+        forceColorMode={resolvedMode}
+        style={{ '--xy-background-color': 'transparent' }}
         nodes={graphNodes}
         edges={edges}
         nodeTypes={nodeTypes}
@@ -258,7 +262,7 @@ function Canvas({ draft, analysis, selectedKey, onSelectNode, onSelectReflection
         minZoom={0.3}
         maxZoom={1.5}
       >
-        <Background color="#D5DBE3" gap={18} size={1.2} />
+        <Background color="var(--wb-grid-dot)" gap={18} size={1.2} />
       </ReactFlow>
     </Box>
   );
@@ -429,8 +433,8 @@ export function PlanComposerCanvasInner({ candidate, onApply }) {
                 : t('composer.invalid', { count: analysis.conflicts.length })
             }
             sx={{
-              bgcolor: analysis.valid ? '#E6F4EA' : '#FCE8E6',
-              color: analysis.valid ? '#137333' : '#C5221F',
+              bgcolor: analysis.valid ? 'var(--wb-success-bg)' : 'var(--wb-error-bg)',
+              color: analysis.valid ? 'var(--wb-success-fg)' : 'var(--wb-error-fg)',
               fontWeight: 600
             }}
           />
@@ -501,7 +505,7 @@ export function PlanComposerCanvasInner({ candidate, onApply }) {
             p: 1.25,
             borderRadius: 2.5,
             border: `1px solid ${googleTokens.outline}`,
-            bgcolor: '#FFFFFF'
+            bgcolor: 'var(--wb-surface)'
           }}
           data-testid="composer-node-panel"
         >

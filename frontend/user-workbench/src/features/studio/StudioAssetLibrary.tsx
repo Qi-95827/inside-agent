@@ -79,7 +79,7 @@ function DragCard({
         event.dataTransfer.effectAllowed = 'move';
       }}
       sx={{
-        bgcolor: '#FFFFFF',
+        bgcolor: 'var(--wb-surface)',
         border: `1px solid ${googleTokens.outline}`,
         borderRadius: 3,
         px: 1.2,
@@ -146,7 +146,7 @@ export default function StudioAssetLibrary({
         height: '100%',
         overflowY: 'auto',
         borderRight: `1px solid ${googleTokens.outline}`,
-        bgcolor: '#FFFFFF',
+        bgcolor: 'var(--wb-surface)',
         px: 1.5,
         py: 1.5
       }}

@@ -47,14 +47,14 @@ export default function RunIterationCard({ run, taskId, roundIndex, onStarted })
     return (
       <Box
         sx={{
-          bgcolor: '#FFFFFF',
+          bgcolor: 'var(--wb-surface)',
           border: `1px solid ${googleTokens.outline}`,
           borderRadius: 4,
           p: { xs: 2, sm: 2.5 }
         }}
       >
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-          <AutoAwesomeMotionRounded sx={{ fontSize: 18, color: '#5F6368' }} />
+          <AutoAwesomeMotionRounded sx={{ fontSize: 18, color: 'var(--wb-text-secondary)' }} />
           <Typography sx={{ fontSize: 15, fontWeight: 500 }}>{t('run.iteration.title')}</Typography>
         </Stack>
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.6 }}>
@@ -93,8 +93,8 @@ export default function RunIterationCard({ run, taskId, roundIndex, onStarted })
       data-testid="run-iteration-card"
       data-task-id={taskId || undefined}
       sx={{
-        bgcolor: '#F6F9FF',
-        border: '1px solid #D2E3FC',
+        bgcolor: 'var(--wb-primary-tint)',
+        border: '1px solid var(--wb-primary-border-soft)',
         borderRadius: 4,
         p: { xs: 2, sm: 2.5 }
       }}
@@ -105,18 +105,18 @@ export default function RunIterationCard({ run, taskId, roundIndex, onStarted })
         sx={{ alignItems: { sm: 'center' }, justifyContent: 'space-between' }}
       >
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-          <AutoAwesomeMotionRounded sx={{ fontSize: 18, color: '#1967D2' }} />
+          <AutoAwesomeMotionRounded sx={{ fontSize: 18, color: 'var(--wb-info-fg)' }} />
           <Typography sx={{ fontSize: 15, fontWeight: 500 }}>{t('run.iteration.title')}</Typography>
           <Chip
             size="small"
             label={t('run.iteration.nextRound', { round: nextRound })}
-            sx={{ bgcolor: '#FFFFFF' }}
+            sx={{ bgcolor: 'var(--wb-surface)' }}
           />
         </Stack>
         <Chip
           size="small"
           label={statusLabel(runStatus, locale)}
-          sx={{ bgcolor: '#FFFFFF', alignSelf: { xs: 'flex-start', sm: 'center' } }}
+          sx={{ bgcolor: 'var(--wb-surface)', alignSelf: { xs: 'flex-start', sm: 'center' } }}
         />
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mt: 0.6 }}>
@@ -134,7 +134,7 @@ export default function RunIterationCard({ run, taskId, roundIndex, onStarted })
         label={t('run.iteration.feedbackLabel')}
         placeholder={t('run.iteration.feedbackPlaceholder')}
         onChange={event => setFeedback(event.target.value)}
-        sx={{ mt: 1.5, bgcolor: '#FFFFFF' }}
+        sx={{ mt: 1.5, bgcolor: 'var(--wb-surface)' }}
         helperText={`${feedback.trim().length} / ${MAX_FEEDBACK}`}
       />
       <Stack
@@ -142,7 +142,7 @@ export default function RunIterationCard({ run, taskId, roundIndex, onStarted })
         spacing={1.2}
         sx={{ mt: 1.2, alignItems: { sm: 'center' }, justifyContent: 'space-between' }}
       >
-        <FormControl size="small" sx={{ minWidth: 220, bgcolor: '#FFFFFF' }}>
+        <FormControl size="small" sx={{ minWidth: 220, bgcolor: 'var(--wb-surface)' }}>
           <InputLabel id="run-iteration-model-label">{t('run.iteration.modelMode')}</InputLabel>
           <Select
             labelId="run-iteration-model-label"

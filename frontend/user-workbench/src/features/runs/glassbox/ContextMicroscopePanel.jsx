@@ -21,19 +21,19 @@ import { useI18n } from '../../../i18n/I18nProvider';
 
 /** 六层分段的固定顺序与配色；顺序决定堆叠面积图的上下层关系。 */
 export const SEGMENT_ORDER = [
-  ['SYSTEM', '#1A73E8'],
-  ['SKILLS', '#8430CE'],
-  ['MEMORY', '#0B8043'],
-  ['HANDOFF', '#B06000'],
-  ['TOOL_OUTPUTS', '#D93025'],
-  ['HISTORY', '#5F6368']
+  ['SYSTEM', 'var(--wb-primary)'],
+  ['SKILLS', 'var(--wb-purple-accent)'],
+  ['MEMORY', 'var(--wb-success-deep)'],
+  ['HANDOFF', 'var(--wb-warning-fg)'],
+  ['TOOL_OUTPUTS', 'var(--wb-error-accent)'],
+  ['HISTORY', 'var(--wb-text-secondary)']
 ];
 
 /** L1/L2/L3 的触发阈值，与后端 MultiTierContextCompactor 的默认阈值保持一致。 */
 export const TIER_THRESHOLDS = [
-  ['L1', 0.6, '#F9AB00'],
-  ['L2', 0.78, '#E37400'],
-  ['L3', 0.92, '#C5221F']
+  ['L1', 0.6, 'var(--wb-warning-soft)'],
+  ['L2', 0.78, 'var(--wb-warning-deep)'],
+  ['L3', 0.92, 'var(--wb-error-fg)']
 ];
 
 const CHART_WIDTH = 720;
@@ -187,7 +187,7 @@ export default function ContextMicroscopePanel({ models }) {
                 y1={plotY(ratio)}
                 x2={CHART_WIDTH - PADDING.right}
                 y2={plotY(ratio)}
-                stroke="#EDEFF2"
+                stroke="var(--wb-outline-soft)"
                 strokeDasharray="2 3"
               />
               <text
@@ -243,7 +243,9 @@ export default function ContextMicroscopePanel({ models }) {
               cx={plotX(point.index)}
               cy={plotY(point.ratio)}
               r={current?.index === point.index ? 4 : 2.5}
-              fill={current?.index === point.index ? '#1A73E8' : '#5F6368'}
+              fill={
+                current?.index === point.index ? 'var(--wb-primary)' : 'var(--wb-text-secondary)'
+              }
               role="button"
               tabIndex={0}
               aria-label={t('microscope.turn', { index: point.index })}
@@ -303,7 +305,11 @@ export default function ContextMicroscopePanel({ models }) {
         <Chip
           size="small"
           label={t(`context.tier.${current.tier}`)}
-          sx={{ bgcolor: '#E8F0FE', color: '#174EA6', fontWeight: 600 }}
+          sx={{
+            bgcolor: 'var(--wb-primary-softer)',
+            color: 'var(--wb-primary-deep)',
+            fontWeight: 600
+          }}
         />
         <Typography variant="caption" color="text.secondary">
           {t('microscope.before', { tokens: current.context.beforeTokens ?? 0 })} →{' '}

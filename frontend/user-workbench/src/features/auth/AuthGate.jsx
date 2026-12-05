@@ -293,7 +293,7 @@ export default function AuthGate({ children }) {
           px: 2,
           py: 6,
           backgroundImage:
-            'radial-gradient(circle at 20% 20%, rgba(26,115,232,.06), transparent 42%), radial-gradient(circle at 80% 80%, rgba(52,168,83,.06), transparent 45%)'
+            'radial-gradient(circle at 20% 20%, rgba(var(--wb-primary-rgb), 0.06), transparent 42%), radial-gradient(circle at 80% 80%, color-mix(in srgb, var(--wb-success-accent) 6%, transparent), transparent 45%)'
         }}
       >
         <Box

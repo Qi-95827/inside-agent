@@ -6,9 +6,9 @@ import { STATUS_TONES, statusLabel, statusTone } from '../constants/labels';
 import { useI18n } from '../i18n/I18nProvider';
 
 const pulse = keyframes`
-  0% { box-shadow: 0 0 0 0 rgba(25, 103, 210, 0.45); }
-  70% { box-shadow: 0 0 0 5px rgba(25, 103, 210, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(25, 103, 210, 0); }
+  0% { box-shadow: 0 0 0 0 rgba(var(--wb-primary-rgb), 0.45); }
+  70% { box-shadow: 0 0 0 5px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
 `;
 
 /**
@@ -32,7 +32,7 @@ export default function StatusChip({ value, label, sx }) {
         gap: '5px',
         height: 22,
         px: '8px',
-        borderRadius: 9999,
+        borderRadius: 6,
         bgcolor: tone.background,
         color: tone.color,
         fontSize: 11.5,

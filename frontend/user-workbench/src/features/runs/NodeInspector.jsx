@@ -28,6 +28,7 @@ import SavingsOutlined from '@mui/icons-material/SavingsOutlined';
 import StatusChip from '../../components/StatusChip';
 import EmptyState from '../../components/EmptyState';
 import NodeGlassboxDialog from './NodeGlassboxDialog';
+import GatewayLightsBar from './glassbox/GatewayLightsBar';
 import { readableHandoffSummary, stripMarkdownNoise } from './glassbox/textClean';
 import { modelKey, modelLabel, nodeTitle, planRoleLabel } from '../../constants/labels';
 import { clock, duration, nodeDuration, shortId } from '../../utils/format';
@@ -74,13 +75,13 @@ function GlassboxEntryCard({ icon, title, subtitle, accentBg, accentFg, onClick 
       sx={{
         p: 1.35,
         borderRadius: 2.5,
-        bgcolor: '#FFFFFF',
+        bgcolor: 'var(--wb-surface)',
         border: `1px solid ${googleTokens.outline}`,
         cursor: 'pointer',
         transition: 'border-color .15s ease, background-color .15s ease, transform .15s ease',
         '&:hover': {
           borderColor: googleTokens.primary,
-          bgcolor: '#F8FBFF'
+          bgcolor: 'var(--wb-primary-tint)'
         }
       }}
     >
@@ -168,6 +169,9 @@ export default function NodeInspector({
   const tools = attempts.flatMap(attempt =>
     (attempt.tools ?? []).map(call => ({ ...call, attemptNo: attempt.number }))
   );
+  // 3C 概要灯条：只消费**最新一次已落库调用**的 gatewayChecks，绝不跨两次调用合并。
+  const latestGateCall = tools.length > 0 ? tools[tools.length - 1] : null;
+  const latestGateChecks = latestGateCall?.trace?.gatewayChecks ?? [];
   const inbound = detail?.inboundHandoffs ?? [];
   const outbound = detail?.outboundHandoffs ?? [];
   const checks = detail?.checks ?? [];
@@ -242,7 +246,7 @@ export default function NodeInspector({
         width: '100%',
         flexShrink: 0,
         height: '100%',
-        bgcolor: '#FFFFFF',
+        bgcolor: 'var(--wb-surface)',
         display: 'flex',
         flexDirection: 'column',
         animation: 'nodeInspectorIn .2s ease',
@@ -271,7 +275,11 @@ export default function NodeInspector({
               size="small"
               title={runId ? t('common.runId', { id: runId }) : undefined}
               label={`#${shortId(taskId) || '—'}`}
-              sx={{ bgcolor: '#F1F3F4', color: '#5F6368', fontFamily: googleTokens.mono }}
+              sx={{
+                bgcolor: 'var(--wb-neutral-bg)',
+                color: 'var(--wb-text-secondary)',
+                fontFamily: googleTokens.mono
+              }}
             />
             {node && onToggleBreakpoint && breakpointPolicy?.visible && (
               <Tooltip title={t('glassboxDialog.breakpointHint')}>
@@ -281,7 +289,10 @@ export default function NodeInspector({
                   onClick={onToggleBreakpoint}
                   icon={
                     <FiberManualRecordRounded
-                      sx={{ fontSize: 12, color: hasBreakpoint ? '#C5221F' : '#9AA0A6' }}
+                      sx={{
+                        fontSize: 12,
+                        color: hasBreakpoint ? 'var(--wb-error-fg)' : 'var(--wb-text-disabled)'
+                      }}
                     />
                   }
                   label={
@@ -290,8 +301,8 @@ export default function NodeInspector({
                       : t('glassboxDialog.setBreakpoint')
                   }
                   sx={{
-                    bgcolor: hasBreakpoint ? '#FCE8E6' : '#F1F3F4',
-                    color: hasBreakpoint ? '#C5221F' : '#5F6368',
+                    bgcolor: hasBreakpoint ? 'var(--wb-error-bg)' : 'var(--wb-neutral-bg)',
+                    color: hasBreakpoint ? 'var(--wb-error-fg)' : 'var(--wb-text-secondary)',
                     fontWeight: 500
                   }}
                 />
@@ -395,8 +406,8 @@ export default function NodeInspector({
                 sx={{
                   p: 1.5,
                   borderRadius: 2.5,
-                  bgcolor: '#FEF7E0',
-                  border: '1px solid #F9D9A2'
+                  bgcolor: 'var(--wb-warning-bg)',
+                  border: '1px solid var(--wb-warning-border)'
                 }}
               >
                 <Stack
@@ -404,7 +415,10 @@ export default function NodeInspector({
                   spacing={0.75}
                   sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 0.5 }}
                 >
-                  <Typography variant="caption" sx={{ fontWeight: 600, color: '#B06000' }}>
+                  <Typography
+                    variant="caption"
+                    sx={{ fontWeight: 600, color: 'var(--wb-warning-fg)' }}
+                  >
                     {t('inspector.revisionEdge')}
                   </Typography>
                   <Chip
@@ -413,7 +427,12 @@ export default function NodeInspector({
                       count: revisionEdge.revisionCount ?? 0,
                       max: revisionEdge.maxRevisions ?? 0
                     })}
-                    sx={{ height: 20, fontSize: 11, bgcolor: '#FFF3E0', color: '#B06000' }}
+                    sx={{
+                      height: 20,
+                      fontSize: 11,
+                      bgcolor: 'var(--wb-warning-surface)',
+                      color: 'var(--wb-warning-fg)'
+                    }}
                   />
                 </Stack>
                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
@@ -438,9 +457,11 @@ export default function NodeInspector({
                 sx={{
                   p: 1.5,
                   borderRadius: 2.5,
-                  bgcolor: edgeHandoffs.length > 0 ? '#F6FBF7' : '#F8F9FA',
+                  bgcolor:
+                    edgeHandoffs.length > 0 ? 'var(--wb-success-surface)' : 'var(--wb-canvas)',
                   border: '1px solid',
-                  borderColor: edgeHandoffs.length > 0 ? '#CEEAD6' : googleTokens.outline
+                  borderColor:
+                    edgeHandoffs.length > 0 ? 'var(--wb-success-border)' : googleTokens.outline
                 }}
               >
                 <Stack
@@ -461,8 +482,12 @@ export default function NodeInspector({
                     sx={{
                       height: 20,
                       fontSize: 11,
-                      bgcolor: edgeHandoffs.length > 0 ? '#E6F4EA' : '#F1F3F4',
-                      color: edgeHandoffs.length > 0 ? '#137333' : '#5F6368'
+                      bgcolor:
+                        edgeHandoffs.length > 0 ? 'var(--wb-success-bg)' : 'var(--wb-neutral-bg)',
+                      color:
+                        edgeHandoffs.length > 0
+                          ? 'var(--wb-success-fg)'
+                          : 'var(--wb-text-secondary)'
                     }}
                   />
                 </Stack>
@@ -500,8 +525,8 @@ export default function NodeInspector({
                     inbound: inbound.length,
                     outbound: outbound.length
                   })}
-                  accentBg="#E6F4EA"
-                  accentFg="#137333"
+                  accentBg="var(--wb-success-bg)"
+                  accentFg="var(--wb-success-fg)"
                   onClick={() => openGlassbox('handoff')}
                 />
                 <GlassboxEntryCard
@@ -517,8 +542,8 @@ export default function NodeInspector({
                         : t('inspector.gatewayCallsPassed', { count: tools.length })
                       : t('inspector.noToolCalls')
                   }
-                  accentBg="#FEF7E0"
-                  accentFg="#B06000"
+                  accentBg="var(--wb-warning-bg)"
+                  accentFg="var(--wb-warning-fg)"
                   onClick={() => openGlassbox('gateway')}
                 />
                 <GlassboxEntryCard
@@ -532,8 +557,8 @@ export default function NodeInspector({
                         })
                       : t('inspector.noModelCalls')
                   }
-                  accentBg="#E8F0FE"
-                  accentFg="#1967D2"
+                  accentBg="var(--wb-primary-softer)"
+                  accentFg="var(--wb-info-fg)"
                   onClick={() => openGlassbox('llm')}
                 />
                 <GlassboxEntryCard
@@ -547,11 +572,25 @@ export default function NodeInspector({
                         })
                       : t('inspector.grantedTools', { count: grantedToolCount })
                   }
-                  accentBg="#F3E8FD"
-                  accentFg="#7627BB"
+                  accentBg="var(--wb-purple-bg)"
+                  accentFg="var(--wb-purple-deep)"
                   onClick={() => openGlassbox('assembly')}
                 />
               </Box>
+            </Box>
+
+            {/*
+              6 道安检门概览灯条：固定 6 个核心主关 + 按后端原序出现的附加关。
+              缺失槽位显示「未记录（未执行）」，绝不冒充显式 SKIP；逐调用原序证据仍在玻璃盒里。
+            */}
+            <Box sx={{ mt: 1.25 }}>
+              <GatewayLightsBar
+                checks={latestGateChecks}
+                callIndex={latestGateCall ? tools.length : undefined}
+                callCount={tools.length}
+                toolName={latestGateCall?.name ?? null}
+                onOpenAllCalls={() => openGlassbox('gateway')}
+              />
             </Box>
 
             {/* 节点结论精简预览 */}
@@ -636,10 +675,13 @@ export default function NodeInspector({
                         sx={{
                           p: 1.25,
                           borderRadius: 2.5,
-                          bgcolor: '#FAFAFA',
+                          bgcolor: 'var(--wb-surface-subtle)',
                           border: `1px solid ${googleTokens.outline}`,
                           cursor: 'pointer',
-                          '&:hover': { borderColor: googleTokens.primary, bgcolor: '#F8FBFF' }
+                          '&:hover': {
+                            borderColor: googleTokens.primary,
+                            bgcolor: 'var(--wb-primary-tint)'
+                          }
                         }}
                       >
                         <Stack

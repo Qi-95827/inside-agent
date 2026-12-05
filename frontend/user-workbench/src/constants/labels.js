@@ -205,12 +205,12 @@ export const COMPARISON_NAMES = {
 
 /** 语义色档：低饱和浅底 + 高对比深字，禁止大面积刺眼纯色。 */
 export const STATUS_TONES = {
-  success: { background: '#E6F4EA', color: '#137333' },
-  active: { background: '#E8F0FE', color: '#1967D2' },
-  warning: { background: '#FEF7E0', color: '#B06000' },
-  error: { background: '#FCE8E6', color: '#C5221F' },
-  neutral: { background: '#F1F3F4', color: '#5F6368' },
-  info: { background: '#E8F0FE', color: '#1967D2' }
+  success: { background: 'var(--wb-success-bg)', color: 'var(--wb-success-fg)' },
+  active: { background: 'var(--wb-primary-softer)', color: 'var(--wb-info-fg)' },
+  warning: { background: 'var(--wb-warning-bg)', color: 'var(--wb-warning-fg)' },
+  error: { background: 'var(--wb-error-bg)', color: 'var(--wb-error-fg)' },
+  neutral: { background: 'var(--wb-neutral-bg)', color: 'var(--wb-text-secondary)' },
+  info: { background: 'var(--wb-primary-softer)', color: 'var(--wb-info-fg)' }
 };
 
 const TONE_BY_STATUS = {

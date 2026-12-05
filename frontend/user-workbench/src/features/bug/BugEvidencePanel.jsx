@@ -66,7 +66,7 @@ export default function BugEvidencePanel({ runId }) {
         <Box
           sx={{
             p: 1.5,
-            bgcolor: '#FBFCFD',
+            bgcolor: 'var(--wb-surface-subtle)',
             border: '1px solid',
             borderColor: 'divider',
             borderRadius: 3
@@ -98,7 +98,7 @@ export default function BugEvidencePanel({ runId }) {
         评估当前证据
       </Button>
       {assessment && (
-        <Box sx={{ p: 1.5, bgcolor: '#F8F9FA', borderRadius: 3 }}>
+        <Box sx={{ p: 1.5, bgcolor: 'var(--wb-canvas)', borderRadius: 3 }}>
           <Typography variant="body2" sx={{ fontWeight: 600 }}>
             证据快照
           </Typography>

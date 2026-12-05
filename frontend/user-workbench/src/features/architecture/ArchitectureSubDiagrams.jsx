@@ -15,8 +15,8 @@ function SecurityPersistenceDiagram({ isEn, selectedId, onSelect }) {
         width={436}
         height={270}
         label={isEn ? 'ZERO-TRUST ACCESS BOUNDARY' : '零信任服务端接入与归属边界'}
-        color="#A8DAB5"
-        fill="rgba(230,244,234,0.18)"
+        color="var(--wb-success-border)"
+        fill="color-mix(in srgb, var(--wb-success-bg) 18%, transparent)"
       />
       <ZoneBox
         x={492}
@@ -24,8 +24,8 @@ function SecurityPersistenceDiagram({ isEn, selectedId, onSelect }) {
         width={444}
         height={270}
         label={isEn ? 'PERSISTENCE & IMMUTABLE MIGRATIONS' : 'JPA 事务收口与 Flyway 不可变演进'}
-        color="#D7AEFB"
-        fill="rgba(243,232,253,0.18)"
+        color="var(--wb-purple-border)"
+        fill="color-mix(in srgb, var(--wb-purple-bg) 18%, transparent)"
       />
 
       <FlowPath idPrefix={p} d="M 220 160 L 260 160" variant="blue" />
@@ -116,8 +116,8 @@ function ParallelDagDiagram({ isEn, selectedId, onSelect }) {
         width={224}
         height={302}
         label={isEn ? 'SPRING MANAGED POOL (MAX 3)' : 'Spring 托管线程池 (并发 ≤ 3)'}
-        color="#D7AEFB"
-        fill="rgba(243,232,253,0.18)"
+        color="var(--wb-purple-border)"
+        fill="color-mix(in srgb, var(--wb-purple-bg) 18%, transparent)"
       />
 
       <FlowPath idPrefix={p} d="M 206 175 L 248 175" variant="blue" />
@@ -328,7 +328,7 @@ function HitlApprovalDiagram({ isEn, selectedId, onSelect }) {
         label={
           isEn ? '3 HUMAN DECISIONS (ToolApprovalDrawer)' : '三种人工决策路径（ToolApprovalDrawer）'
         }
-        color="#CBD5E1"
+        color="var(--wb-edge-default)"
       />
 
       <FlowPath idPrefix={p} d="M 222 184 L 266 184" variant="blue" />
@@ -437,8 +437,8 @@ function McpGovernanceDiagram({ isEn, selectedId, onSelect }) {
             ? 'ALL EXTERNAL MCP CALLS ARE FORCED THROUGH TOOL GATEWAY (ZERO BYPASS)'
             : '外部 MCP 工具 100% 强制收口至 Tool Gateway（严禁模型直连裸奔）'
         }
-        color="#FDE293"
-        fill="rgba(254,247,224,0.2)"
+        color="var(--wb-warning-border)"
+        fill="color-mix(in srgb, var(--wb-warning-bg) 20%, transparent)"
       />
 
       <FlowPath idPrefix={p} d="M 234 166 L 274 166" variant="blue" />
@@ -531,8 +531,8 @@ function LayeredMemoryDiagram({ isEn, selectedId, onSelect }) {
             ? 'LANE 1 · WHEN & HOW MEMORY IS WRITTEN (ANTI-POISONING HUMAN GATE)'
             : '泳道一 · 写入时机与人工质量闸门（未采纳绝不自动生效）'
         }
-        color="#D7AEFB"
-        fill="rgba(243,232,253,0.18)"
+        color="var(--wb-purple-border)"
+        fill="color-mix(in srgb, var(--wb-purple-bg) 18%, transparent)"
       />
       <ZoneBox
         x={24}
@@ -544,8 +544,8 @@ function LayeredMemoryDiagram({ isEn, selectedId, onSelect }) {
             ? 'LANE 2 · WHEN & HOW MEMORY IS RECALLED (4D HYBRID SCORING + GLASS-BOX PROOF)'
             : '泳道二 · 装配期四维混合评分召回与玻璃盒溯源注入'
         }
-        color="#A8DAB5"
-        fill="rgba(230,244,234,0.18)"
+        color="var(--wb-success-border)"
+        fill="color-mix(in srgb, var(--wb-success-bg) 18%, transparent)"
       />
 
       {/* 上泳道连线 */}
@@ -671,21 +671,21 @@ function ContextCompactionDiagram({ isEn, selectedId, onSelect }) {
     >
       {/* 顶部水位进度标尺 */}
       <g>
-        <rect x="40" y="34" width="880" height="12" rx="6" fill="#E8EAED" />
-        <rect x="40" y="34" width="528" height="12" rx="6" fill="#A8DAB5" />
-        <rect x="568" y="34" width="158" height="12" fill="#FDE293" />
-        <rect x="726" y="34" width="124" height="12" fill="#F9AB00" />
-        <rect x="850" y="34" width="70" height="12" rx="6" fill="#F28B82" />
-        <text x="40" y="25" fontSize="10.5" fontWeight="700" fill="#174EA6">
+        <rect x="40" y="34" width="880" height="12" rx="6" fill="var(--wb-outline)" />
+        <rect x="40" y="34" width="528" height="12" rx="6" fill="var(--wb-success-border)" />
+        <rect x="568" y="34" width="158" height="12" fill="var(--wb-warning-border)" />
+        <rect x="726" y="34" width="124" height="12" fill="var(--wb-warning-soft)" />
+        <rect x="850" y="34" width="70" height="12" rx="6" fill="var(--wb-error-accent-soft)" />
+        <text x="40" y="25" fontSize="10.5" fontWeight="700" fill="var(--wb-primary-deep)">
           0% (L0)
         </text>
-        <text x="548" y="25" fontSize="10.5" fontWeight="700" fill="#137333">
+        <text x="548" y="25" fontSize="10.5" fontWeight="700" fill="var(--wb-success-fg)">
           60% (L1)
         </text>
-        <text x="708" y="25" fontSize="10.5" fontWeight="700" fill="#B06000">
+        <text x="708" y="25" fontSize="10.5" fontWeight="700" fill="var(--wb-warning-fg)">
           78% (L2)
         </text>
-        <text x="844" y="25" fontSize="10.5" fontWeight="700" fill="#A50E0E">
+        <text x="844" y="25" fontSize="10.5" fontWeight="700" fill="var(--wb-error-deep)">
           92% (L3)
         </text>
       </g>
@@ -751,7 +751,14 @@ function ContextCompactionDiagram({ isEn, selectedId, onSelect }) {
         onSelect={onSelect}
       />
 
-      <text x="480" y="330" textAnchor="middle" fontSize="11" fill="#5F6368" fontWeight="500">
+      <text
+        x="480"
+        y="330"
+        textAnchor="middle"
+        fontSize="11"
+        fill="var(--wb-text-secondary)"
+        fontWeight="500"
+      >
         {isEn
           ? 'Invariant across all tiers: tool_use and tool_result blocks always remain paired with original callId'
           : '全等级铁律：永远保留 Pinned Anchor，且绝不拆散 tool_use 与 tool_result 的成对 callId 关系'}

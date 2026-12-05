@@ -26,30 +26,30 @@ import { googleTokens } from '../../theme/googleTheme';
 import { useI18n } from '../../i18n/I18nProvider';
 
 const HEALTH_TONES = {
-  HEALTHY: { bg: '#E6F4EA', fg: '#137333', key: 'diagnostics.healthy' },
-  WARNING: { bg: '#FEF7E0', fg: '#B06000', key: 'diagnostics.warning' },
-  CRITICAL: { bg: '#FCE8E6', fg: '#C5221F', key: 'diagnostics.critical' }
+  HEALTHY: { bg: 'var(--wb-success-bg)', fg: 'var(--wb-success-fg)', key: 'diagnostics.healthy' },
+  WARNING: { bg: 'var(--wb-warning-bg)', fg: 'var(--wb-warning-fg)', key: 'diagnostics.warning' },
+  CRITICAL: { bg: 'var(--wb-error-bg)', fg: 'var(--wb-error-fg)', key: 'diagnostics.critical' }
 };
 
 const STEP_TONES = {
   ISSUE_FOUND: {
-    bg: '#FCE8E6',
-    border: '#F6C7C4',
-    fg: '#C5221F',
+    bg: 'var(--wb-error-bg)',
+    border: 'var(--wb-error-border-soft)',
+    fg: 'var(--wb-error-fg)',
     key: 'diagnostics.issueFound',
     icon: <ErrorOutlineRounded sx={{ fontSize: 19 }} />
   },
   CHECK_RECOMMENDED: {
-    bg: '#FEF7E0',
-    border: '#FEEFC3',
-    fg: '#B06000',
+    bg: 'var(--wb-warning-bg)',
+    border: 'var(--wb-warning-border-soft)',
+    fg: 'var(--wb-warning-fg)',
     key: 'diagnostics.checkRecommended',
     icon: <WarningAmberRounded sx={{ fontSize: 19 }} />
   },
   LOOKS_OK: {
-    bg: '#E6F4EA',
-    border: '#CEEAD6',
-    fg: '#137333',
+    bg: 'var(--wb-success-bg)',
+    border: 'var(--wb-success-border)',
+    fg: 'var(--wb-success-fg)',
     key: 'diagnostics.looksOk',
     icon: <CheckCircleRounded sx={{ fontSize: 19 }} />
   }
@@ -100,8 +100,8 @@ export default function RunDiagnosticsDrawer({ open, runId, onClose }) {
 
   const healthTone = HEALTH_TONES[data?.healthLevel];
   const health = {
-    bg: healthTone?.bg || '#F1F3F4',
-    fg: healthTone?.fg || '#5F6368',
+    bg: healthTone?.bg || 'var(--wb-neutral-bg)',
+    fg: healthTone?.fg || 'var(--wb-text-secondary)',
     label: healthTone ? t(healthTone.key) : t('diagnostics.diagnosing')
   };
 
@@ -120,7 +120,7 @@ export default function RunDiagnosticsDrawer({ open, runId, onClose }) {
           py: 1.8,
           alignItems: 'center',
           borderBottom: `1px solid ${googleTokens.outline}`,
-          bgcolor: '#FFFFFF'
+          bgcolor: 'var(--wb-surface)'
         }}
       >
         <Box
@@ -128,8 +128,8 @@ export default function RunDiagnosticsDrawer({ open, runId, onClose }) {
             width: 34,
             height: 34,
             borderRadius: 2.5,
-            bgcolor: '#E8F0FE',
-            color: '#1967D2',
+            bgcolor: 'var(--wb-primary-softer)',
+            color: 'var(--wb-info-fg)',
             display: 'grid',
             placeItems: 'center'
           }}
@@ -173,7 +173,7 @@ export default function RunDiagnosticsDrawer({ open, runId, onClose }) {
                 p: 2,
                 borderRadius: 3,
                 border: `1px solid ${googleTokens.outline}`,
-                bgcolor: '#FFFFFF'
+                bgcolor: 'var(--wb-surface)'
               }}
             >
               <Stack
@@ -191,14 +191,14 @@ export default function RunDiagnosticsDrawer({ open, runId, onClose }) {
                   label={t('diagnostics.runStatus', {
                     status: statusLabel(data.runStatus, locale)
                   })}
-                  sx={{ bgcolor: '#F1F3F4', color: '#5F6368' }}
+                  sx={{ bgcolor: 'var(--wb-neutral-bg)', color: 'var(--wb-text-secondary)' }}
                 />
                 <Chip
                   size="small"
                   label={t('diagnostics.taskStatus', {
                     status: statusLabel(data.taskStatus, locale)
                   })}
-                  sx={{ bgcolor: '#F1F3F4', color: '#5F6368' }}
+                  sx={{ bgcolor: 'var(--wb-neutral-bg)', color: 'var(--wb-text-secondary)' }}
                 />
               </Stack>
               <Typography sx={{ fontSize: 13, color: googleTokens.textSecondary, mb: 0.4 }}>
@@ -223,7 +223,7 @@ export default function RunDiagnosticsDrawer({ open, runId, onClose }) {
                       sx={{
                         borderRadius: 3,
                         border: `1px solid ${isOpen ? tone.border : googleTokens.outline}`,
-                        bgcolor: isOpen ? '#FFFFFF' : '#FAFAFA',
+                        bgcolor: isOpen ? 'var(--wb-surface)' : 'var(--wb-surface-subtle)',
                         overflow: 'hidden'
                       }}
                     >
@@ -244,7 +244,7 @@ export default function RunDiagnosticsDrawer({ open, runId, onClose }) {
                           py: 1.3,
                           alignItems: 'center',
                           cursor: 'pointer',
-                          '&:hover': { bgcolor: '#F8F9FA' }
+                          '&:hover': { bgcolor: 'var(--wb-canvas)' }
                         }}
                       >
                         <Box

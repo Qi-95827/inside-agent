@@ -49,8 +49,8 @@ const METRIC_LABELS = {
 };
 
 function deltaColor(value) {
-  if (value > 0) return '#188038';
-  if (value < 0) return '#B3261E';
+  if (value > 0) return 'var(--wb-success-fg)';
+  if (value < 0) return 'var(--wb-error-fg)';
   return googleTokens.textSecondary;
 }
 
@@ -91,14 +91,14 @@ export default function EvalAbComparePanel({ meta }) {
       {
         key: 'baseline',
         label: `A · ${shortId(comparison.baseline?.id)}`,
-        color: '#1A73E8',
+        color: 'var(--wb-primary)',
         values: values('baselineScore', 'baselineSampleCount'),
         sampleCounts: counts('baselineSampleCount')
       },
       {
         key: 'candidate',
         label: `B · ${shortId(comparison.candidate?.id)}`,
-        color: '#B3261E',
+        color: 'var(--wb-error-fg)',
         values: values('candidateScore', 'candidateSampleCount'),
         sampleCounts: counts('candidateSampleCount')
       }
@@ -206,7 +206,7 @@ export default function EvalAbComparePanel({ meta }) {
                 p: 2,
                 border: `1px solid ${googleTokens.outline}`,
                 borderRadius: 3,
-                bgcolor: '#fff'
+                bgcolor: 'var(--wb-surface)'
               }}
             >
               <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 1 }}>
@@ -223,7 +223,7 @@ export default function EvalAbComparePanel({ meta }) {
                 p: 2,
                 border: `1px solid ${googleTokens.outline}`,
                 borderRadius: 3,
-                bgcolor: '#fff'
+                bgcolor: 'var(--wb-surface)'
               }}
             >
               <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 1 }}>

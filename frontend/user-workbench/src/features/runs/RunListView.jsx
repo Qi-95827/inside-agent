@@ -29,7 +29,7 @@ function Section({ title, subtitle, children, action }) {
   return (
     <Box
       sx={{
-        bgcolor: '#FFFFFF',
+        bgcolor: 'var(--wb-surface)',
         border: `1px solid ${googleTokens.outline}`,
         borderRadius: 4,
         p: { xs: 2, sm: 2.5 }
@@ -412,7 +412,7 @@ export default function RunListView({
 
         <Box
           sx={{
-            bgcolor: '#FFFFFF',
+            bgcolor: 'var(--wb-surface)',
             border: `1px solid ${googleTokens.outline}`,
             borderRadius: 4,
             p: { xs: 2, sm: 2.5 }
@@ -450,7 +450,11 @@ export default function RunListView({
             <Chip
               size="small"
               label={t('list.executionStatus', { status: statusLabel(run?.STATUS, locale) || '—' })}
-              sx={{ alignSelf: 'flex-start', bgcolor: '#F1F3F4', color: '#5F6368' }}
+              sx={{
+                alignSelf: 'flex-start',
+                bgcolor: 'var(--wb-neutral-bg)',
+                color: 'var(--wb-text-secondary)'
+              }}
             />
           </Stack>
         </Section>

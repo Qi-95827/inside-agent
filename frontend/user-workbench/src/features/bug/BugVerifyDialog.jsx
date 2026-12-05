@@ -83,13 +83,13 @@ export default function BugVerifyDialog({ open, onClose, onCreateTask, initialWo
             sx={{
               p: 1.75,
               borderRadius: 3,
-              bgcolor: '#FBFCFD',
+              bgcolor: 'var(--wb-surface-subtle)',
               border: '1px solid',
               borderColor: 'divider'
             }}
           >
             <Stack direction="row" spacing={0.75} sx={{ mb: 0.5, alignItems: 'center' }}>
-              <BugReportOutlined sx={{ fontSize: 17, color: '#B06000' }} />
+              <BugReportOutlined sx={{ fontSize: 17, color: 'var(--wb-warning-fg)' }} />
               <Typography variant="body2" sx={{ fontWeight: 600 }}>
                 {bug.title}
               </Typography>

@@ -80,13 +80,15 @@ export default function ErrorBoundary({
         m: compact ? 0 : 4,
         p: compact ? 1.5 : 3,
         minHeight: compact ? 120 : 240,
-        border: `1px solid #F2B8B5`,
+        border: `1px solid var(--wb-error-border)`,
         borderRadius: 3,
-        bgcolor: '#FEF7F7',
+        bgcolor: 'var(--wb-error-tint)',
         textAlign: compact ? 'left' : 'center'
       }}
     >
-      <Typography sx={{ fontSize: compact ? 13.5 : 16, fontWeight: 600, color: '#C5221F' }}>
+      <Typography
+        sx={{ fontSize: compact ? 13.5 : 16, fontWeight: 600, color: 'var(--wb-error-fg)' }}
+      >
         {t('errorBoundary.title')}
       </Typography>
       <Typography variant="body2" sx={{ color: googleTokens.textSecondary }}>
@@ -101,9 +103,9 @@ export default function ErrorBoundary({
           overflow: 'auto',
           fontSize: 11.5,
           fontFamily: googleTokens.mono,
-          color: '#8C1D18',
-          bgcolor: '#FFFFFF',
-          border: '1px solid #F6DEDC',
+          color: 'var(--wb-error-deeper)',
+          bgcolor: 'var(--wb-surface)',
+          border: '1px solid var(--wb-error-border-soft)',
           borderRadius: 2,
           p: 1
         }}
