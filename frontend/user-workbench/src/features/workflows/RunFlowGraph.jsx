@@ -364,6 +364,10 @@ function FlowCanvas({
   // 3C 跟随执行：按事件来源识别用户手势；真实拖拽随时立即解除，程序化 fitView/setCenter 传空事件不误解除。
   const [followActive, setFollowActive] = useState(true);
   const lastCenteredRef = useRef(null);
+  // 受控 nodes 尺寸持久化（按 runId 隔离）：@xyflow/react v13 的 adoptUserNodes 在每次传入
+  // 不含 measured 的新节点对象时会把 internalNode.measured 与 handleBounds 同时清零，导致所有节点
+  // 退回 visibility: hidden 且边卸载；通过 onNodesChange 吸收 dimensions 并回填，可彻底消除流式/刷新隐身。
+  const [measuredByKey, setMeasuredByKey] = useState(() => new Map());
   // 交接脉冲只存「已播完的键集合」，有效边在渲染期直接按当前 runId 与入参同步派生，
   // 切换 runId 的首次提交即刻隔离旧光点，绝不依赖 useEffect 事后清理。
   const [expiredPulseKeys, setExpiredPulseKeys] = useState(() => new Set());
@@ -472,15 +476,60 @@ function FlowCanvas({
     }
   }, [currentRunPulses, expiredPulseKeys]);
 
-  // 切换 runId 或卸载时清理全部过期计时器与过期键集合。
+  // 切换 runId 或卸载时清理全部过期计时器、过期键集合、节点测量缓存与上次居中记忆。
   useEffect(() => {
     const timers = pulseExpiryTimersRef.current;
+    lastCenteredRef.current = null;
     setExpiredPulseKeys(new Set());
+    setMeasuredByKey(previous => (previous.size === 0 ? previous : new Map()));
     return () => {
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
     };
   }, [runId]);
+
+  const handleNodesChange = useCallback(
+    changeset => {
+      const list =
+        typeof changeset?.toArray === 'function'
+          ? changeset.toArray()
+          : Array.isArray(changeset)
+            ? changeset
+            : [];
+      if (list.length === 0) return;
+      const prefix = `${runId ?? 'draft'}:`;
+      setMeasuredByKey(previous => {
+        let next = null;
+        for (const change of list) {
+          if (
+            change?.type !== 'dimensions' ||
+            !change.id ||
+            !change.dimensions ||
+            !(change.dimensions.width > 0) ||
+            !(change.dimensions.height > 0)
+          ) {
+            continue;
+          }
+          const key = `${prefix}${change.id}`;
+          const existing = previous.get(key);
+          if (
+            existing &&
+            existing.width === change.dimensions.width &&
+            existing.height === change.dimensions.height
+          ) {
+            continue;
+          }
+          if (!next) next = new Map(previous);
+          next.set(key, {
+            width: change.dimensions.width,
+            height: change.dimensions.height
+          });
+        }
+        return next ?? previous;
+      });
+    },
+    [runId]
+  );
 
   const handleMoveStart = useCallback(event => {
     // 真实用户手势传入非空 DOM 事件，随时立即解除跟随；程序化 move 传入 null，绝不误解除。
@@ -496,12 +545,18 @@ function FlowCanvas({
     });
   }, []);
 
-  const graphNodes = useMemo(
-    () =>
-      nodes.map(node => ({
+  const graphNodes = useMemo(() => {
+    const prefix = `${runId ?? 'draft'}:`;
+    return nodes.map(node => {
+      const measured = measuredByKey.get(`${prefix}${node.id}`);
+      return {
         id: node.id,
         type: 'trace',
         position: positions.get(node.id) ?? { x: 0, y: 0 },
+        // 首帧兜底尺寸 + 回填真实测量尺寸：保证受控更新时 nodeHasDimensions 与 handleBounds 永不丢失。
+        initialWidth: width,
+        initialHeight: height,
+        ...(measured ? { measured } : {}),
         draggable: false,
         selectable: false,
         data: {
@@ -521,22 +576,26 @@ function FlowCanvas({
           liveGate: liveGateByNode?.get(node.id) ?? null,
           pendingApproval: Boolean(pendingApprovalIds?.has(node.id))
         }
-      })),
-    [
-      nodes,
-      positions,
-      selectedId,
-      breakpoints,
-      compact,
-      handleSelect,
-      generatedAt,
-      t,
-      activityByNode,
-      streamingNodeId,
-      liveGateByNode,
-      pendingApprovalIds
-    ]
-  );
+      };
+    });
+  }, [
+    runId,
+    nodes,
+    positions,
+    width,
+    height,
+    measuredByKey,
+    selectedId,
+    breakpoints,
+    compact,
+    handleSelect,
+    generatedAt,
+    t,
+    activityByNode,
+    streamingNodeId,
+    liveGateByNode,
+    pendingApprovalIds
+  ]);
 
   const graphEdges = useMemo(() => {
     const hasFocus = Boolean(focusIds?.size);
@@ -641,6 +700,7 @@ function FlowCanvas({
         edges={graphEdges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
+        onNodesChange={handleNodesChange}
         onNodeClick={(_, node) => handleSelect(node.id)}
         onEdgeDoubleClick={handleEdgeDoubleClick}
         onEdgeClick={(_, edge) => {

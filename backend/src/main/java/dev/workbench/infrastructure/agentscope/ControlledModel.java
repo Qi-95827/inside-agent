@@ -13,6 +13,7 @@ import dev.workbench.framework.context.ContextMessage;
 import dev.workbench.framework.model.ModelRateLimitException;
 import dev.workbench.framework.trace.GlassboxModels;
 import dev.workbench.framework.trace.SensitiveDataMasker;
+import io.agentscope.core.agent.accumulator.ToolCallsAccumulator;
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
@@ -416,7 +417,10 @@ public record ControlledModel(
   private static final class StreamAccumulator {
     private final StringBuilder content = new StringBuilder();
     private final StringBuilder reasoning = new StringBuilder();
-    private final java.util.Map<String, ToolUseBlock> toolUses = new java.util.LinkedHashMap<>();
+    // 直接复用 AgentScope 同款 ToolCallsAccumulator：流式 OpenAI/DeepSeek 供应商会把工具参数拆成
+    // id=""、name="__fragment__"、原文在 content 中的碎片帧，手写按 id 覆盖的 Map 会把参数丢成 {}
+    // 并多出幽灵 __fragment__ 条目。
+    private final ToolCallsAccumulator toolUses = new ToolCallsAccumulator();
     private int chunks;
     private String finishReason;
 
@@ -441,9 +445,7 @@ public record ControlledModel(
         if (block instanceof TextBlock text) textDelta.append(append(content, text.getText()));
         else if (block instanceof ThinkingBlock thinking)
           reasoningDelta.append(append(reasoning, thinking.getThinking()));
-        else if (block instanceof ToolUseBlock use && use.getId() != null)
-          // 同一 tool_call 的参数可能分多帧到达，后到的更完整，按 id 取最后一份。
-          toolUses.put(use.getId(), use);
+        else if (block instanceof ToolUseBlock use) toolUses.add(use);
       }
       return new StreamDeltas(textDelta.toString(), reasoningDelta.toString());
     }
@@ -478,7 +480,14 @@ public record ControlledModel(
     }
 
     List<ToolUseBlock> toolUses() {
-      return new ArrayList<>(toolUses.values());
+      var resolved = new ArrayList<ToolUseBlock>();
+      for (ToolUseBlock block : toolUses.getAllAccumulatedToolCalls()) {
+        // 过滤无对应头帧的孤立占位碎片，避免在玻璃盒里出现幽灵 __fragment__ 条目。
+        if (block == null || block.getName() == null || block.getName().isBlank()) continue;
+        if (block.getName().startsWith("__")) continue;
+        resolved.add(block);
+      }
+      return resolved;
     }
 
     boolean streamed() {

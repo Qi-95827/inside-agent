@@ -921,5 +921,50 @@ describe('useRunStream', () => {
       act(() => source.listeners.MODEL_DELTA({ data: '{"nodeId":"a","text":"第二轮正文"}' }));
       expect(view.result.current.streamsByNode.a?.bucketId).toBeGreaterThan(first);
     });
+
+    it('MODEL_DELTA / MODEL_REASONING_DELTA 高频吐字不改变 gatesByNode 引用，仅在真实安检门变化时更新', () => {
+      const { source, view } = mountStream();
+      const initialGates = view.result.current.gatesByNode;
+      expect(initialGates).toBeInstanceOf(Map);
+      expect(initialGates.size).toBe(0);
+
+      // 连续推送正文与思考增量：gatesByNode 必须严格维持同一 Map 引用（不触发画布重建）。
+      for (let i = 0; i < 5; i += 1) {
+        act(() =>
+          source.listeners.MODEL_DELTA({ data: JSON.stringify({ nodeId: 'a', text: `d-${i}` }) })
+        );
+        act(() =>
+          source.listeners.MODEL_REASONING_DELTA({
+            data: JSON.stringify({ nodeId: 'a', text: `r-${i}` })
+          })
+        );
+        expect(view.result.current.gatesByNode).toBe(initialGates);
+      }
+
+      // 真实安检门进度到达：更新 gatesByNode；后续吐字仍保持该引用不变。
+      act(() =>
+        source.listeners.TOOL_GATE_PROGRESS({
+          data: JSON.stringify({
+            nodeId: 'a',
+            text: 'read_authorized_file',
+            detail: { gate: 'PATH_WHITELIST', status: 'PASS' }
+          })
+        })
+      );
+      const afterGate = view.result.current.gatesByNode;
+      expect(afterGate).not.toBe(initialGates);
+      expect(afterGate.get('a')).toEqual({
+        gate: 'PATH_WHITELIST',
+        status: 'PASS',
+        tool: 'read_authorized_file'
+      });
+
+      act(() => source.listeners.MODEL_DELTA({ data: '{"nodeId":"a","text":"after-gate"}' }));
+      expect(view.result.current.gatesByNode).toBe(afterGate);
+
+      // 工具完成后撤下瞬态安检提示。
+      act(() => source.listeners.RUN_EVENT({ data: '{"type":"TOOL_FINISHED","nodeId":"a"}' }));
+      expect(view.result.current.gatesByNode.size).toBe(0);
+    });
   });
 });

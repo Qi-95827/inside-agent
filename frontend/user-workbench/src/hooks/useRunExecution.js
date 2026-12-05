@@ -83,6 +83,9 @@ export function useRunStream(runId, live, options = {}) {
   const queryClient = useQueryClient();
   const [connected, setConnected] = useState(false);
   const [streamsByNode, setStreamsByNode] = useState({});
+  // 独立维护各节点瞬态安检提示：MODEL_DELTA 高频吐字绝不触碰该 Map，
+  // 避免父页为画布每帧重建 liveGateByNode 进而触发 React Flow 受控节点反复重测。
+  const [gatesByNode, setGatesByNode] = useState(() => new Map());
   const [streamNodeId, setStreamNodeId] = useState(null);
   // 3C：交接光点的连接代际 + 新鲜水位 + runSeq 去重状态机（纯逻辑在 handoffPulse.ts）。
   const watermarkRef = useRef(new PulseWatermark());
@@ -148,15 +151,21 @@ export function useRunStream(runId, live, options = {}) {
     if (!nodeId) return;
     const bucketId = ensureBucketId(nodeId);
     const timingAllowed = isTimingAllowed(nodeId);
+    const nextGate = { ...gate, tool };
     setStreamNodeId(nodeId);
     setStreamsByNode(previous => ({
       ...previous,
       [nodeId]: {
         ...(previous[nodeId] ?? { ...EMPTY_LIVE, bucketId, timingValid: timingAllowed }),
         bucketId: previous[nodeId]?.bucketId || bucketId,
-        gate: { ...gate, tool }
+        gate: nextGate
       }
     }));
+    setGatesByNode(previous => {
+      const next = new Map(previous);
+      next.set(nodeId, nextGate);
+      return next;
+    });
   };
 
   /** 新一轮模型调用开始：丢掉该节点的上一轮正文，避免 T1 的尾巴混进 T2。 */
@@ -167,6 +176,12 @@ export function useRunStream(runId, live, options = {}) {
       if (!previous[nodeId]) return previous;
       const next = { ...previous };
       delete next[nodeId];
+      return next;
+    });
+    setGatesByNode(previous => {
+      if (!previous.has(nodeId)) return previous;
+      const next = new Map(previous);
+      next.delete(nodeId);
       return next;
     });
   };
@@ -184,6 +199,12 @@ export function useRunStream(runId, live, options = {}) {
       if (!bucket || bucket.gate == null) return previous;
       return { ...previous, [nodeId]: { ...bucket, gate: null } };
     });
+    setGatesByNode(previous => {
+      if (!previous.has(nodeId)) return previous;
+      const next = new Map(previous);
+      next.delete(nodeId);
+      return next;
+    });
   };
 
   /** 断线：立刻作废所有在途桶的观察计时，撤下失效的瞬态安检提示，并标记失去连续性。 */
@@ -195,6 +216,7 @@ export function useRunStream(runId, live, options = {}) {
     for (const nodeId of bucketByNodeRef.current.keys()) {
       staleBucketsRef.current.add(nodeId);
     }
+    setGatesByNode(previous => (previous.size === 0 ? previous : new Map()));
     setStreamsByNode(previous => {
       const entries = Object.entries(previous);
       if (entries.length === 0) return previous;
@@ -270,6 +292,7 @@ export function useRunStream(runId, live, options = {}) {
           resumedNodesRef.current.clear();
           staleBucketsRef.current.clear();
           setStreamsByNode({});
+          setGatesByNode(previous => (previous.size === 0 ? previous : new Map()));
         }
       } catch {
         // 事件正文异常不应影响缓存失效；实时缓冲由后续帧自行修正。
@@ -355,6 +378,7 @@ export function useRunStream(runId, live, options = {}) {
   // 切换运行时必须清空：上一个运行的实时正文不能出现在新运行的节点抽屉里。
   useEffect(() => {
     setStreamsByNode({});
+    setGatesByNode(previous => (previous.size === 0 ? previous : new Map()));
     setStreamNodeId(null);
     bucketByNodeRef.current.clear();
     bucketSeqRef.current = 0;
@@ -372,6 +396,7 @@ export function useRunStream(runId, live, options = {}) {
     reasoningText: active?.reasoning ?? '',
     lastGateEvent: active?.gate ?? null,
     streamsByNode,
+    gatesByNode,
     streamNodeId
   };
 }
@@ -479,14 +504,17 @@ export function useRunExecution(runId) {
     () => pulseEntries.filter(entry => entry.runId === runId),
     [pulseEntries, runId]
   );
-  const pulse =
-    pulses.length > 0
-      ? {
-          runId: pulses[pulses.length - 1].runId,
-          edgeId: pulses[pulses.length - 1].edgeId,
-          runSeq: pulses[pulses.length - 1].runSeq
-        }
-      : null;
+  const pulse = useMemo(
+    () =>
+      pulses.length > 0
+        ? {
+            runId: pulses[pulses.length - 1].runId,
+            edgeId: pulses[pulses.length - 1].edgeId,
+            runSeq: pulses[pulses.length - 1].runSeq
+          }
+        : null,
+    [pulses]
+  );
 
   const stream = useRunStream(runId, Boolean(runId) && live, { onHandoffAccepted });
 
@@ -506,6 +534,7 @@ export function useRunExecution(runId) {
     streamText: stream.streamText,
     streamReasoning: stream.reasoningText,
     streamsByNode: stream.streamsByNode,
+    gatesByNode: stream.gatesByNode,
     streamNodeId: stream.streamNodeId,
     lastGateEvent: stream.lastGateEvent,
     // 3C：最新单条 `pulse`（兼容单边读取）+ 同帧多下游全集 `pulses`（每条绑定 runId）。

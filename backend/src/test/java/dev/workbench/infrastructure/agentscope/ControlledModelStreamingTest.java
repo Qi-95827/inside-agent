@@ -332,4 +332,102 @@ class ControlledModelStreamingTest {
         runtime.deliveredMessageBatches.getFirst(),
         "ControlledModel 必须逐条保留 Msg 边界，绝不能先拼成单串再做归因");
   }
+
+  @Test
+  void mergesStreamingToolCallFragmentsAndEliminatesPlaceholderEntry() {
+    var runtime = new RecordingRuntime();
+    var usage = ChatUsage.builder().inputTokens(120).outputTokens(35).build();
+    // 真实复现 AgentScope 2.0.4 OpenAI/DeepSeek 流式工具调用分帧格式：
+    // 首帧携带 id/name 与空 input，后续参数碎片以 id=""、name="__fragment__"、content 携带 JSON 增量。
+    var delegate =
+        streamingModel(
+            List.of(
+                chunk(null, TextBlock.builder().text("我先读取授权文件。").build()),
+                chunk(
+                    null,
+                    ToolUseBlock.builder()
+                        .id("call_read_1")
+                        .name("read_authorized_file")
+                        .input(Map.of())
+                        .content("")
+                        .build()),
+                chunk(
+                    null,
+                    ToolUseBlock.builder()
+                        .id("")
+                        .name("__fragment__")
+                        .input(Map.of())
+                        .content("{\"path\":")
+                        .build()),
+                chunk(
+                    usage,
+                    ToolUseBlock.builder()
+                        .id("")
+                        .name("__fragment__")
+                        .input(Map.of())
+                        .content("\"index.html\"}")
+                        .build())));
+
+    model(delegate, runtime).stream(List.of(), List.of(), null).blockLast();
+
+    var toolCalls = runtime.payload.responseToolCalls();
+    assertEquals(1, toolCalls.size(), "流式碎片必须合并回原工具调用，绝不出现第二个 __fragment__ 条目");
+    assertEquals("call_read_1", toolCalls.getFirst().id());
+    assertEquals("read_authorized_file", toolCalls.getFirst().name());
+    assertEquals("{\"path\":\"index.html\"}", toolCalls.getFirst().argumentsJson());
+  }
+
+  @Test
+  void mergesMultipleStreamingToolCallsInOrderAndMasksSensitiveArguments() {
+    var runtime = new RecordingRuntime();
+    var delegate =
+        streamingModel(
+            List.of(
+                // 异常孤立碎片（无前置工具头帧）必须被忽略，绝不污染玻璃盒轨迹。
+                chunk(
+                    null,
+                    ToolUseBlock.builder()
+                        .id("")
+                        .name("__fragment__")
+                        .input(Map.of())
+                        .content("{\"orphan\":true}")
+                        .build()),
+                chunk(
+                    null,
+                    ToolUseBlock.builder()
+                        .id("call_1")
+                        .name("read_authorized_file")
+                        .input(Map.of())
+                        .content("{\"path\":\"index.")
+                        .build()),
+                chunk(
+                    null,
+                    ToolUseBlock.builder()
+                        .id("")
+                        .name("__fragment__")
+                        .input(Map.of())
+                        .content("html\"}")
+                        .build()),
+                chunk(
+                    null,
+                    ToolUseBlock.builder()
+                        .id("call_2")
+                        .name("http_probe")
+                        .input(Map.of())
+                        .content("{\"token\":\"sk-1234567890abcdef1234567890\"}")
+                        .build())));
+
+    model(delegate, runtime).stream(List.of(), List.of(), null).blockLast();
+
+    var toolCalls = runtime.payload.responseToolCalls();
+    assertEquals(2, toolCalls.size());
+    assertEquals("call_1", toolCalls.get(0).id());
+    assertEquals("read_authorized_file", toolCalls.get(0).name());
+    assertEquals("{\"path\":\"index.html\"}", toolCalls.get(0).argumentsJson());
+    assertEquals("call_2", toolCalls.get(1).id());
+    assertEquals("http_probe", toolCalls.get(1).name());
+    assertFalse(
+        toolCalls.get(1).argumentsJson().contains("sk-1234567890abcdef1234567890"),
+        "拼装后的流式工具参数落盘前仍必须经过敏感字段脱敏");
+  }
 }

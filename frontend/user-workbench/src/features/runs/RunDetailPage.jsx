@@ -62,6 +62,8 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { translate } from '../../i18n';
 import { useAuth } from '../auth/AuthGate';
 
+const EMPTY_LIST = [];
+
 /** 运行详情：三档视角 + 流程 / 回放 / 时间轴 / 对照 / 交付 / 列表六视图 + 右侧节点抽屉。 */
 export default function RunDetailPage() {
   const { t, locale } = useI18n();
@@ -121,6 +123,38 @@ export default function RunDetailPage() {
     },
     [rememberInspectorTrigger]
   );
+  // 稳定边与交接回调：避免流式吐字导致 RunDetailPage 重渲染时把新函数引用传进 RunFlowGraph，
+  // 引起 graphEdges 每帧无意义重建。
+  const handleSelectFlowEdge = useCallback(
+    edge => {
+      rememberInspectorTrigger();
+      setSelectedId(edge.toNodeId);
+      setSelectedEdge(edge);
+      setSelectedRevisionEdge(null);
+      setInspectorOpen(true);
+    },
+    [rememberInspectorTrigger]
+  );
+  const handleSelectFlowRevisionEdge = useCallback(
+    revision => {
+      // 反思回边没有 from/to 节点字段：定位到写节点（target）并单独展示这条回边的真实计数。
+      rememberInspectorTrigger();
+      setSelectedRevisionEdge(revision);
+      setSelectedEdge(null);
+      setSelectedId(revision?.targetNodeId ?? null);
+      setInspectorOpen(true);
+    },
+    [rememberInspectorTrigger]
+  );
+  const handleOpenFlowHandoff = useCallback((edge, trigger) => {
+    // 记录触发按钮：关闭抽屉后据此归还键盘焦点。
+    handoffTriggerRef.current = trigger ?? null;
+    setHandoffEdge({
+      fromNodeId: edge.fromNodeId,
+      toNodeId: edge.toNodeId
+    });
+  }, []);
+
   const [compareTargetRunId, setCompareTargetRunId] = useState('');
   const consumedQueryRequest = useRef('');
   // 画布稳定容器：胶囊按钮因切档被卸载时，把键盘焦点还到这里而不是丢到 body。
@@ -192,6 +226,7 @@ export default function RunDetailPage() {
     streamConnected,
     streamNodeId,
     streamsByNode,
+    gatesByNode,
     pulse,
     pulses,
     loading,
@@ -209,14 +244,17 @@ export default function RunDetailPage() {
     staleTime: 5_000
   });
 
-  // 画布微状态的零请求数据源：实时单条 gate + 真实待审批节点集合。
-  const liveGateByNode = useMemo(() => {
+  // 画布微状态的零请求数据源：优先直接复用 useRunStream 的独立 gatesByNode（MODEL_DELTA 吐字期间
+  // 引用恒定不变，绝不连累画布重建节点）；仅在单测 stub 未提供 gatesByNode 时回退派生。
+  const fallbackGateByNode = useMemo(() => {
+    if (gatesByNode instanceof Map) return null;
     const map = new Map();
     for (const [nodeId, bucket] of Object.entries(streamsByNode ?? {})) {
       if (bucket?.gate) map.set(nodeId, bucket.gate);
     }
     return map;
-  }, [streamsByNode]);
+  }, [gatesByNode, streamsByNode]);
+  const liveGateByNode = gatesByNode instanceof Map ? gatesByNode : fallbackGateByNode;
   const pendingApprovalIds = useMemo(
     () => pendingApprovalNodeIds(toolApprovalsQuery.data),
     [toolApprovalsQuery.data]
@@ -696,9 +734,9 @@ export default function RunDetailPage() {
                 <Box sx={{ height: '100%', position: 'relative' }}>
                   <ErrorBoundary scope="canvas" resetKeys={[runId, selectedId]}>
                     <RunFlowGraph
-                      nodes={view.nodes ?? []}
-                      edges={view.edges ?? []}
-                      revisionEdges={view.revisionEdges ?? []}
+                      nodes={view.nodes ?? EMPTY_LIST}
+                      edges={view.edges ?? EMPTY_LIST}
+                      revisionEdges={view.revisionEdges ?? EMPTY_LIST}
                       runId={runId}
                       selectedId={selectedId}
                       selectedEdgeId={
@@ -717,38 +755,18 @@ export default function RunDetailPage() {
                       // 跟随目标仅由服务端权威 focus / RUNNING 节点派生，绝不随高频 MODEL_DELTA 的 streamNodeId 抖动。
                       activeNodeId={
                         view?.focus?.active?.[0]?.nodeId ??
-                        (view?.nodes ?? []).find(item => item.status === 'RUNNING')?.id ??
+                        (view?.nodes ?? EMPTY_LIST).find(item => item.status === 'RUNNING')?.id ??
                         null
                       }
                       pulse={pulse}
                       pulses={pulses}
                       // L1 隐藏边中点胶囊与右上边清单，减少首屏噪音；L2/L3 显性化交接入口。
                       showHandoffCapsule={effectiveMode !== 'simple'}
-                      // 引用稳定：`selectNode` 由 useCallback 恒定，绝不因父页面状态刷新击穿 FlowNode 的 memo。
+                      // 引用稳定：`selectNode` 与边回调均由 useCallback 恒定，绝不因父页面流式刷新击穿画布。
                       onSelectNode={selectNode}
-                      onSelectEdge={edge => {
-                        rememberInspectorTrigger();
-                        setSelectedId(edge.toNodeId);
-                        setSelectedEdge(edge);
-                        setSelectedRevisionEdge(null);
-                        setInspectorOpen(true);
-                      }}
-                      onSelectRevisionEdge={revision => {
-                        // 反思回边没有 from/to 节点字段：定位到写节点（target）并单独展示这条回边的真实计数。
-                        rememberInspectorTrigger();
-                        setSelectedRevisionEdge(revision);
-                        setSelectedEdge(null);
-                        setSelectedId(revision?.targetNodeId ?? null);
-                        setInspectorOpen(true);
-                      }}
-                      onOpenHandoff={(edge, trigger) => {
-                        // 记录触发按钮：关闭抽屉后据此归还键盘焦点。
-                        handoffTriggerRef.current = trigger ?? null;
-                        setHandoffEdge({
-                          fromNodeId: edge.fromNodeId,
-                          toNodeId: edge.toNodeId
-                        });
-                      }}
+                      onSelectEdge={handleSelectFlowEdge}
+                      onSelectRevisionEdge={handleSelectFlowRevisionEdge}
+                      onOpenHandoff={handleOpenFlowHandoff}
                     />
                   </ErrorBoundary>
 
