@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -139,6 +139,7 @@ export default function NodeInspector({
   selectedEdge,
   revisionEdge,
   glassboxRequest,
+  onGlassboxClose,
   liveStream = null,
   hasBreakpoint = false,
   onToggleBreakpoint,
@@ -153,11 +154,32 @@ export default function NodeInspector({
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogSection, setDialogSection] = useState('result');
+  // 追踪本次弹窗是否由深链请求打开：浏览器后退或父页降档清掉 glassboxRequest 时，
+  // 即使检查器保持挂载，也能同步关闭对应弹窗，且绝不误关用户手动打开的透视窗口。
+  const openedByRequestNonceRef = useRef(null);
+  const previousRunIdRef = useRef(runId);
 
-  // 由运行详情页的 URL Query（nodeId + glassbox）驱动，自动展开目标节点的宽屏透视 Tab。
+  // 跨运行切换时强制关闭透视弹窗并复位深链追踪，避免旧运行窗口残留在新运行页面上；
+  // 首次挂载不触发重置，避免抹掉首屏直链传入的 glassboxRequest。
   useEffect(() => {
-    if (!glassboxRequest || glassboxRequest.nodeId !== node?.id) return;
+    if (previousRunIdRef.current === runId) return;
+    previousRunIdRef.current = runId;
+    openedByRequestNonceRef.current = null;
+    setDialogOpen(false);
+  }, [runId]);
+
+  // 由运行详情页的 URL Query（nodeId + glassbox）驱动，自动展开与退出目标节点的宽屏透视 Tab。
+  useEffect(() => {
+    if (!glassboxRequest) {
+      if (openedByRequestNonceRef.current != null) {
+        openedByRequestNonceRef.current = null;
+        setDialogOpen(false);
+      }
+      return;
+    }
+    if (glassboxRequest.nodeId !== node?.id) return;
     const allowed = ['react', 'result', 'handoff', 'gateway', 'llm', 'assembly'];
+    openedByRequestNonceRef.current = glassboxRequest.nonce ?? true;
     setDialogSection(
       allowed.includes(glassboxRequest.section) ? glassboxRequest.section : 'result'
     );
@@ -179,6 +201,7 @@ export default function NodeInspector({
   const elapsed = nodeDuration(node, generatedAt);
 
   const openGlassbox = section => {
+    openedByRequestNonceRef.current = null;
     setDialogSection(section);
     setDialogOpen(true);
   };
@@ -786,7 +809,11 @@ export default function NodeInspector({
         open={dialogOpen && Boolean(node)}
         activeSection={dialogSection}
         onSectionChange={setDialogSection}
-        onClose={() => setDialogOpen(false)}
+        onClose={() => {
+          openedByRequestNonceRef.current = null;
+          setDialogOpen(false);
+          onGlassboxClose?.();
+        }}
         node={node}
         detail={detail}
         attempts={attempts}

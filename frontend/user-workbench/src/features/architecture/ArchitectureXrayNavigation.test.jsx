@@ -23,7 +23,17 @@ const steps = Array.from({ length: 12 }, (_, index) => ({
 const xray = {
   runId: 'run-1',
   summary: { activeModules: 1, modules: 1 },
-  modules: [],
+  modules: [
+    {
+      id: 'run-lifecycle',
+      status: 'ACTIVE',
+      layer: 'orchestration',
+      invocations: 2,
+      durationMs: 120,
+      gateBlocks: 0,
+      anchorNodes: ['node-1']
+    }
+  ],
   steps,
   limitations: []
 };
@@ -111,5 +121,39 @@ describe('Architecture 实时 X 光导航状态', () => {
 
     await waitFor(() => expect(runsApi.architectureXray).toHaveBeenLastCalledWith('run-2'));
     expect(sliderValue()).toBe(12);
+  });
+
+  it('后退回到 X 光且轨迹请求异步迟到时，待控件挂载后仍准确归还焦点', async () => {
+    let resolveDelayed;
+    runsApi.architectureXray.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveDelayed = resolve;
+        })
+    );
+    renderAt('/architecture?mode=xray&run=run-1&step=8&focus=xray-open-step');
+
+    // 首帧数据尚未到达，按钮尚未挂载。
+    expect(screen.queryByTestId('xray-open-step')).toBeNull();
+
+    // 异步轨迹返回后：滑块恢复第 8 步，焦点精准落在 xray-open-step。
+    resolveDelayed(xray);
+    const openBtn = await screen.findByTestId('xray-open-step');
+    await waitFor(() => expect(sliderValue()).toBe(8));
+    await waitFor(() => expect(document.activeElement).toBe(openBtn));
+  });
+
+  it('从模块卡锚点跳出后浏览器后退，焦点归还到对应模块锚点而非底部步骤按钮', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderAt('/architecture?mode=xray&run=run-1&step=8');
+
+    const anchor = await screen.findByTestId('xray-anchor-run-lifecycle');
+    await user.click(anchor);
+    expect(await screen.findByTestId('run-location')).toHaveTextContent('/runs/run-1');
+
+    await user.click(screen.getByRole('button', { name: '返回' }));
+    const restoredAnchor = await screen.findByTestId('xray-anchor-run-lifecycle');
+    await waitFor(() => expect(sliderValue()).toBe(8));
+    await waitFor(() => expect(document.activeElement).toBe(restoredAnchor));
   });
 });

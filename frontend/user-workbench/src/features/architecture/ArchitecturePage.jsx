@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Box,
   Button,
@@ -60,30 +60,32 @@ export default function ArchitecturePage() {
   // 三态模式挂在 URL 上：static（静态架构图，默认）/ internals（内置内核与安全图鉴）/ xray（实时 X 光）。
   const rawMode = params.get('mode');
   const mode = rawMode === 'xray' ? 'xray' : rawMode === 'internals' ? 'internals' : 'static';
-  // X 光已加载运行与回放步数同样落在 URL 上：浏览器后退/刷新都能恢复，运行 A→B 时步数立即清空。
+  // X 光已加载运行、回放步数与白名单触发控件均落在 URL 上：后退/刷新可恢复，运行 A→B 时步数清空。
   const xrayRun = params.get('run') ?? '';
   const rawStep = Number(params.get('step'));
   const xrayStep =
     Number.isInteger(rawStep) && rawStep >= 0 && params.get('step') !== null ? rawStep : null;
-  const rememberXrayState = ({ runId, step, focus }) => {
-    const copy = new URLSearchParams(params);
-    copy.set('mode', 'xray');
-    if (runId) copy.set('run', runId);
-    else copy.delete('run');
-    if (step != null) copy.set('step', String(step));
-    else copy.delete('step');
-    if (focus && /^xray-[A-Za-z0-9_-]+$/.test(focus)) copy.set('focus', focus);
-    else copy.delete('focus');
-    setParams(copy, { replace: true });
-  };
-  // 仅允许 X 光面板自身的控件标识，避免把任意 URL 文本当成选择器。
-  useEffect(() => {
-    if (mode !== 'xray') return;
-    const focus = params.get('focus');
-    if (!focus || !/^xray-[A-Za-z0-9_-]+$/.test(focus)) return;
-    const target = document.querySelector(`[data-testid="${focus}"]`);
-    if (target && typeof target.focus === 'function') target.focus();
-  }, [mode, params]);
+  const rawFocus = params.get('focus');
+  const xrayFocus = rawFocus && /^xray-[A-Za-z0-9_-]+$/.test(rawFocus) ? rawFocus : '';
+  const rememberXrayState = useCallback(
+    ({ runId, step, focus }) => {
+      setParams(
+        previous => {
+          const copy = new URLSearchParams(previous);
+          copy.set('mode', 'xray');
+          if (runId) copy.set('run', runId);
+          else copy.delete('run');
+          if (step != null) copy.set('step', String(step));
+          else copy.delete('step');
+          if (focus && /^xray-[A-Za-z0-9_-]+$/.test(focus)) copy.set('focus', focus);
+          else copy.delete('focus');
+          return copy;
+        },
+        { replace: true }
+      );
+    },
+    [setParams]
+  );
   const setMode = next => {
     const copy = new URLSearchParams(params);
     if (next === 'static') copy.delete('mode');
@@ -199,6 +201,7 @@ export default function ArchitecturePage() {
         <ArchitectureXrayPanel
           initialRunId={xrayRun}
           initialStep={xrayStep}
+          initialFocus={xrayFocus}
           onStateChange={rememberXrayState}
           onOpenRun={(runId, nodeId, tab) => navigate(architectureRunLink(runId, nodeId, tab))}
         />

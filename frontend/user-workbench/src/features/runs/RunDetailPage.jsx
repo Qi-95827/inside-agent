@@ -93,6 +93,14 @@ export default function RunDetailPage() {
   // 深链来源快照：进入 ?nodeId=&glassbox= 前记下原 Tab、选中态、滚动位置与触发控件，后退时整体归还。
   const deepLinkOriginRef = useRef(null);
   const previousRequestedNodeRef = useRef(null);
+  // 打开诊断抽屉时的页内触发元素：从抽屉内点「查看节点结论」再后退时，抽屉已卸载，可优先还焦给它。
+  const diagnosticsTriggerRef = useRef(null);
+  const openDiagnosticsDrawer = useCallback(() => {
+    const active = document.activeElement;
+    diagnosticsTriggerRef.current =
+      active instanceof HTMLElement && active !== document.body ? active : null;
+    setDiagnosticsRunId(runId);
+  }, [runId]);
   // 交接透视：保存被点开的边端点，抽屉自己负责取 occurrences 与三列。
   const [handoffEdge, setHandoffEdge] = useState(null);
 
@@ -185,6 +193,8 @@ export default function RunDetailPage() {
     writeRunViewMode(normalized);
     setDeepLinkOverrideMode(null);
     setGlassboxRequest(null);
+    // 用户主动切换视角档位后，不再用旧深链来源覆盖新档位与新状态。
+    deepLinkOriginRef.current = null;
     setTab(current => ensureValidTab(current, normalized));
     // L1 默认收起右侧检查器，回到「简洁使用」。
     if (normalized === 'simple') setInspectorOpen(false);
@@ -346,6 +356,7 @@ export default function RunDetailPage() {
     consumedQueryRequest.current = '';
     deepLinkOriginRef.current = null;
     previousRequestedNodeRef.current = null;
+    diagnosticsTriggerRef.current = null;
   }, [runId]);
 
   useEffect(() => {
@@ -379,7 +390,11 @@ export default function RunDetailPage() {
         selectedRevisionEdge,
         inspectorOpen,
         scrollY: typeof window === 'undefined' ? 0 : window.scrollY,
-        focusEl: document.activeElement instanceof HTMLElement ? document.activeElement : null
+        focusEl:
+          document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+            ? document.activeElement
+            : null,
+        fallbackFocusEl: diagnosticsTriggerRef.current
       };
     }
     const allowed = ['react', 'result', 'handoff', 'gateway', 'llm', 'assembly'];
@@ -399,25 +414,26 @@ export default function RunDetailPage() {
   useEffect(() => {
     const previous = previousRequestedNodeRef.current;
     previousRequestedNodeRef.current = requestedNodeId ?? null;
-    if (!previous || requestedNodeId) return;
-    if (!glassboxRequest) return;
+    if (!previous || requestedNodeId) return undefined;
     const origin = deepLinkOriginRef.current;
     deepLinkOriginRef.current = null;
     setGlassboxRequest(null);
     setDeepLinkOverrideMode(null);
-    if (!origin) return;
-    setTab(origin.tab);
+    if (!origin) return undefined;
+    setTab(ensureValidTab(origin.tab, preferredMode));
     setSelectedId(origin.selectedId ?? null);
     setSelectedEdge(origin.selectedEdge ?? null);
     setSelectedRevisionEdge(origin.selectedRevisionEdge ?? null);
     setInspectorOpen(Boolean(origin.inspectorOpen));
-    window.requestAnimationFrame(() => {
+    const raf = window.requestAnimationFrame(() => {
       const scrolling = document.scrollingElement;
       if (scrolling) scrolling.scrollTop = origin.scrollY ?? 0;
       if (origin.focusEl?.isConnected) origin.focusEl.focus();
+      else if (origin.fallbackFocusEl?.isConnected) origin.fallbackFocusEl.focus();
       else canvasFocusRef.current?.focus();
     });
-  }, [requestedNodeId, glassboxRequest]);
+    return () => window.cancelAnimationFrame(raf);
+  }, [requestedNodeId, preferredMode]);
 
   // 同 runId、且不含 nodeId/node/glassbox 的新导航：清除瞬态升档并把非法 Tab 收敛回 flow。
   useEffect(() => {
@@ -657,6 +673,7 @@ export default function RunDetailPage() {
         selectedEdge={selectedEdge}
         revisionEdge={selectedRevisionEdge}
         glassboxRequest={glassboxRequest}
+        onGlassboxClose={() => setGlassboxRequest(null)}
         // 只把当前选中节点的实时缓冲传下去：并行节点的增量互不干扰。
         liveStream={selectedId ? (streamsByNode?.[selectedId] ?? null) : null}
         hasBreakpoint={Boolean(node && breakpoints.has(node.id))}
@@ -719,7 +736,7 @@ export default function RunDetailPage() {
         }}
         // 诊断抽屉在服务端是管理员专属：普通用户不展示入口，避免点开必吃 403。
         diagnoseVisible={canUseDiagnostics && isAbnormal}
-        onDiagnose={() => setDiagnosticsRunId(runId)}
+        onDiagnose={openDiagnosticsDrawer}
       />
 
       <RunDiagnosticsBanner
@@ -729,7 +746,7 @@ export default function RunDetailPage() {
         workspaceDelivered={workspaceDelivered}
         isAbnormal={isAbnormal}
         canUseDiagnostics={canUseDiagnostics}
-        onOpenDrawer={() => setDiagnosticsRunId(runId)}
+        onOpenDrawer={openDiagnosticsDrawer}
         onSelectNode={id => selectNode(id, { switchToFlow: true })}
       />
 

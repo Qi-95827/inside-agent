@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -82,15 +82,26 @@ function ModuleCard({ module, t, onOpen }) {
         </Typography>
       )}
       {active && module.anchorNodes?.length > 0 && (
-        <Typography
-          variant="caption"
-          color="primary"
-          sx={{ display: 'block', mt: 0.5, cursor: 'pointer' }}
+        <Box
+          component="button"
+          type="button"
           data-testid={`xray-anchor-${module.id}`}
-          onClick={() => onOpen(module.anchorNodes[0], module.id)}
+          onClick={() => onOpen(module.anchorNodes[0], module.id, `xray-anchor-${module.id}`)}
+          sx={{
+            display: 'block',
+            mt: 0.5,
+            p: 0,
+            border: 0,
+            background: 'none',
+            color: 'primary.main',
+            fontSize: '0.75rem',
+            fontFamily: 'inherit',
+            cursor: 'pointer',
+            textAlign: 'left'
+          }}
         >
           {t('xray.jump', { node: module.anchorNodes[0].slice(0, 8) })}
-        </Typography>
+        </Box>
       )}
     </Box>
   );
@@ -105,6 +116,7 @@ function ModuleCard({ module, t, onOpen }) {
 export default function ArchitectureXrayPanel({
   initialRunId = '',
   initialStep = null,
+  initialFocus = '',
   onOpenRun,
   onStateChange
 }) {
@@ -113,6 +125,7 @@ export default function ArchitectureXrayPanel({
   const [loaded, setLoaded] = useState(initialRunId);
   const [step, setStep] = useState(initialStep);
   const [stepReset, setStepReset] = useState(false);
+  const restoredFocusKeyRef = useRef('');
 
   // 浏览器后退/前进只改变 URL：已加载运行与步数必须跟随 URL 恢复，不能停留在旧内存状态。
   useEffect(() => {
@@ -163,9 +176,22 @@ export default function ArchitectureXrayPanel({
 
   const latestStep = visible[visible.length - 1] ?? null;
 
-  const open = (nodeId, moduleId) => {
+  // 异步回焦：后退回到 X 光时轨迹请求可能尚未落地，待目标控件真实挂载后再一次性还焦，
+  // 绝不因首帧节点尚未出现而丢焦点，也不在后续交互中反复抢焦。
+  useEffect(() => {
+    if (!initialFocus || !/^xray-[A-Za-z0-9_-]+$/.test(initialFocus)) return;
+    const focusKey = `${loaded}|${initialStep ?? ''}|${initialFocus}`;
+    if (restoredFocusKeyRef.current === focusKey) return;
+    const target = document.querySelector(`[data-testid="${initialFocus}"]`);
+    if (target && typeof target.focus === 'function') {
+      restoredFocusKeyRef.current = focusKey;
+      target.focus();
+    }
+  }, [initialFocus, initialStep, loaded, data, steps.length]);
+
+  const open = (nodeId, moduleId, triggerFocus = 'xray-open-step') => {
     if (!nodeId) return;
-    onStateChange?.({ runId: loaded, step: current, focus: 'xray-open-step' });
+    onStateChange?.({ runId: loaded, step: current, focus: triggerFocus });
     onOpenRun?.(loaded, nodeId, MODULE_TAB[moduleId] ?? 'result', moduleId);
   };
 
