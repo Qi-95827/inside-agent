@@ -55,6 +55,8 @@ export default function TaskIdeaDialog({
   const [planOpen, setPlanOpen] = useState(false);
   const lastAutoIdeaRef = useRef('');
   const openedRef = useRef(false);
+  /** 每次关闭弹窗递增，阻断旧会话在途创建/整理回调污染下一次打开。 */
+  const openEpochRef = useRef(0);
   /** 单调递增的整理纪元：只允许最新一次整理回写草稿与状态。 */
   const draftSeqRef = useRef(0);
 
@@ -122,6 +124,7 @@ export default function TaskIdeaDialog({
 
   useEffect(() => {
     if (!open) {
+      if (openedRef.current) openEpochRef.current += 1;
       openedRef.current = false;
       lastAutoIdeaRef.current = '';
       // 关闭弹窗后任何仍在途的整理响应都必须作废，不能回写下一次打开的草稿。
@@ -135,16 +138,16 @@ export default function TaskIdeaDialog({
         : 'mock';
     if (!openedRef.current) {
       openedRef.current = true;
-      // 仅在弹窗新打开时同步父级执行模型；后续整理方式变化绝不覆盖用户选定的执行模型。
+      // 父级执行连接只初始化执行模型；整理方式每次新开一律回到本地规则（零外呼），
+      // 付费整理必须由用户在弹窗内显式选择并触发。
       setModelValue(value);
+      setMode('LOCAL');
     }
     const incoming = initialIdea.trim();
     if (!incoming || incoming === lastAutoIdeaRef.current) return;
     lastAutoIdeaRef.current = incoming;
-    const nextMode = value === 'mock' ? 'LOCAL' : value;
     setIdea(incoming);
-    setMode(nextMode);
-    generate(incoming, nextMode);
+    generate(incoming, 'LOCAL');
   }, [open, initialIdea, initialModelMode, initialModelConnectionId, generate]);
 
   function taskInput() {
@@ -186,6 +189,7 @@ export default function TaskIdeaDialog({
   }
 
   async function create() {
+    const epoch = openEpochRef.current;
     setError('');
     setPhase('create');
     try {
@@ -195,17 +199,20 @@ export default function TaskIdeaDialog({
         let workspace = prepared?.fileSet === fileSet ? prepared.workspace : null;
         if (!workspace) {
           workspace = await workspacesApi.fromIdea(files);
+          if (epoch !== openEpochRef.current) return;
           setPrepared({ fileSet, workspace });
         }
         Object.assign(input, { workspaceId: workspace.id, fileScopes: files, writeEnabled: true });
       }
       if (form.entryKind === 'GENERAL') input.workflowTemplate = 'dual-analysis';
       const task = await tasksApi.create(input);
+      if (epoch !== openEpochRef.current) return;
       onCreated?.(task.runId);
     } catch (failure) {
+      if (epoch !== openEpochRef.current) return;
       setError(failure.message);
     } finally {
-      setPhase(null);
+      if (epoch === openEpochRef.current) setPhase(null);
     }
   }
 

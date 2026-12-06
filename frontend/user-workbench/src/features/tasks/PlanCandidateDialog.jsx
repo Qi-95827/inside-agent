@@ -289,6 +289,9 @@ export default function PlanCandidateDialog({
           );
 
   const startRun = async () => {
+    const targetCandidateId = current?.id ?? null;
+    if (!targetCandidateId) return;
+    const epoch = plan.sessionEpoch();
     setError('');
     try {
       const selection = parseModelValue(runModel);
@@ -301,8 +304,11 @@ export default function PlanCandidateDialog({
         maxCostMicros:
           selection.modelConnectionId || maxCost == null || maxCost === '' ? null : Number(maxCost)
       });
+      // 若确认在途期间弹窗已关闭、重开或切换到其他候选，丢弃前端关闭/跳转副作用（服务端已创建的运行不受影响）。
+      if (!plan.isCurrentSession(epoch, targetCandidateId)) return;
       onRun?.(created.runId, created.workspaceId);
     } catch (failure) {
+      if (!plan.isCurrentSession(epoch, targetCandidateId)) return;
       setError(failure.message);
     }
   };

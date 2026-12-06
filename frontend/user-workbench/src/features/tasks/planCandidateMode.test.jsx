@@ -39,10 +39,12 @@ function json(status, body) {
 
 function deferred() {
   let resolve;
-  const promise = new Promise(done => {
+  let reject;
+  const promise = new Promise((done, fail) => {
     resolve = done;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 function readyCandidate(id, payload, title = `候选计划 ${id}`) {
@@ -90,20 +92,26 @@ function renderWithProviders(node) {
   );
 }
 
-/** 真实入口：不 Mock PlanCandidateDialog / usePlanCandidate，只替换 HTTP，同时核对规划与创建运行两份载荷。 */
+/** 真实入口：不 Mock PlanCandidateDialog / TaskIdeaDialog / usePlanCandidate，只替换 HTTP，同时核对整理、规划与创建运行三份载荷。 */
 describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
+  let draftPayloads;
   let planPayloads;
   let runPayloads;
   let polledIds;
   let candidatesById;
   let createGates;
+  let runGates;
+  let nextCandidateTitles;
 
   beforeEach(() => {
+    draftPayloads = [];
     planPayloads = [];
     runPayloads = [];
     polledIds = [];
     candidatesById = new Map();
     createGates = [];
+    runGates = [];
+    nextCandidateTitles = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url, options) => {
@@ -119,7 +127,10 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
           });
         if (url === '/api/model-connections') return json(200, connections);
         if (url === '/api/my/agents') return json(200, []);
-        if (url === '/api/task-ideas/draft' && options?.method === 'POST') return json(200, draft);
+        if (url === '/api/task-ideas/draft' && options?.method === 'POST') {
+          draftPayloads.push(JSON.parse(options.body));
+          return json(200, draft);
+        }
         if (url === '/api/plan-candidates' && options?.method === 'POST') {
           const body = JSON.parse(options.body);
           const index = planPayloads.length;
@@ -131,14 +142,21 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
             return json(200, resolved);
           }
           const id = `cand-${index + 1}`;
-          const created = readyCandidate(id, body);
+          const title = nextCandidateTitles[index] ?? `候选计划 ${id}`;
+          const created = readyCandidate(id, body, title);
           candidatesById.set(id, created);
           return json(200, created);
         }
         const runMatch = url.match(/^\/api\/plan-candidates\/([^/]+)\/runs$/);
         if (runMatch && options?.method === 'POST') {
           const body = JSON.parse(options.body);
+          const index = runPayloads.length;
           runPayloads.push({ candidateId: runMatch[1], body });
+          const gate = runGates[index];
+          if (gate) {
+            const outcome = await gate.promise;
+            return json(outcome.status, outcome.body);
+          }
           return json(200, { runId: `run-from-${runMatch[1]}`, workspaceId: 'ws-1' });
         }
         const getMatch = url.match(/^\/api\/plan-candidates\/([^/]+)$/);
@@ -325,5 +343,168 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
       candidateId: 'cand-B',
       body: { modelMode: 'user', modelConnectionId: 'conn-1' }
     });
+  });
+
+  it('B1 真实 TaskComposer 选 BYOK 执行模型后点「整理想法」：自动整理走 LOCAL、候选首开走 MOCK、确认运行保留 BYOK，仅显式选自有整理才外呼', async () => {
+    const user = userEvent.setup({ delay: null });
+    const onCreated = vi.fn();
+    renderWithProviders(<TaskComposer onCreated={onCreated} />);
+
+    await user.click(await screen.findByRole('button', { name: /模拟模型/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /我的模型/ }));
+    await user.type(
+      screen.getByPlaceholderText(/描述你想构建的功能/),
+      '制作可单步演示的冒泡排序网页'
+    );
+
+    // 1. 带着非空想法与 BYOK 执行连接打开「整理想法」：自动整理必须是 LOCAL + null（零付费外呼）。
+    await user.click(screen.getByRole('button', { name: /整理想法/ }));
+    await waitFor(() => expect(draftPayloads).toHaveLength(1));
+    expect(draftPayloads[0]).toMatchObject({
+      idea: '制作可单步演示的冒泡排序网页',
+      mode: 'LOCAL',
+      modelConnectionId: null
+    });
+    expect(await screen.findByText('可编辑草稿')).toBeInTheDocument();
+
+    // 2. 用户显式把「整理方式」切到自有连接并点「重新整理」，才会发起付费整理请求。
+    await user.click(screen.getByRole('combobox', { name: '整理方式' }));
+    await user.click(await screen.findByRole('option', { name: /deepseek-chat/ }));
+    await user.click(screen.getByRole('button', { name: '重新整理' }));
+    await waitFor(() => expect(draftPayloads).toHaveLength(2));
+    expect(draftPayloads[1]).toMatchObject({
+      idea: '制作可单步演示的冒泡排序网页',
+      mode: 'DEEPSEEK',
+      modelConnectionId: 'conn-1'
+    });
+
+    // 3. 关闭再重开「整理想法」：整理方式复位为 LOCAL，再次自动整理仍零外呼。
+    await user.click(screen.getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.queryByText('可编辑草稿')).toBeNull());
+    await user.click(screen.getByRole('button', { name: /整理想法/ }));
+    await waitFor(() => expect(draftPayloads).toHaveLength(3));
+    expect(draftPayloads[2]).toMatchObject({
+      mode: 'LOCAL',
+      modelConnectionId: null
+    });
+
+    // 4. 点「生成执行计划草稿」：候选首开仍走 MOCK + null，确认运行完整保留原 BYOK 执行连接 conn-1。
+    await user.click(await screen.findByRole('button', { name: '生成执行计划草稿' }));
+    await waitFor(() => expect(planPayloads).toHaveLength(1));
+    expect(planPayloads[0].input).toMatchObject({
+      planningModelMode: 'MOCK',
+      modelConnectionId: null
+    });
+
+    await user.click(await screen.findByRole('button', { name: '确认并创建运行' }));
+    await waitFor(() => expect(runPayloads).toHaveLength(1));
+    expect(runPayloads[0]).toMatchObject({
+      candidateId: 'cand-1',
+      body: { modelMode: 'user', modelConnectionId: 'conn-1' }
+    });
+    expect(onCreated).toHaveBeenCalledWith('run-from-cand-1');
+  });
+
+  it('M1 确认创建运行迟到竞态（成功路径）：A 确认在途→关闭→打开 B→A 迟到成功，B 保持打开无导航，随后确认 B 指向 B', async () => {
+    const user = userEvent.setup({ delay: null });
+    const onCreated = vi.fn();
+    const runGateA = deferred();
+    const runGateB = deferred();
+    runGates = [runGateA, runGateB];
+    nextCandidateTitles = ['计划 A 节点', '计划 B 节点'];
+
+    renderWithProviders(<TaskComposer onCreated={onCreated} />);
+
+    await user.click(await screen.findByRole('button', { name: /选择工作区/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /agent\/work-1/ }));
+    await user.type(
+      screen.getByPlaceholderText(/描述你想构建的功能/),
+      '制作可单步演示的冒泡排序网页'
+    );
+    await user.click(await screen.findByRole('button', { name: /高级运行配置/ }));
+    await user.type(
+      screen.getByLabelText('验收条件（每行一条，可选）'),
+      '输入 5,1,4,2,8 后显示升序结果'
+    );
+
+    // 1. 打开 A 并点击确认创建运行，保持请求在途。
+    await user.click(await screen.findByRole('button', { name: '生成执行计划草稿' }));
+    expect(await screen.findByText('计划 A 节点')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '确认并创建运行' }));
+    await waitFor(() => expect(runPayloads).toHaveLength(1));
+    expect(runPayloads[0].candidateId).toBe('cand-1');
+
+    // 2. 在 A 确认未返回时关闭弹窗，重开得到 B。
+    await user.click(screen.getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.queryByText('执行计划草稿')).toBeNull());
+    await user.click(screen.getByRole('button', { name: '生成执行计划草稿' }));
+    expect(await screen.findByText('计划 B 节点')).toBeInTheDocument();
+
+    // 3. 释放 A 迟到成功：服务端 A 的运行不受影响，但前端绝不能关闭 B 或导航到 A。
+    await act(async () => {
+      runGateA.resolve({ status: 200, body: { runId: 'run-from-A', workspaceId: 'ws-1' } });
+    });
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(screen.getByText('计划 B 节点')).toBeInTheDocument();
+
+    // 4. 在 B 中确认创建运行：必须提交给 cand-2 并导航到 B。
+    await user.click(screen.getByRole('button', { name: '确认并创建运行' }));
+    await waitFor(() => expect(runPayloads).toHaveLength(2));
+    expect(runPayloads[1].candidateId).toBe('cand-2');
+    await act(async () => {
+      runGateB.resolve({ status: 200, body: { runId: 'run-from-B', workspaceId: 'ws-1' } });
+    });
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(onCreated).toHaveBeenCalledWith('run-from-B');
+  });
+
+  it('M1 确认创建运行迟到竞态（失败路径）：A 确认在途→关闭→打开 B→A 迟到失败，B 无旧错误且仍可正常确认 B', async () => {
+    const user = userEvent.setup({ delay: null });
+    const onCreated = vi.fn();
+    const runGateA = deferred();
+    const runGateB = deferred();
+    runGates = [runGateA, runGateB];
+    nextCandidateTitles = ['计划 A 节点', '计划 B 节点'];
+
+    renderWithProviders(<TaskComposer onCreated={onCreated} />);
+
+    await user.click(await screen.findByRole('button', { name: /选择工作区/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /agent\/work-1/ }));
+    await user.type(
+      screen.getByPlaceholderText(/描述你想构建的功能/),
+      '制作可单步演示的冒泡排序网页'
+    );
+    await user.click(await screen.findByRole('button', { name: /高级运行配置/ }));
+    await user.type(
+      screen.getByLabelText('验收条件（每行一条，可选）'),
+      '输入 5,1,4,2,8 后显示升序结果'
+    );
+
+    await user.click(await screen.findByRole('button', { name: '生成执行计划草稿' }));
+    expect(await screen.findByText('计划 A 节点')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '确认并创建运行' }));
+    await waitFor(() => expect(runPayloads).toHaveLength(1));
+
+    await user.click(screen.getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.queryByText('执行计划草稿')).toBeNull());
+    await user.click(screen.getByRole('button', { name: '生成执行计划草稿' }));
+    expect(await screen.findByText('计划 B 节点')).toBeInTheDocument();
+
+    // 释放 A 迟到失败：既不写入 Dialog B 的本地 error，也不经由 plan.error 透传到 B。
+    await act(async () => {
+      runGateA.resolve({ status: 500, body: { message: '候选 A 确认超时失败' } });
+    });
+    expect(screen.getByText('计划 B 节点')).toBeInTheDocument();
+    expect(screen.queryByText(/候选 A 确认超时失败/)).toBeNull();
+    expect(onCreated).not.toHaveBeenCalled();
+
+    // 确认 B 仍正常指向 cand-2 并完成导航。
+    await user.click(screen.getByRole('button', { name: '确认并创建运行' }));
+    await waitFor(() => expect(runPayloads).toHaveLength(2));
+    expect(runPayloads[1].candidateId).toBe('cand-2');
+    await act(async () => {
+      runGateB.resolve({ status: 200, body: { runId: 'run-from-B', workspaceId: 'ws-1' } });
+    });
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('run-from-B'));
   });
 });

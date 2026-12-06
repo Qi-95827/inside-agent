@@ -5,14 +5,21 @@ import { planningApi } from '../api/planning';
 /** 候选计划：生成期间按 1.2 秒轮询，进入就绪/失败后自动停止。 */
 export function usePlanCandidate(enabled = true) {
   const [candidateId, setCandidateId] = useState(null);
-  const [generateError, setGenerateError] = useState(null);
+  const [actionError, setActionError] = useState(null);
   const [generatePending, setGeneratePending] = useState(false);
-  /** 对话框每次关闭/重开递增会话纪元，阻断上一会话的迟到响应回写当前候选。 */
+  const [createRunPending, setCreateRunPending] = useState(false);
+  /** 对话框每次关闭/重开递增会话纪元，阻断上一会话的迟到响应回写当前候选、错误或跳转。 */
   const sessionEpochRef = useRef(0);
   /** 同一次会话内的单调生成序号，只采信最后一次发起的候选请求。 */
   const generateSeqRef = useRef(0);
+  /** 同一次会话内的确认创建运行序号，阻断旧会话或已失效候选的迟到确认回写/跳转。 */
+  const createRunSeqRef = useRef(0);
   const candidateIdRef = useRef(null);
   candidateIdRef.current = candidateId;
+
+  const isSessionActive = (epoch, expectedCandidateId) =>
+    epoch === sessionEpochRef.current &&
+    (expectedCandidateId === undefined || candidateIdRef.current === expectedCandidateId);
 
   const candidate = useQuery({
     queryKey: ['plan-candidate', candidateId],
@@ -30,61 +37,99 @@ export function usePlanCandidate(enabled = true) {
       if (epoch !== sessionEpochRef.current || seq !== generateSeqRef.current) return;
       candidateIdRef.current = created.id;
       setCandidateId(created.id);
-      setGenerateError(null);
+      setActionError(null);
       setGeneratePending(false);
     },
     onError: (failure, variables) => {
       if (variables.epoch !== sessionEpochRef.current || variables.seq !== generateSeqRef.current)
         return;
-      setGenerateError(failure);
+      setActionError(failure);
       setGeneratePending(false);
     }
   });
 
-  const cancel = useMutation({
-    mutationFn: id => planningApi.cancelCandidate(id)
+  const cancelMutation = useMutation({
+    mutationFn: ({ id }) => planningApi.cancelCandidate(id),
+    onError: (failure, variables) => {
+      if (!isSessionActive(variables.epoch, variables.id)) return;
+      setActionError(failure);
+    }
   });
 
-  const createRun = useMutation({
-    mutationFn: ({ id, payload }) => planningApi.createRun(id, payload)
+  const createRunMutation = useMutation({
+    mutationFn: ({ id, payload }) => planningApi.createRun(id, payload),
+    onSuccess: (_created, variables) => {
+      if (
+        !isSessionActive(variables.epoch, variables.id) ||
+        variables.seq !== createRunSeqRef.current
+      )
+        return;
+      setCreateRunPending(false);
+    },
+    onError: (failure, variables) => {
+      if (
+        !isSessionActive(variables.epoch, variables.id) ||
+        variables.seq !== createRunSeqRef.current
+      )
+        return;
+      setActionError(failure);
+      setCreateRunPending(false);
+    }
   });
 
-  const revise = useMutation({
-    mutationFn: ({ id, payload }) => planningApi.reviseDraft(id, payload)
+  const reviseMutation = useMutation({
+    mutationFn: ({ id, payload }) => planningApi.reviseDraft(id, payload),
+    onError: (failure, variables) => {
+      if (!isSessionActive(variables.epoch, variables.id)) return;
+      setActionError(failure);
+    }
   });
 
   return {
     candidateId,
     current: candidateId ? (candidate.data ?? null) : null,
-    isLoading: generatePending || (Boolean(candidateId) && candidate.isLoading),
-    error: generateError || candidate.error || cancel.error || createRun.error || revise.error,
+    isLoading: generatePending || createRunPending || (Boolean(candidateId) && candidate.isLoading),
+    // 绝不直接透传未按会话纪元隔离的 mutation.error，避免旧会话迟到失败污染新打开的弹窗。
+    error: actionError || (candidateId ? candidate.error : null),
+    sessionEpoch: () => sessionEpochRef.current,
+    isCurrentSession: (epoch, expectedCandidateId) => isSessionActive(epoch, expectedCandidateId),
     generate: payload => {
       const epoch = sessionEpochRef.current;
       const seq = ++generateSeqRef.current;
-      setGenerateError(null);
+      // 发起新一轮生成同时作废同会话内尚未返回的确认创建序号。
+      createRunSeqRef.current += 1;
+      setActionError(null);
       setGeneratePending(true);
+      setCreateRunPending(false);
       generateMutation.mutate({ payload, epoch, seq });
     },
-    /** 关闭或重开对话框时推进会话纪元并清空旧候选，迟到响应不会回写或劫持确认。 */
+    /** 关闭或重开对话框时推进会话纪元并清空旧候选，迟到响应（生成/确认/取消/改写）均不会回写或劫持当前会话。 */
     reset: () => {
       sessionEpochRef.current += 1;
       generateSeqRef.current += 1;
+      createRunSeqRef.current += 1;
       candidateIdRef.current = null;
       setCandidateId(null);
-      setGenerateError(null);
+      setActionError(null);
       setGeneratePending(false);
-      cancel.reset();
-      createRun.reset();
-      revise.reset();
+      setCreateRunPending(false);
+      cancelMutation.reset();
+      createRunMutation.reset();
+      reviseMutation.reset();
     },
     cancel: () => {
       const activeId = candidateIdRef.current;
-      if (activeId) cancel.mutate(activeId);
+      const epoch = sessionEpochRef.current;
+      if (activeId) cancelMutation.mutate({ id: activeId, epoch });
     },
     createRun: payload => {
       const activeId = candidateIdRef.current;
       if (!activeId) return Promise.reject(new Error('候选计划尚未就绪，请稍后再试。'));
-      return createRun.mutateAsync({ id: activeId, payload });
+      const epoch = sessionEpochRef.current;
+      const seq = ++createRunSeqRef.current;
+      setActionError(null);
+      setCreateRunPending(true);
+      return createRunMutation.mutateAsync({ id: activeId, payload, epoch, seq });
     },
     /**
      * 应用画布修改：落库成功后立刻回读候选，让「确认并创建运行」拿到新的候选摘要。
@@ -94,8 +139,9 @@ export function usePlanCandidate(enabled = true) {
     reviseDraft: async payload => {
       const activeId = candidateIdRef.current;
       if (!activeId) throw new Error('候选计划尚未就绪，请稍后再试。');
-      const result = await revise.mutateAsync({ id: activeId, payload });
-      if (result?.applied && candidateIdRef.current === activeId) await candidate.refetch();
+      const epoch = sessionEpochRef.current;
+      const result = await reviseMutation.mutateAsync({ id: activeId, payload, epoch });
+      if (result?.applied && isSessionActive(epoch, activeId)) await candidate.refetch();
       return result;
     }
   };
