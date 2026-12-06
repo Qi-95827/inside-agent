@@ -323,7 +323,15 @@ function FlowCanvas({
 
   return (
     <Box
-      sx={{ width: '100%', height: '100%', minHeight: 360, bgcolor: googleTokens.canvas }}
+      data-testid="studio-canvas-root"
+      sx={{
+        position: 'relative',
+        overflow: 'hidden',
+        width: '100%',
+        height: '100%',
+        minHeight: 360,
+        bgcolor: googleTokens.canvas
+      }}
       onDragOver={event => {
         event.preventDefault();
         if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
@@ -350,11 +358,14 @@ function FlowCanvas({
         data-testid="studio-keyboard-connect"
         direction="row"
         spacing={0.75}
+        useFlexGap
         sx={{
           position: 'absolute',
           top: 8,
           right: 8,
           zIndex: 4,
+          maxWidth: 'calc(100% - 16px)',
+          flexWrap: 'wrap',
           alignItems: 'center',
           bgcolor: 'var(--wb-surface)',
           border: '1px solid',

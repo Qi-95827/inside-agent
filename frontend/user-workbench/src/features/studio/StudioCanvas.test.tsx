@@ -73,10 +73,13 @@ describe('StudioCanvas 连边手柄', () => {
     }
   });
 
-  it('键盘等价入口走同一 onConnect 回调并校验相同源/目标', async () => {
+  it('键盘等价入口锚定在画布相对定位容器内、走同一 onConnect 回调并校验相同源/目标', async () => {
     const user = userEvent.setup({ delay: null });
     const { props } = renderStudio();
+    const canvasRoot = screen.getByTestId('studio-canvas-root');
+    expect(window.getComputedStyle(canvasRoot).position).toBe('relative');
     const panel = screen.getByTestId('studio-keyboard-connect');
+    expect(canvasRoot.contains(panel)).toBe(true);
 
     const button = within(panel).getByRole('button', { name: '连接' });
     expect(button).toBeDisabled();
