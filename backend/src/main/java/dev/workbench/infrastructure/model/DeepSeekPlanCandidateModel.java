@@ -26,6 +26,11 @@ public class DeepSeekPlanCandidateModel implements PlanCandidateModel {
   }
 
   @Override
+  public boolean usesHostLegacyKey() {
+    return true;
+  }
+
+  @Override
   public Reply propose(String instructions, String input) {
     return propose(instructions, input, null);
   }

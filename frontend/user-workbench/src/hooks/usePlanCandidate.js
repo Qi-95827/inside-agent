@@ -36,6 +36,8 @@ export function usePlanCandidate(enabled = true) {
     isLoading: generate.isPending || candidate.isLoading,
     error: generate.error || candidate.error || cancel.error || createRun.error || revise.error,
     generate: payload => generate.mutate(payload),
+    /** 重新打开对话框时清空上一次的候选，避免短暂展示旧计划。 */
+    reset: () => setCandidateId(null),
     cancel: () => cancel.mutate(),
     createRun: payload => createRun.mutateAsync(payload),
     /**

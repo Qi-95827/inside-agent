@@ -18,7 +18,8 @@ body {
   font-family: inherit;
 }
 
-.react-flow__handle {
+/* 只读画布显式隐藏连接手柄；编辑态工作室的手柄由节点自身样式控制，不能被全局规则封锁。 */
+.wb-readonly-flow .react-flow__handle {
   opacity: 0;
   pointer-events: none;
 }

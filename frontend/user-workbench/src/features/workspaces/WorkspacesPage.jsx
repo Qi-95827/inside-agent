@@ -269,6 +269,16 @@ export default function WorkspacesPage() {
                         <Alert severity="warning">{t('workspace.baseChanged')}</Alert>
                       )}
                       <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap' }}>
+                        {(status.isFetching || status.isLoading) && (
+                          <Typography
+                            variant="caption"
+                            color="text.secondary"
+                            data-testid="workspace-status-refreshing"
+                            sx={{ alignSelf: 'center' }}
+                          >
+                            {t('workspace.statusRefreshing')}
+                          </Typography>
+                        )}
                         <Chip
                           size="small"
                           label={t('workspace.baseCommit', { id: shortId(selected.baseCommit) })}
@@ -281,16 +291,27 @@ export default function WorkspacesPage() {
                         />
                         <Chip
                           size="small"
+                          data-testid="workspace-clean-chip"
                           label={
-                            status.data?.changes ? t('workspace.hasChanges') : t('workspace.clean')
+                            status.isFetching || status.isLoading
+                              ? t('workspace.statusRefreshing')
+                              : status.data?.changes
+                                ? t('workspace.hasChanges')
+                                : t('workspace.clean')
                           }
                           sx={{
-                            bgcolor: status.data?.changes
-                              ? 'var(--wb-warning-bg)'
-                              : 'var(--wb-success-bg)',
-                            color: status.data?.changes
-                              ? 'var(--wb-warning-fg)'
-                              : 'var(--wb-success-fg)'
+                            bgcolor:
+                              status.isFetching || status.isLoading
+                                ? 'action.hover'
+                                : status.data?.changes
+                                  ? 'var(--wb-warning-bg)'
+                                  : 'var(--wb-success-bg)',
+                            color:
+                              status.isFetching || status.isLoading
+                                ? 'text.secondary'
+                                : status.data?.changes
+                                  ? 'var(--wb-warning-fg)'
+                                  : 'var(--wb-success-fg)'
                           }}
                         />
                       </Stack>
@@ -314,7 +335,9 @@ export default function WorkspacesPage() {
                             overflowY: 'auto'
                           }}
                         >
-                          {status.data?.changes || t('workspace.noChanges')}
+                          {status.isFetching || status.isLoading
+                            ? t('workspace.statusRefreshing')
+                            : status.data?.changes || t('workspace.noChanges')}
                         </Box>
                       </Box>
                       <Divider />

@@ -169,6 +169,31 @@ class ToolMcpRunnerGateSplitTest {
     }
   }
 
+  @Test
+  void reportsCompactionAsNotApplicableOnToolGovernanceCases() {
+    EvalCaseExecution execution =
+        runner.run(
+            sample(
+                List.of(
+                    Map.of(
+                        "name", "read_file",
+                        "kind", "WORKSPACE_READ",
+                        "path", "src/app.js",
+                        "args", Map.of("path", "src/app.js")))),
+            config(),
+            "LOCAL");
+
+    var evidence =
+        dev.workbench.evaluation.EvalCompactionEvidence.fromTraceValue(
+            execution.trace().get(dev.workbench.evaluation.EvalCompactionEvidence.TRACE_KEY));
+    assertTrue(evidence != null, "每题 trace 必须冻结 compaction 四元证据");
+    assertEquals(Boolean.FALSE, evidence.requested(), evidence.toString());
+    assertEquals(Boolean.FALSE, evidence.applicable(), "工具治理题必须显式声明不适用压缩能力");
+    assertEquals(Boolean.FALSE, evidence.effective(), evidence.toString());
+    assertTrue(evidence.triggered() == null, "不适用 Runner 不得声称触发过压缩：" + evidence);
+    assertEquals("NOT_APPLICABLE", evidence.evidenceStatus(), evidence.toString());
+  }
+
   private static EvalSample writeSample(String kindName, String path) {
     return new EvalSample(
         "tool-write-" + path,

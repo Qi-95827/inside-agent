@@ -1,4 +1,4 @@
-package dev.workbench.infrastructure.model;
+package dev.workbench.planning;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -7,21 +7,19 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Component;
 
 /**
- * 本地规则规划器，用于没有模型密钥时的可重复验收。
+ * 本地规则规划器：只依据已确认输入拼装保守的读写节点与审查节点，永不发起外部模型调用。
  *
- * <p>只根据已确认输入生成保守的读写节点和审查节点，不调用外部模型，也不读取私有正文。输出仍要 经过同一套服务端校验；它不能授予工具、文件或审批权限。
+ * <p>它是 {@code MOCK}/{@code LOCAL} 规划模式的唯一实现，输出仍要经过同一套服务端校验，不能授予工具、
+ * 文件或审批权限。与 {@code LocalPlanCandidateModel} 的区别只在于装配方式：这里是无状态纯逻辑，供按模式
+ * 路由直接调用，不依赖任何 Spring 条件属性。
  */
-@Component
-@ConditionalOnProperty(name = "workbench.planning.generator", havingValue = "local")
-public class LocalPlanCandidateModel implements PlanCandidateModel {
+public class LocalPlanCandidatePlanner {
   private static final ObjectMapper JSON = new ObjectMapper();
 
-  @Override
-  public Reply propose(String instructions, String input) {
+  /** 生成候选 JSON；返回值不带模型用量（未知而不是 0），因为本地规则不产生 token。 */
+  public PlanCandidateModel.Reply propose(String instructions, String input) {
     try {
       var node = JSON.readTree(input);
       boolean readOnly = node.path("readOnly").asBoolean(false);
@@ -105,7 +103,7 @@ public class LocalPlanCandidateModel implements PlanCandidateModel {
       plan.put("nodes", nodes);
       plan.put("assumptions", List.of("由本地规则规划器生成，未调用真实模型。"));
       plan.put("openQuestions", List.of());
-      return new Reply(JSON.writeValueAsString(plan), "local-rule-plan", null, null);
+      return new PlanCandidateModel.Reply(JSON.writeValueAsString(plan), "local-rule-plan", null, null);
     } catch (Exception e) {
       throw new IllegalStateException("本地规则规划失败。", e);
     }

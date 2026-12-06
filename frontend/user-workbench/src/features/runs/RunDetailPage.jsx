@@ -90,6 +90,9 @@ export default function RunDetailPage() {
   const [diagnosticsRunId, setDiagnosticsRunId] = useState(null);
   const diagnosticsOpen = Boolean(runId && diagnosticsRunId === runId);
   const [glassboxRequest, setGlassboxRequest] = useState(null);
+  // 深链来源快照：进入 ?nodeId=&glassbox= 前记下原 Tab、选中态、滚动位置与触发控件，后退时整体归还。
+  const deepLinkOriginRef = useRef(null);
+  const previousRequestedNodeRef = useRef(null);
   // 交接透视：保存被点开的边端点，抽屉自己负责取 occurrences 与三列。
   const [handoffEdge, setHandoffEdge] = useState(null);
 
@@ -341,6 +344,8 @@ export default function RunDetailPage() {
     pendingInspectorFocusRef.current = false;
     setDeepLinkOverrideMode(null);
     consumedQueryRequest.current = '';
+    deepLinkOriginRef.current = null;
+    previousRequestedNodeRef.current = null;
   }, [runId]);
 
   useEffect(() => {
@@ -365,6 +370,18 @@ export default function RunDetailPage() {
     const target = (view.nodes ?? []).find(item => item.id === requestedNodeId);
     if (!target) return;
     consumedQueryRequest.current = requestKey;
+    // 只在首次消费一条新深链时记录来源；SSE 刷新不会改写它。
+    if (!deepLinkOriginRef.current) {
+      deepLinkOriginRef.current = {
+        tab,
+        selectedId,
+        selectedEdge,
+        selectedRevisionEdge,
+        inspectorOpen,
+        scrollY: typeof window === 'undefined' ? 0 : window.scrollY,
+        focusEl: document.activeElement instanceof HTMLElement ? document.activeElement : null
+      };
+    }
     const allowed = ['react', 'result', 'handoff', 'gateway', 'llm', 'assembly'];
     selectNode(target.id, { switchToFlow: true });
     // 升档只写内存态：react/result/handoff 或仅 nodeId → 至少 L2；llm/gateway/assembly → L3。
@@ -377,6 +394,30 @@ export default function RunDetailPage() {
     // consumedQueryRequest 保证同一 location.key 下后续 SSE 刷新不会重复消费。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, requestedNodeId, requestedGlassbox, location.key, preferredMode]);
+
+  // 浏览器后退移除 ?nodeId/glassbox：先关闭由深链打开的透视弹窗，再归还来源 Tab、选中态与焦点。
+  useEffect(() => {
+    const previous = previousRequestedNodeRef.current;
+    previousRequestedNodeRef.current = requestedNodeId ?? null;
+    if (!previous || requestedNodeId) return;
+    if (!glassboxRequest) return;
+    const origin = deepLinkOriginRef.current;
+    deepLinkOriginRef.current = null;
+    setGlassboxRequest(null);
+    setDeepLinkOverrideMode(null);
+    if (!origin) return;
+    setTab(origin.tab);
+    setSelectedId(origin.selectedId ?? null);
+    setSelectedEdge(origin.selectedEdge ?? null);
+    setSelectedRevisionEdge(origin.selectedRevisionEdge ?? null);
+    setInspectorOpen(Boolean(origin.inspectorOpen));
+    window.requestAnimationFrame(() => {
+      const scrolling = document.scrollingElement;
+      if (scrolling) scrolling.scrollTop = origin.scrollY ?? 0;
+      if (origin.focusEl?.isConnected) origin.focusEl.focus();
+      else canvasFocusRef.current?.focus();
+    });
+  }, [requestedNodeId, glassboxRequest]);
 
   // 同 runId、且不含 nodeId/node/glassbox 的新导航：清除瞬态升档并把非法 Tab 收敛回 flow。
   useEffect(() => {

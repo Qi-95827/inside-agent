@@ -318,8 +318,45 @@ public class MonitoringDashboardRepository {
         .toList();
   }
 
-  public List<AssemblyRow> assemblies(List<String> agentIds) {
-    if (agentIds != null && agentIds.size() > IN_CHUNK) return chunked(agentIds, this::assemblies);
+  /**
+   * 工作流依赖交接的只读投影。
+   *
+   * <p>只返回当前运行接收方节点所属计划的记录；发送方来自同一运行或父运行的尝试。此查询不改变
+   * 既有 {@code workflowHandoffs} 视图语义，只为统一诊断提供节点/尝试身份。
+   */
+  public List<WorkflowHandoffRow> workflowHandoffs(String runId) {
+    List<Object[]> rows =
+        sessions
+            .createQuery(
+                """
+                select h.senderAttemptId, s.nodeId, s.agentId, h.id.dependencyNodeId,
+                  h.id.receiverAttemptId, r.nodeId, r.agentId, h.acceptedAt
+                from WorkflowHandoffEntity h
+                join WorkflowAttemptEntity s on s.id = h.senderAttemptId
+                join WorkflowAttemptEntity r on r.id = h.id.receiverAttemptId
+                join PlanNodeEntity n on n.id = r.nodeId
+                where n.runId = :runId
+                order by h.acceptedAt, r.nodeId, h.id.dependencyNodeId
+                """,
+                Object[].class)
+            .setParameter("runId", runId)
+            .getResultList();
+    return rows.stream()
+        .map(
+            row ->
+                new WorkflowHandoffRow(
+                    (String) row[0],
+                    (String) row[1],
+                    (String) row[2],
+                    (String) row[3],
+                    (String) row[4],
+                    (String) row[5],
+                    (String) row[6],
+                    (String) row[7]))
+        .toList();
+  }
+
+  public List<AssemblyRow> assemblies(List<String> agentIds) {    if (agentIds != null && agentIds.size() > IN_CHUNK) return chunked(agentIds, this::assemblies);
     if (agentIds == null || agentIds.isEmpty()) return List.of();
     List<Object[]> rows =
         sessions
@@ -474,6 +511,17 @@ public class MonitoringDashboardRepository {
 
   public record HandoffRow(
       String id, String agentId, String direction, String createdAt, String receivedAt) {}
+
+  /** 工作流交接的节点/尝试身份；{@code acceptedAt} 非空即已接收。 */
+  public record WorkflowHandoffRow(
+      String senderAttemptId,
+      String senderNodeId,
+      String senderAgentId,
+      String dependencyNodeId,
+      String receiverAttemptId,
+      String receiverNodeId,
+      String receiverAgentId,
+      String acceptedAt) {}
 
   public record AssemblyRow(String agentId, String payload) {}
 

@@ -159,12 +159,19 @@ final class PlanInitializationWriter {
         template.maxAttempts());
     // 节点外键引用计划头，先让同一事务中的后续读取看到计划行。
     graphStore.flush();
+    // 模板规格只能冻结本次任务已授权的文件范围；这里只做只读投影，绝不把目录或排除规则重新展开。
+    // 目录级授权（例如整个工作区 "."）没有可枚举文件名时保持“无规格”，由分叉资格诚实报告缺失，
+    // 绝不能用空集合冒充“已授权且不可写”而破坏执行守卫的一致性检查。
+    var authorizedFiles =
+        task.fileScopes() == null ? List.<String>of() : List.copyOf(task.fileScopes());
+    boolean specifiable = !authorizedFiles.isEmpty();
+    String specSource = specifiable ? templateSpecSourceSha(template, authorization, authorizedFiles) : null;
     int sequence = 0;
     for (var step : template.steps()) {
       String nodeId = UUID.randomUUID().toString();
       ids.put(step.key(), nodeId);
       if (step.kind() == PlanNodeKind.SYSTEM_CHECK) {
-        // 检查只读取已结算的前置结果，不能使用 Agent 定义、角色或工具权限。
+        // 检查只读取已结算的前置结果，不能使用 Agent 定义、角色或工具权限；也不为它伪造节点规格。
         int nodeSequence = ++sequence;
         var saved = new PlanNodeEntity(nodeId, runId, nodeSequence, PlanNodeStatus.PENDING);
         saved.setPlanVersionId(versionId);
@@ -196,6 +203,17 @@ final class PlanInitializationWriter {
       saved.setMaxNodeToolCalls(step.budget() == null ? null : step.budget().maxToolCalls());
       saved.setNodeKind(PlanNodeKind.AGENT);
       graphStore.saveNode(saved);
+      // 模板节点同样冻结读写范围：读节点=本次已授权文件，写节点=本次已授权文件；无工具节点为空。
+      // 这里直接复用任务落库的有效文件集合，不重新展开目录、不追加排除项，授权范围只可能相等或为空。
+      if (specifiable) {
+        saveTemplateSpec(
+            runId,
+            nodeId,
+            step.key(),
+            specSource,
+            workspaceRead ? authorizedFiles : List.of(),
+            workspaceWrite ? authorizedFiles : List.of());
+      }
     }
     if (scope.hasWorkspace() && !hasWorkspaceReader)
       throw new IllegalArgumentException("工作区模板缺少读取节点。");
@@ -203,10 +221,53 @@ final class PlanInitializationWriter {
     graphStore.flush();
     var nodes = views.find(runId);
     if (scope.allowsWrite()) PlanExecutionGuard.requireIndependentReview(nodes);
+    // 图摘要绑定节点规格摘要，执行前守卫会重算并拒绝任何被静默替换的模板规格。
     String graphFingerprint =
-        PlanGraphFingerprint.fingerprint(nodes, scope, authorization, template.maxAttempts());
+        PlanGraphFingerprint.fingerprint(
+            nodes, scope, authorization, template.maxAttempts(), views.specsByNode(runId));
     graphStore.updateGraphSha256(versionId, graphFingerprint);
     graphStore.flush();
+  }
+
+  /**
+   * 模板节点规格来源摘要：绑定模板标识、版本、范围、授权摘要与本次已授权文件。
+   *
+   * <p>该摘要写入既有 {@code candidate_sha256} 列，作为「这份规格由哪个冻结模板版本生成」的不可猜测凭据； 历史模板运行没有该行，分叉资格会诚实报告 {@code NODE_SPEC_MISSING}，不做回填。
+   */
+  static String templateSpecSourceSha(
+      WorkflowTemplate template, String authorization, List<String> authorizedFiles) {
+    var digest = new CanonicalDigest("plan-template-node-spec-v1");
+    digest.field(template.id());
+    digest.field(template.version());
+    digest.field(template.scope().name());
+    digest.field(authorization);
+    var files = authorizedFiles == null ? List.<String>of() : authorizedFiles;
+    digest.field(files.size());
+    for (String path : files) digest.field(path);
+    return digest.hex();
+  }
+
+  /** 保存一个模板节点的冻结规格；产出与验收条件在模板路径没有声明，保持为空而不是编造。 */
+  private void saveTemplateSpec(
+      String runId,
+      String nodeId,
+      String nodeKey,
+      String specSource,
+      List<String> readFiles,
+      List<String> writeFiles) {
+    var outputs = List.<PlanNodeSpec.Output>of();
+    var acceptance = List.<String>of();
+    specStore.save(
+        new PlanNodeSpecEntity(
+            nodeId,
+            runId,
+            nodeKey,
+            specSource,
+            views.writeJson(readFiles),
+            views.writeJson(writeFiles),
+            views.writeJson(outputs),
+            views.writeJson(acceptance),
+            PlanNodeSpec.digest(specSource, nodeKey, readFiles, writeFiles, outputs, acceptance)));
   }
 
   /**

@@ -65,6 +65,86 @@ const titles = {
   agent: '私有 Agent'
 };
 
+const asString = (value, fallback = '') => (typeof value === 'string' ? value : fallback);
+const asList = value => (Array.isArray(value) ? [...value] : []);
+const asPins = value =>
+  value && typeof value === 'object' && !Array.isArray(value) ? { ...value } : {};
+
+/**
+ * 纯函数：按类型归一化全部可选字段，兼容历史缺字段记录。
+ *
+ * <p>对话框首帧可能仍持有上一类型（Skill/Tool）的表单；这里保证任何分支读到的数组与对象都真实存在，
+ * 不靠给 `.length` 加 `?.` 掩盖问题。Agent 新建默认 v2，编辑历史记录沿用其协议。
+ */
+export function buildInitialForm(type, initial) {
+  if (type === 'tool') {
+    const source = initial ?? {};
+    return {
+      ...empty.tool,
+      ...source,
+      name: asString(source.name),
+      description: asString(source.description),
+      executorKind: source.executorKind || 'SEARCH',
+      fileExtensions: Array.isArray(source.fileExtensions)
+        ? source.fileExtensions.join(', ')
+        : asString(source.fileExtensions, empty.tool.fileExtensions),
+      specProtocol: source.specProtocol || 'private-tool-v1',
+      riskLevel: source.riskLevel || 'LOW',
+      configJson: asString(source.configJson),
+      // 凭据明文永不回填：保存后服务端只返回掩码摘要与版本号。
+      secretJson: '',
+      secretMaskedSummary: ''
+    };
+  }
+  if (type === 'agent') {
+    const source = initial ?? {};
+    const prompt = source.promptSections ?? {};
+    const skillPins = Object.fromEntries(
+      (Array.isArray(source.skills) ? source.skills : []).map(item => [item.id, item.version])
+    );
+    const toolPins = Object.fromEntries(
+      (Array.isArray(source.tools) ? source.tools : []).map(item => [item.id, item.version])
+    );
+    return {
+      ...empty.agent,
+      ...source,
+      name: asString(source.name),
+      description: asString(source.description),
+      responsibility: asString(source.responsibility),
+      outputRequirements: asString(source.outputRequirements),
+      permissionRole: source.permissionRole || 'ANALYST',
+      recommendable: source.recommendable ?? true,
+      modelStrategy: source.modelStrategy || 'INHERIT_TASK',
+      modelMode: source.modelMode || 'mock',
+      skillIds: asList(source.skillIds ?? (source.skills ?? []).map(item => item.id)),
+      toolIds: asList(source.toolIds ?? (source.tools ?? []).map(item => item.id)),
+      skillPins: { ...skillPins, ...asPins(source.skillPins) },
+      toolPins: { ...toolPins, ...asPins(source.toolPins) },
+      specProtocol: source.specProtocol || (initial ? 'private-agent-v1' : 'private-agent-v2'),
+      builtinTools: asList(source.builtinTools),
+      mcpTools: asList(source.mcpTools),
+      defaultBudget: source.defaultBudget ?? null,
+      promptSections: {
+        context: asString(prompt.context),
+        method: asString(prompt.method),
+        constraints: asString(prompt.constraints),
+        output: asString(prompt.output)
+      }
+    };
+  }
+  const source = initial ?? {};
+  return {
+    ...empty.skill,
+    ...source,
+    name: asString(source.name),
+    summary: asString(source.summary),
+    usageNotes: asString(source.usageNotes),
+    inputContract: asString(source.inputContract),
+    outputContract: asString(source.outputContract),
+    contentMd: asString(source.contentMd)
+  };
+}
+
 /** Skill / 工具 / Agent 的统一编辑弹窗，保存的是可编辑草稿。 */
 export default function ComponentDialog({
   open,
@@ -78,56 +158,15 @@ export default function ComponentDialog({
 }) {
   const toast = useToast();
   const queryClient = useQueryClient();
-  const [form, setForm] = useState(empty[type]);
+  const [form, setForm] = useState(() => buildInitialForm(type, initial));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!open) return;
     setError('');
-    if (!initial) {
-      setForm(empty[type]);
-      return;
-    }
-    if (type === 'tool') {
-      setForm({
-        ...empty.tool,
-        ...initial,
-        fileExtensions: (initial.fileExtensions ?? []).join(', '),
-        specProtocol: initial.specProtocol || 'private-tool-v1',
-        riskLevel: initial.riskLevel || 'LOW',
-        configJson: initial.configJson || '',
-        // 凭据明文永不回填：保存后服务端只返回掩码摘要与版本号。
-        secretJson: '',
-        secretMaskedSummary: ''
-      });
-      return;
-    }
-    if (type === 'agent') {
-      const skillPins = Object.fromEntries(
-        (initial.skills ?? []).map(item => [item.id, item.version])
-      );
-      const toolPins = Object.fromEntries(
-        (initial.tools ?? []).map(item => [item.id, item.version])
-      );
-      setForm({
-        ...empty.agent,
-        ...initial,
-        modelStrategy: initial.modelStrategy || 'INHERIT_TASK',
-        modelMode: initial.modelMode || 'mock',
-        skillIds: (initial.skills ?? []).map(item => item.id),
-        toolIds: (initial.tools ?? []).map(item => item.id),
-        skillPins,
-        toolPins,
-        specProtocol: initial.specProtocol || 'private-agent-v1',
-        builtinTools: initial.builtinTools ?? [],
-        mcpTools: initial.mcpTools ?? [],
-        defaultBudget: initial.defaultBudget ?? null,
-        promptSections: initial.promptSections ?? empty.agent.promptSections
-      });
-      return;
-    }
-    setForm({ ...empty.skill, ...initial });
+    // 类型或初始记录变化时同样走归一化，绝不保留上一类型的字段形状。
+    setForm(buildInitialForm(type, initial));
   }, [open, type, initial]);
 
   const update = (field, value) => setForm(previous => ({ ...previous, [field]: value }));

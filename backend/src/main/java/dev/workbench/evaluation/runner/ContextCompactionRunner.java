@@ -1,7 +1,9 @@
 package dev.workbench.evaluation.runner;
 
 import dev.workbench.control.MultiTierContextCompactor;
+import dev.workbench.evaluation.EvalCompactionEvidence;
 import dev.workbench.framework.context.CompactionRequest;
+import dev.workbench.framework.context.CompactionTier;
 import dev.workbench.framework.context.ContextMessage;
 import dev.workbench.framework.evaluation.EvalAnswerModel;
 import dev.workbench.framework.evaluation.EvalCaseExecution;
@@ -58,6 +60,7 @@ public class ContextCompactionRunner implements EvalCategoryRunner {
     int limit = Math.max(200, (int) Math.round(before / Math.max(0.3, Math.min(0.95, target))));
 
     boolean compactionEnabled = config == null || config.enableCompaction();
+    Boolean compactionRequested = config == null ? null : config.enableCompaction();
     dev.workbench.framework.context.CompactionResult result;
     if (compactionEnabled) {
       var request =
@@ -120,10 +123,18 @@ public class ContextCompactionRunner implements EvalCategoryRunner {
 
     var trace = new LinkedHashMap<String, Object>();
     trace.put("category", category().name());
-    // 如实上报实验开关与执行事实：本 Runner 真实下推了 enableCompaction 的控制逻辑，
-    // 无论请求值为 true 还是 false 都属于「已应用」，供 Eval Lab v2 的压缩 A/B 归因使用。
+    // 逐题冻结压缩四元证据：请求值 / 是否适用 / 实际生效值 / 是否真实触发。
+    // 关闭压缩时 Runner 仍真实下推了「不压缩」分支，但 compactionApplied 语义必须是「压缩实际生效」，
+    // 因此它与 requested 同值，不再像旧实现那样无论开关真假都硬编码 true。
+    boolean compactionTriggered =
+        result.breakdown().appliedTier() != CompactionTier.L0_OBSERVE_ONLY;
+    trace.put(
+        EvalCompactionEvidence.TRACE_KEY,
+        EvalCompactionEvidence.applied(
+            compactionRequested, compactionEnabled, compactionTriggered));
     trace.put("compactionEnabled", compactionEnabled);
-    trace.put("compactionApplied", true);
+    trace.put("compactionApplied", compactionEnabled);
+    trace.put("compactionTriggered", compactionTriggered);
     trace.put("placement", placement);
     trace.put("rounds", rounds);
     trace.put("toolBlobChars", blobChars);
@@ -151,6 +162,12 @@ public class ContextCompactionRunner implements EvalCategoryRunner {
 
   private EvalCaseExecution runAgent(EvalSample sample, EvalExperimentConfig config) {
     var result = new AgentEvalCase(answerModel, config, "compaction_agent");
+    boolean enabled = config == null || config.enableCompaction();
+    Boolean requested = config == null ? null : config.enableCompaction();
+    // 先落一份「触发未观测」的证据：即使文档构造或模型调用提前失败，请求值与适用性也不会丢失。
+    result.trace.put(
+        EvalCompactionEvidence.TRACE_KEY,
+        EvalCompactionEvidence.applied(requested, enabled, null));
     return result.run(
         () -> {
           String document = text(sample.setup().get("documentContext"), "");
@@ -165,7 +182,6 @@ public class ContextCompactionRunner implements EvalCategoryRunner {
           int providerBudget = Math.max(1, modelLimit - PROVIDER_RESERVE_TOKENS);
           double target = number(sample.setup().get("targetUtilization"), 1 / 0.68);
           int budget = Math.min(modelLimit, Math.max(4_000, (int) (before / target)));
-          boolean enabled = config == null || config.enableCompaction();
           var compacted =
               enabled
                   ? compactor.evaluateAndCompact(
@@ -208,8 +224,13 @@ public class ContextCompactionRunner implements EvalCategoryRunner {
           }
           result.trace.put("compactionTier", tier);
           // 必须在 CONTEXT_LIMIT 提前返回之前落盘，保证失败题也留存真实生效证据。
+          boolean triggered = compacted != null && !"L0_OBSERVE_ONLY".equals(tier);
+          result.trace.put(
+              EvalCompactionEvidence.TRACE_KEY,
+              EvalCompactionEvidence.applied(requested, enabled, triggered));
           result.trace.put("compactionEnabled", enabled);
-          result.trace.put("compactionApplied", true);
+          result.trace.put("compactionApplied", enabled);
+          result.trace.put("compactionTriggered", triggered);
           result.trace.put("segmentTokens", segments);
           result.trace.put(
               "summaryPreview", compacted == null ? "" : compacted.breakdown().summaryPreview());

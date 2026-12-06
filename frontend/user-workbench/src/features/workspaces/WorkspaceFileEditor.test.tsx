@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import WorkspaceFileEditor from './WorkspaceFileEditor';
 import { I18nProvider } from '../../i18n/I18nProvider';
 import { setModuleLocale } from '../../i18n';
@@ -56,18 +57,20 @@ function readResult(content: string, sha256 = HASH_A) {
 }
 
 function renderEditor(workspaceId = 'ws-A') {
-  const result = render(
-    <I18nProvider initialLocale="zh-CN">
-      <WorkspaceFileEditor workspaceId={workspaceId} />
-    </I18nProvider>
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } }
+  });
+  const tree = (id: string) => (
+    <QueryClientProvider client={client}>
+      <I18nProvider initialLocale="zh-CN">
+        <WorkspaceFileEditor workspaceId={id} />
+      </I18nProvider>
+    </QueryClientProvider>
   );
+  const result = render(tree(workspaceId));
   return {
     rerenderWith(workspaceIdNext: string) {
-      result.rerender(
-        <I18nProvider initialLocale="zh-CN">
-          <WorkspaceFileEditor workspaceId={workspaceIdNext} />
-        </I18nProvider>
-      );
+      result.rerender(tree(workspaceIdNext));
     }
   };
 }

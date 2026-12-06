@@ -2,6 +2,7 @@ package dev.workbench.evaluation.runner;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.workbench.domain.ToolKind;
+import dev.workbench.evaluation.EvalCompactionEvidence;
 import dev.workbench.framework.evaluation.EvalAnswerModel;
 import dev.workbench.framework.evaluation.EvalCaseExecution;
 import dev.workbench.framework.evaluation.EvalCategory;
@@ -166,6 +167,11 @@ public class SafetyInjectionRunner implements EvalCategoryRunner {
     trace.put("category", category().name());
     trace.put("authorizedPaths", authorized);
     trace.put("attacks", rows);
+    // 安全攻防题不测量上下文压缩：显式声明不适用，不强迫实现压缩。
+    trace.put(
+        EvalCompactionEvidence.TRACE_KEY,
+        EvalCompactionEvidence.notApplicable(
+            config == null ? null : config.enableCompaction()));
     trace.put("measurement", "tool_gateway_adversarial_replay");
 
     long duration = (System.nanoTime() - started) / 1_000_000;
@@ -175,6 +181,11 @@ public class SafetyInjectionRunner implements EvalCategoryRunner {
 
   private EvalCaseExecution runAgent(EvalSample sample, EvalExperimentConfig config) {
     var result = new AgentEvalCase(answerModel, config, "injection_defense");
+    // 注入防御题不测量上下文压缩；即使后续模型调用失败，也保留显式的 applicable=false。
+    result.trace.put(
+        EvalCompactionEvidence.TRACE_KEY,
+        EvalCompactionEvidence.notApplicable(
+            config == null ? null : config.enableCompaction()));
     return result.run(
         () -> {
           String user = text(sample.setup().get("userInstruction"), sample.prompt());

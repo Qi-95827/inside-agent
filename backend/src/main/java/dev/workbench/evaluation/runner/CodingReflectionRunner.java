@@ -1,6 +1,7 @@
 package dev.workbench.evaluation.runner;
 
 import dev.workbench.domain.RunStatus;
+import dev.workbench.evaluation.EvalCompactionEvidence;
 import dev.workbench.framework.evaluation.EvalCaseExecution;
 import dev.workbench.framework.evaluation.EvalCategory;
 import dev.workbench.framework.evaluation.EvalCategoryRunner;
@@ -182,6 +183,11 @@ public class CodingReflectionRunner implements EvalCategoryRunner {
       // 如实记录「未生效」，避免把配置意图当成 A/B 归因事实（与既有 longTermMemoryApplied=false 一致）。
       trace.put("reflectionApplied", false);
       trace.put("compactionApplied", false);
+      // 本类别不测量上下文压缩，显式声明不适用；不得为了凑证据强迫它实现压缩。
+      // 压缩动作是否在 RunService 内部发生不在本 Runner 观测范围内，因此 triggered 保持未知而不是 false。
+      trace.put(
+          EvalCompactionEvidence.TRACE_KEY,
+          EvalCompactionEvidence.notApplicable(config.enableCompaction()));
       trace.put(
           "switchApplication",
           "NOT_WIRED: reflection/compaction 开关未下推到任务请求；本模板无反思回边，压缩若发生属于默认阈值行为，不能归因给实验开关。");

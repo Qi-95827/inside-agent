@@ -54,6 +54,38 @@ function deltaColor(value) {
   return googleTokens.textSecondary;
 }
 
+/** 四元证据里的布尔值展示：缺字段一律 UNKNOWN，绝不臆造成 false。 */
+function evidenceFlagLabel(t, value) {
+  if (value === true) return t('evalLab.compare.stateOn');
+  if (value === false) return t('evalLab.compare.stateOff');
+  return t('evalLab.compare.stateUnknown');
+}
+
+/**
+ * 逐题压缩四元证据摘要（requested / applicable / effective / triggered）。
+ *
+ * <p>不适用 Runner 显式说明「不适用」；历史记录缺字段时显示 UNKNOWN，不补成 false。
+ */
+function compactionEvidenceText(t, evidence) {
+  if (!evidence || evidence.applicable == null) {
+    return t('evalLab.compare.evidenceUnknown');
+  }
+  if (evidence.applicable === false) {
+    return t('evalLab.compare.evidenceNotApplicable');
+  }
+  return t('evalLab.compare.compactionSummary', {
+    requested: evidenceFlagLabel(t, evidence.requested),
+    effective: evidenceFlagLabel(t, evidence.effective),
+    triggered: evidenceFlagLabel(t, evidence.triggered)
+  });
+}
+
+const EVIDENCE_STATUS_ATTR = {
+  KNOWN: 'KNOWN',
+  UNKNOWN: 'UNKNOWN',
+  NOT_APPLICABLE: 'NOT_APPLICABLE'
+};
+
 /** A/B 消融对照：配置差异 + 双图层雷达 + 指标 Δ + 逐题 Diff。 */
 export default function EvalAbComparePanel({ meta }) {
   const { t, locale } = useI18n();
@@ -317,17 +349,29 @@ export default function EvalAbComparePanel({ meta }) {
               {(comparison.configDiff ?? []).map(row => {
                 const unapplied = row.attributable === false;
                 const insufficient = row.attributionStatus === 'INSUFFICIENT_EVIDENCE';
+                const notApplicable = row.attributionStatus === 'NOT_APPLICABLE';
+                const partial = row.attributionStatus === 'PARTIALLY_ATTRIBUTABLE';
+                const hasEvidence = row.evidenceStatus != null;
                 const badge = insufficient
                   ? t('evalLab.compare.insufficientEvidenceBadge')
-                  : unapplied
-                    ? t('evalLab.compare.notAppliedBadge')
-                    : '';
-                const coverage = insufficient
-                  ? t('evalLab.compare.coverage', {
-                      baseline: `${row.baselineAppliedCount ?? 0}/${row.baselineTotalCases ?? 0}`,
-                      candidate: `${row.candidateAppliedCount ?? 0}/${row.candidateTotalCases ?? 0}`
+                  : notApplicable
+                    ? t('evalLab.compare.notApplicableBadge')
+                    : partial
+                      ? t('evalLab.compare.partialAttributionBadge')
+                      : unapplied
+                        ? t('evalLab.compare.notAppliedBadge')
+                        : '';
+                const coverage = hasEvidence
+                  ? t('evalLab.compare.coverageEvidence', {
+                      baseline: `${row.baselineEvidencedCount ?? 0}/${row.baselineTotalCases ?? 0}`,
+                      candidate: `${row.candidateEvidencedCount ?? 0}/${row.candidateTotalCases ?? 0}`
                     })
-                  : '';
+                  : insufficient
+                    ? t('evalLab.compare.coverage', {
+                        baseline: `${row.baselineAppliedCount ?? 0}/${row.baselineTotalCases ?? 0}`,
+                        candidate: `${row.candidateAppliedCount ?? 0}/${row.candidateTotalCases ?? 0}`
+                      })
+                    : '';
                 const appliedLabel = value =>
                   value === true
                     ? t('evalLab.compare.appliedYes')
@@ -351,6 +395,7 @@ export default function EvalAbComparePanel({ meta }) {
                       data-testid={`config-diff-${row.field}`}
                       data-attributable={unapplied ? 'false' : 'true'}
                       data-attribution-status={row.attributionStatus ?? 'ATTRIBUTABLE'}
+                      data-evidence-status={row.evidenceStatus ?? ''}
                       size="small"
                       variant={unapplied ? 'filled' : 'outlined'}
                       color={unapplied ? 'warning' : 'default'}
@@ -367,13 +412,14 @@ export default function EvalAbComparePanel({ meta }) {
               {t('evalLab.compare.caseDiff')}
             </Typography>
             <Box sx={{ overflowX: 'auto' }}>
-              <Table size="small" sx={{ minWidth: 640 }}>
+              <Table size="small" sx={{ minWidth: 900 }}>
                 <TableHead>
                   <TableRow>
                     <TableCell>{t('common.name')}</TableCell>
                     <TableCell>{t('evalLab.compare.baseline')}</TableCell>
                     <TableCell>{t('evalLab.compare.candidate')}</TableCell>
                     <TableCell>Δ</TableCell>
+                    <TableCell>{t('evalLab.compare.compactionEvidence')}</TableCell>
                     <TableCell>{t('common.status')}</TableCell>
                   </TableRow>
                 </TableHead>
@@ -399,6 +445,50 @@ export default function EvalAbComparePanel({ meta }) {
                       <TableCell sx={{ color: deltaColor(row.candidateScore - row.baselineScore) }}>
                         {row.candidateScore - row.baselineScore > 0 ? '+' : ''}
                         {(row.candidateScore - row.baselineScore).toFixed(1)}
+                      </TableCell>
+                      <TableCell data-testid={`case-compaction-${row.key}`}>
+                        <Stack spacing={0.35}>
+                          {[
+                            ['A', row.baselineCompaction, row.baselineEvidence],
+                            ['B', row.candidateCompaction, row.candidateEvidence]
+                          ].map(([side, evidence, status]) => (
+                            <Box
+                              key={side}
+                              data-side={side}
+                              sx={{ display: 'flex', gap: 0.6, alignItems: 'baseline' }}
+                            >
+                              <Typography
+                                variant="caption"
+                                sx={{ fontWeight: 700, color: 'var(--wb-text-secondary)' }}
+                              >
+                                {side}
+                              </Typography>
+                              <Typography
+                                variant="caption"
+                                data-testid={`case-compaction-${row.key}-${side.toLowerCase()}`}
+                                data-evidence={EVIDENCE_STATUS_ATTR[status] ?? 'UNKNOWN'}
+                                sx={{
+                                  color:
+                                    status === 'UNKNOWN'
+                                      ? 'var(--wb-warning-fg)'
+                                      : 'var(--wb-text-secondary)'
+                                }}
+                              >
+                                {compactionEvidenceText(t, evidence)}
+                              </Typography>
+                            </Box>
+                          ))}
+                          <Typography variant="caption" sx={{ color: 'var(--wb-text-secondary)' }}>
+                            {row.countedInAttribution
+                              ? t('evalLab.compare.attributionCounted')
+                              : t('evalLab.compare.attributionNotCounted')}
+                            {row.executionDiff === 'CHANGED' || row.executionDiff === 'SAME'
+                              ? ` · ${t(
+                                  `evalLab.compare.executionDiff.${row.executionDiff.toLowerCase()}`
+                                )}`
+                              : ''}
+                          </Typography>
+                        </Stack>
                       </TableCell>
                       <TableCell>
                         <Chip

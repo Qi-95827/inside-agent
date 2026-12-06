@@ -95,7 +95,11 @@ function ComposerNode({ data }) {
   const codes = [...new Set(conflicts.map(item => item.code))];
   return (
     <>
-      <Handle type="target" position={Position.Left} style={{ opacity: 0 }} />
+      <Handle
+        type="target"
+        position={Position.Left}
+        style={{ opacity: 0, pointerEvents: 'none' }}
+      />
       <Box
         data-testid={`composer-node-${node.key}`}
         data-conflict={bad ? codes.join(',') : ''}
@@ -157,7 +161,11 @@ function ComposerNode({ data }) {
           </Stack>
         )}
       </Box>
-      <Handle type="source" position={Position.Right} style={{ opacity: 0 }} />
+      <Handle
+        type="source"
+        position={Position.Right}
+        style={{ opacity: 0, pointerEvents: 'none' }}
+      />
     </>
   );
 }
@@ -245,6 +253,7 @@ function Canvas({ draft, analysis, selectedKey, onSelectNode, onSelectReflection
   return (
     <Box sx={{ height: 320, bgcolor: googleTokens.canvas, borderRadius: 2 }}>
       <ReactFlow
+        className="wb-readonly-flow"
         forceColorMode={resolvedMode}
         style={{ '--xy-background-color': 'transparent' }}
         nodes={graphNodes}

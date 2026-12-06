@@ -68,7 +68,48 @@ public class RunForkService {
       String modelConnectionId,
       String createdAt) {}
 
-  public record ForkList(String runId, List<ForkSource> forks) {}
+  /** 分支列表与同一份资格结论一起返回；既有 {@code forks} 字段保持不变。 */
+  public record ForkList(String runId, List<ForkSource> forks, Eligibility eligibility) {}
+
+  /**
+   * 阻断分叉的节点：节点标识、键与可读标签必须能定位到源计划中的一行，前端据此展示具体节点。
+   *
+   * <p>{@code reasonCode} 与 {@link Eligibility#reasonCode()} 使用同一套稳定取值，禁止只靠中文消息判断。
+   */
+  public record BlockerNode(
+      String nodeId, String nodeKey, String label, String reasonCode, String message) {}
+
+  /** 阻断分叉的依赖边：两端节点标识来自持久化记录，不猜测缺失端点。 */
+  public record BlockerEdge(String fromNodeId, String toNodeId, String reasonCode, String message) {}
+
+  /**
+   * 分叉资格：只读投影，供界面在提交前准确禁用并解释原因。
+   *
+   * <p>{@code reasonCode} 为 {@code OK} 时 {@code nodes}/{@code edges} 必为空；否则至少有一个可定位阻断项。 这里只判断源计划能否被安全重建，工作区授权、模型权限、预算价格与
+   * 源连接可用性仍在 {@link #fork(String, Request)} 提交时重新复验，绝不以本结论代替服务端校验。
+   */
+  public record Eligibility(
+      boolean eligible,
+      String reasonCode,
+      String reason,
+      List<BlockerNode> nodes,
+      List<BlockerEdge> edges) {
+    public Eligibility {
+      nodes = List.copyOf(nodes);
+      edges = List.copyOf(edges);
+    }
+  }
+
+  /** 资格与失败消息共用的稳定原因码；新增取值必须同步前端中英文案。 */
+  public static final String REASON_OK = "OK";
+  public static final String REASON_NOT_TERMINAL = "NOT_TERMINAL";
+  public static final String REASON_NO_WORKSPACE = "NO_WORKSPACE";
+  public static final String REASON_NO_FILE_SCOPE = "NO_FILE_SCOPE";
+  public static final String REASON_PLAN_EMPTY = "PLAN_EMPTY";
+  public static final String REASON_NODE_SPEC_MISSING = "NODE_SPEC_MISSING";
+  public static final String REASON_SYSTEM_CHECK_UNSUPPORTED = "SYSTEM_CHECK_UNSUPPORTED";
+  public static final String REASON_DEFINITION_REFERENCE_MISSING = "DEFINITION_REFERENCE_MISSING";
+  public static final String REASON_DEPENDENCY_OUT_OF_PLAN = "DEPENDENCY_OUT_OF_PLAN";
 
   private final PlanningRunReader records;
   private final PlanService plans;
@@ -197,14 +238,13 @@ public class RunForkService {
 
   public Forked fork(String sourceRunId, Request request) {
     RunSnapshot source = records.runSnapshot(sourceRunId);
-    if (!TERMINAL.contains(source.status().name()))
-      throw new IllegalStateException(
-          "只有已结束的运行才能分叉，当前状态为 " + source.status().name() + "。");
+    // 与服务端资格使用同一组判定与文案；提交时仍然逐项复验，不能只信前端展示。
+    requireTerminal(source);
     TaskDefinition rawTask = records.taskDefinition(source.taskId().toString());
     // 若源运行属于同任务第 2+ 轮调改并覆盖了模型/连接，必须以该轮实际生效配置作为分叉基线。
     TaskDefinition task = effectiveSource(sourceRunId, rawTask);
-    if (task.workspaceId() == null) throw new IllegalStateException("该运行没有工作区，无法分叉。");
-    if (task.fileScopes().isEmpty()) throw new IllegalStateException("源任务没有授权文件范围，无法分叉。");
+    requireWorkspace(task);
+    requireFileScope(task);
 
     var request2 = request == null ? new Request(null, null, null, null, null) : request;
     String addendum = addendum(request2.promptAddendum());
@@ -295,7 +335,7 @@ public class RunForkService {
   }
 
   public ForkList forks(String sourceRunId) {
-    records.runSnapshot(sourceRunId);
+    var inspection = inspect(sourceRunId);
     return new ForkList(
         sourceRunId,
         forks.findByParentRunIdOrderByCreatedAt(sourceRunId).stream()
@@ -310,7 +350,150 @@ public class RunForkService {
                         row.getModelMode(),
                         row.getModelConnectionId(),
                         row.getCreatedAt()))
-            .toList());
+            .toList(),
+        inspection.eligibility());
+  }
+
+  /**
+   * 只读分叉资格：与 {@link #fork(String, Request)} 使用同一组结构性断言和文案，不写任何记录。
+   *
+   * <p>覆盖源运行终态、工作区、文件范围、计划节点、系统检查节点、节点规格、定义引用与依赖边界； 工作区授权、模型权限、预算价格与连接归属仍在提交时复验，因此资格通过不等于提交一定成功。
+   */
+  public Eligibility eligibility(String sourceRunId) {
+    return inspect(sourceRunId).eligibility();
+  }
+
+  /** 资格评估的中间结果：终态之前的失败不需要读取任务与计划。 */
+  private record Inspection(RunSnapshot source, TaskDefinition task, Eligibility eligibility) {}
+
+  private Inspection inspect(String sourceRunId) {
+    RunSnapshot source = records.runSnapshot(sourceRunId);
+    if (!TERMINAL.contains(source.status().name()))
+      return new Inspection(
+          source, null, blocked(REASON_NOT_TERMINAL, notTerminalMessage(source), List.of(), List.of()));
+    TaskDefinition task =
+        effectiveSource(sourceRunId, records.taskDefinition(source.taskId().toString()));
+    if (task.workspaceId() == null)
+      return new Inspection(source, task, blocked(REASON_NO_WORKSPACE, NO_WORKSPACE_MESSAGE));
+    if (task.fileScopes() == null || task.fileScopes().isEmpty())
+      return new Inspection(source, task, blocked(REASON_NO_FILE_SCOPE, NO_FILE_SCOPE_MESSAGE));
+    List<PlanNode> nodes = plans.find(sourceRunId);
+    if (nodes.isEmpty())
+      return new Inspection(source, task, blocked(REASON_PLAN_EMPTY, PLAN_EMPTY_MESSAGE));
+    var structural = structure(nodes, plans.specsByNode(sourceRunId));
+    if (structural.hasBlockers())
+      return new Inspection(
+          source,
+          task,
+          blocked(structural.reasonCode(), structural.summary(), structural.nodes(), structural.edges()));
+    return new Inspection(
+        source, task, new Eligibility(true, REASON_OK, "", List.of(), List.of()));
+  }
+
+  /**
+   * 结构性阻断项的唯一判定处：`fork()` 与资格都从这里取结论。
+   *
+   * <p>系统检查节点无法被 {@link CandidateRunPlan.Node} 表达，当前分叉只能复制 Agent 节点； 缺规格与缺定义引用分别归因，绝不猜测或回填历史数据。
+   */
+  private static Structural structure(List<PlanNode> nodes, Map<UUID, PlanNodeSpec> specs) {
+    var nodeBlockers = new ArrayList<BlockerNode>();
+    var edgeBlockers = new ArrayList<BlockerEdge>();
+    var keysById = new LinkedHashMap<UUID, String>();
+    for (PlanNode node : nodes) keysById.put(node.id(), node.key());
+    for (PlanNode node : nodes) {
+      String label = keyOf(node);
+      if (node.systemCheck()) {
+        nodeBlockers.add(
+            new BlockerNode(
+                node.id().toString(),
+                node.key(),
+                node.label(),
+                REASON_SYSTEM_CHECK_UNSUPPORTED,
+                "源计划节点 " + label + " 是系统检查节点，当前分叉只能复制 Agent 节点。"));
+        continue;
+      }
+      if (!specs.containsKey(node.id()))
+        nodeBlockers.add(
+            new BlockerNode(
+                node.id().toString(),
+                node.key(),
+                node.label(),
+                REASON_NODE_SPEC_MISSING,
+                "源计划节点 " + label + " 缺少规格，无法安全复制。"));
+      if (node.definitionRef() == null)
+        nodeBlockers.add(
+            new BlockerNode(
+                node.id().toString(),
+                node.key(),
+                node.label(),
+                REASON_DEFINITION_REFERENCE_MISSING,
+                "源计划节点 " + label + " 缺少定义引用，无法安全复制。"));
+    }
+    for (PlanNode node : nodes) {
+      for (UUID dependency : node.dependencyIds()) {
+        if (keysById.containsKey(dependency)) continue;
+        edgeBlockers.add(
+            new BlockerEdge(
+                dependency.toString(),
+                node.id().toString(),
+                REASON_DEPENDENCY_OUT_OF_PLAN,
+                "源计划节点 " + keyOf(node) + " 的依赖不在同一计划内。"));
+      }
+    }
+    return new Structural(nodeBlockers, edgeBlockers);
+  }
+
+  /** 结构化阻断结果：原因码取第一个阻断项，节点/边列表保留全部可定位证据。 */
+  private record Structural(List<BlockerNode> nodes, List<BlockerEdge> edges) {
+    boolean hasBlockers() {
+      return !nodes.isEmpty() || !edges.isEmpty();
+    }
+
+    String reasonCode() {
+      return !nodes.isEmpty() ? nodes.getFirst().reasonCode() : edges.getFirst().reasonCode();
+    }
+
+    String summary() {
+      // 人类可读原因取第一个阻断项，并在多项时标注总数；完整可定位列表仍由 nodes/edges 返回。
+      int total = nodes.size() + edges.size();
+      String first = nodes.isEmpty() ? edges.getFirst().message() : nodes.getFirst().message();
+      return total == 1 ? first : first + "（共 " + total + " 个阻断项）";
+    }
+  }
+
+  private static String keyOf(PlanNode node) {
+    return node.key() == null ? node.id().toString() : node.key();
+  }
+
+  private static Eligibility blocked(String reasonCode, String reason) {
+    return blocked(reasonCode, reason, List.of(), List.of());
+  }
+
+  private static Eligibility blocked(
+      String reasonCode, String reason, List<BlockerNode> nodes, List<BlockerEdge> edges) {
+    return new Eligibility(false, reasonCode, reason, nodes, edges);
+  }
+
+  private static final String NO_WORKSPACE_MESSAGE = "该运行没有工作区，无法分叉。";
+  private static final String NO_FILE_SCOPE_MESSAGE = "源任务没有授权文件范围，无法分叉。";
+  private static final String PLAN_EMPTY_MESSAGE = "源运行没有可复制的计划节点，无法分叉。";
+
+  private static String notTerminalMessage(RunSnapshot source) {
+    return "只有已结束的运行才能分叉，当前状态为 " + source.status().name() + "。";
+  }
+
+  private static void requireTerminal(RunSnapshot source) {
+    if (!TERMINAL.contains(source.status().name()))
+      throw new IllegalStateException(notTerminalMessage(source));
+  }
+
+  private static void requireWorkspace(TaskDefinition task) {
+    if (task.workspaceId() == null) throw new IllegalStateException(NO_WORKSPACE_MESSAGE);
+  }
+
+  private static void requireFileScope(TaskDefinition task) {
+    if (task.fileScopes() == null || task.fileScopes().isEmpty())
+      throw new IllegalStateException(NO_FILE_SCOPE_MESSAGE);
   }
 
   /**
@@ -320,21 +503,29 @@ public class RunForkService {
    */
   private CandidateRunPlan plan(String sourceRunId, String nodeKey, String addendum) {
     List<PlanNode> nodes = plans.find(sourceRunId);
-    if (nodes.isEmpty()) throw new IllegalStateException("源运行没有可复制的计划节点，无法分叉。");
+    if (nodes.isEmpty()) throw new IllegalStateException(PLAN_EMPTY_MESSAGE);
     Map<UUID, PlanNodeSpec> specs = plans.specsByNode(sourceRunId);
+    // 与只读资格共用同一组结构性判定；即便资格刚通过，提交事务里仍重新核对一次。
+    var structural = structure(nodes, specs);
+    if (structural.hasBlockers())
+      throw new IllegalStateException(
+          structural.nodes().isEmpty()
+              ? structural.edges().getFirst().message()
+              : structural.nodes().getFirst().message());
     Map<UUID, String> keysById = new LinkedHashMap<>();
     for (PlanNode node : nodes) keysById.put(node.id(), node.key());
     var planNodes = new ArrayList<CandidateRunPlan.Node>();
     for (PlanNode node : nodes) {
       PlanNodeSpec spec = specs.get(node.id());
-      if (spec == null) throw new IllegalStateException("源计划节点 " + node.key() + " 缺少规格，无法安全复制。");
+      if (spec == null)
+        throw new IllegalStateException("源计划节点 " + keyOf(node) + " 缺少规格，无法安全复制。");
       if (node.definitionRef() == null)
-        throw new IllegalStateException("源计划节点 " + node.key() + " 缺少定义引用，无法安全复制。");
+        throw new IllegalStateException("源计划节点 " + keyOf(node) + " 缺少定义引用，无法安全复制。");
       var dependencies = new ArrayList<String>();
       for (UUID dependency : node.dependencyIds()) {
         String key = keysById.get(dependency);
         if (key == null)
-          throw new IllegalStateException("源计划节点 " + node.key() + " 的依赖不在同一计划内。");
+          throw new IllegalStateException("源计划节点 " + keyOf(node) + " 的依赖不在同一计划内。");
         dependencies.add(key);
       }
       var acceptance = new ArrayList<>(spec.acceptanceCriteria());

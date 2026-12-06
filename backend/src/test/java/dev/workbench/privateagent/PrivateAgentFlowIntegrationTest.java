@@ -281,7 +281,7 @@ class PrivateAgentFlowIntegrationTest {
             agent.id(),
             null,
             null,
-            true);
+            true).withPlanningRoute("DEEPSEEK", null);
     var created =
         this.candidates.generate(
             new PlanCandidateService.GenerateRequest(
@@ -385,7 +385,7 @@ class PrivateAgentFlowIntegrationTest {
             null,
             null,
             candidates,
-            true);
+            true).withPlanningRoute("DEEPSEEK", null);
     var created =
         this.candidates.generate(
             new PlanCandidateService.GenerateRequest(

@@ -255,6 +255,12 @@ function Navigator() {
     <>
       <button type="button" data-testid="nav-clean" onClick={() => navigate('/runs/r1')} />
       <button type="button" data-testid="nav-other" onClick={() => navigate('/runs/r2')} />
+      <button
+        type="button"
+        data-testid="nav-deeplink"
+        onClick={() => navigate('/runs/r1?nodeId=review&glassbox=result')}
+      />
+      <button type="button" data-testid="nav-back" onClick={() => navigate(-1)} />
     </>
   );
 }
@@ -612,5 +618,80 @@ describe('RunDetailPage 三档视角状态机', () => {
     closeButton.focus();
     fireEvent.click(closeButton);
     await waitFor(() => expect(screen.getByTestId('run-canvas')).toHaveFocus());
+  });
+});
+
+describe('RunDetailPage 深链后退状态机', () => {
+  beforeEach(() => {
+    setModuleLocale('zh-CN');
+    window.localStorage.clear();
+    mockedUseAuth.mockReturnValue({ user: { role: 'USER' } });
+    useRunExecution.mockReturnValue(executionState());
+    useRunEvents.mockReturnValue({ data: [], isLoading: false });
+    useNodeDetail.mockReturnValue({
+      data: { attempts: [], dependencies: [] },
+      isLoading: false,
+      error: null
+    });
+    useRunDelivery.mockReturnValue({ data: null, isLoading: false });
+    forks.mockResolvedValue({ forks: [] });
+    rounds.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
+
+  it('时间轴进入节点结论深链后退：关闭透视弹窗并恢复时间轴、选中态与焦点', async () => {
+    renderPage('/runs/r1');
+    await screen.findByTestId('run-simple-summary');
+    fireEvent.click(screen.getByTestId('mode-debug'));
+    fireEvent.click(screen.getByTestId('tab-timeline'));
+    await waitFor(() => expect(screen.getByTestId('header-tab')).toHaveTextContent('timeline'));
+
+    const deepLink = screen.getByTestId('nav-deeplink');
+    deepLink.focus();
+    fireEvent.click(deepLink);
+    await waitFor(() =>
+      expect(screen.getByTestId('node-inspector')).toHaveAttribute(
+        'data-glassbox',
+        expect.stringMatching(/^review:result:/)
+      )
+    );
+    expect(screen.getByTestId('inspector-node')).toHaveTextContent('review');
+
+    fireEvent.click(screen.getByTestId('nav-back'));
+    // 弹窗关闭：检查器要么卸载，要么 glassbox 请求已被清空。
+    await waitFor(() => {
+      const inspector = screen.queryByTestId('node-inspector');
+      expect(inspector?.getAttribute('data-glassbox') ?? 'none').toBe('none');
+    });
+    expect(screen.getByTestId('header-tab')).toHaveTextContent('timeline');
+    expect(screen.getByTestId('header-mode')).toHaveTextContent('debug');
+    // 深链只升内存档位，本地偏好仍是用户手动选的 debug。
+    expect(window.localStorage.getItem('wb.ui.runViewMode')).toBe('debug');
+    await waitFor(() => expect(deepLink).toHaveFocus());
+  });
+
+  it('深链打开后手动降档，再后退不会重开旧弹窗', async () => {
+    renderPage('/runs/r1');
+    await screen.findByTestId('run-simple-summary');
+    fireEvent.click(screen.getByTestId('mode-debug'));
+    fireEvent.click(screen.getByTestId('nav-deeplink'));
+    await waitFor(() =>
+      expect(screen.getByTestId('node-inspector')).toHaveAttribute(
+        'data-glassbox',
+        expect.stringMatching(/^review:result:/)
+      )
+    );
+
+    fireEvent.click(screen.getByTestId('mode-simple'));
+    await waitFor(() => expect(screen.getByTestId('header-mode')).toHaveTextContent('simple'));
+    expect(screen.queryByTestId('node-inspector')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('nav-back'));
+    await waitFor(() => expect(screen.getByTestId('header-mode')).toHaveTextContent('simple'));
+    expect(screen.queryByTestId('node-inspector')).toBeNull();
   });
 });

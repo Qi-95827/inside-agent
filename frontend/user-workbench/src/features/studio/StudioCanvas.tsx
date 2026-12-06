@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState, type CSSProperties } from 'react';
-import { Box, Stack, Typography } from '@mui/material';
+import { Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import {
   Background,
   Handle,
@@ -20,7 +20,23 @@ import { edgeId, STUDIO_KEY_PATTERN, type StudioAgentAsset } from './studioDraft
 /** 资产拖拽时使用的 MIME 类型；只有本页面自己消费。 */
 export const STUDIO_ASSET_MIME = 'application/x-studio-asset';
 
-const handleStyle = { opacity: 0, pointerEvents: 'none' as const };
+/**
+ * 编辑态连接手柄：可见、高对比、12px 命中区。
+ *
+ * <p>颜色全部来自主题令牌，浅色/暗色都保持可分辨；只读画布（运行流程图与计划画布）仍在
+ * 各自容器上显式隐藏手柄，不依赖全局样式。
+ */
+const handleStyle: CSSProperties = {
+  width: 12,
+  height: 12,
+  borderRadius: 6,
+  background: 'var(--wb-surface)',
+  border: '2px solid var(--wb-primary)',
+  boxShadow: '0 0 0 1px rgba(var(--wb-shadow-rgb), 0.24)',
+  opacity: 1,
+  pointerEvents: 'auto',
+  zIndex: 2
+};
 
 const roleTone: Record<string, string> = {
   COORDINATOR: 'var(--wb-primary)',
@@ -180,6 +196,10 @@ function FlowCanvas({
   const { screenToFlowPosition } = useReactFlow();
   // 拖拽期间的临时坐标：拖完才写回草稿，避免每移动一像素就触发一次防抖校验。
   const [dragging, setDragging] = useState<Record<string, { x: number; y: number }>>({});
+  // 真实测量尺寸：@xyflow/react 13.x 通过 dimensions 变更回传，丢掉它会让连线和手柄定位失准。
+  const [measured, setMeasured] = useState<Record<string, { width: number; height: number }>>({});
+  const [connectFrom, setConnectFrom] = useState('');
+  const [connectTo, setConnectTo] = useState('');
 
   const graphNodes = useMemo<StudioFlowNode[]>(
     () =>
@@ -187,6 +207,7 @@ function FlowCanvas({
         id: node.key,
         type: 'studio',
         position: dragging[node.key] ?? { x: node.posX ?? 0, y: node.posY ?? 0 },
+        measured: measured[node.key],
         draggable: true,
         selectable: false,
         data: {
@@ -195,7 +216,7 @@ function FlowCanvas({
           invalid: invalidNodeKeys.has(node.key)
         }
       })),
-    [draft.nodes, dragging, invalidNodeKeys, selectedNodeKey]
+    [draft.nodes, dragging, invalidNodeKeys, measured, selectedNodeKey]
   );
 
   const graphEdges = useMemo<StudioFlowEdge[]>(() => {
@@ -247,13 +268,22 @@ function FlowCanvas({
 
   const handleNodesChange = useCallback((changes: NodeChangeset<StudioFlowNode>) => {
     const positions: Record<string, { x: number; y: number }> = {};
+    const sizes: Record<string, { width: number; height: number }> = {};
     for (const change of changes.toArray()) {
       if (change.type === 'position' && change.position) {
         positions[change.id] = change.position;
       }
+      // 13.x 用 dimensions 回传真实尺寸；宽度或高度为 0 时忽略，避免把手柄/连线定位到 0×0。
+      if (change.type === 'dimensions' && change.dimensions) {
+        const { width, height } = change.dimensions;
+        if (width > 0 && height > 0) sizes[change.id] = { width, height };
+      }
     }
     if (Object.keys(positions).length) {
       setDragging(previous => ({ ...previous, ...positions }));
+    }
+    if (Object.keys(sizes).length) {
+      setMeasured(previous => ({ ...previous, ...sizes }));
     }
   }, []);
 
@@ -316,6 +346,65 @@ function FlowCanvas({
           </Typography>
         </Box>
       )}
+      <Stack
+        data-testid="studio-keyboard-connect"
+        direction="row"
+        spacing={0.75}
+        sx={{
+          position: 'absolute',
+          top: 8,
+          right: 8,
+          zIndex: 4,
+          alignItems: 'center',
+          bgcolor: 'var(--wb-surface)',
+          border: '1px solid',
+          borderColor: 'divider',
+          borderRadius: 2,
+          px: 1,
+          py: 0.5
+        }}
+      >
+        <TextField
+          select
+          size="small"
+          label={t('studio.canvas.connectFrom')}
+          value={connectFrom}
+          onChange={event => setConnectFrom(event.target.value)}
+          sx={{ width: 132 }}
+        >
+          {draft.nodes.map(node => (
+            <MenuItem key={node.key} value={node.key}>
+              {node.label || node.key}
+            </MenuItem>
+          ))}
+        </TextField>
+        <TextField
+          select
+          size="small"
+          label={t('studio.canvas.connectTo')}
+          value={connectTo}
+          onChange={event => setConnectTo(event.target.value)}
+          sx={{ width: 132 }}
+        >
+          {draft.nodes.map(node => (
+            <MenuItem key={node.key} value={node.key}>
+              {node.label || node.key}
+            </MenuItem>
+          ))}
+        </TextField>
+        <Button
+          size="small"
+          variant="outlined"
+          disabled={!connectFrom || !connectTo || connectFrom === connectTo}
+          onClick={() => {
+            onConnect(connectFrom, connectTo);
+            setConnectFrom('');
+            setConnectTo('');
+          }}
+        >
+          {t('studio.canvas.connectAction')}
+        </Button>
+      </Stack>
       <ReactFlow
         forceColorMode={resolvedMode}
         style={{ '--xy-background-color': 'transparent' } as CSSProperties}

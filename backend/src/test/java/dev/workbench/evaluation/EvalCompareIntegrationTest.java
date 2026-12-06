@@ -62,8 +62,9 @@ class EvalCompareIntegrationTest {
   /**
    * 只差 {@code enableCompaction} 的两个真实批次必须完全可归因。
    *
-   * <p>回归：压缩 Runner 此前不写 {@code compactionApplied}，Ab 对照恒落 {@code INSUFFICIENT_EVIDENCE}；
-   * 关闭压缩那一侧还会因水位参数非法直接抛错，等于「未下推」和「没用上」被混为一谈。
+   * <p>回归：压缩 Runner 此前无论开关真假都写死 {@code compactionApplied=true}，关闭压缩的基准侧也被当成
+   * 已生效，逐题压缩效果无法归因。现在逐题四元证据里基准侧 effective=false、候选侧 effective=true，
+   * 且两题都必须在 caseDiff 中带出真实证据。
    */
   @Test
   void compactionOnlyComparisonIsFullyAttributable() {
@@ -98,10 +99,27 @@ class EvalCompareIntegrationTest {
             .orElseThrow(() -> new AssertionError("缺少 enableCompaction 差异行：" + configDiff));
     assertEquals("ATTRIBUTABLE", row.get("attributionStatus"), row.toString());
     assertEquals(Boolean.TRUE, row.get("attributable"), row.toString());
-    assertEquals(Boolean.TRUE, row.get("baselineApplied"), row.toString());
+    assertEquals("COMPLETE", row.get("evidenceStatus"), row.toString());
+    assertEquals(Boolean.FALSE, row.get("baselineApplied"), "关闭压缩的基准侧不得上报已生效：" + row);
     assertEquals(Boolean.TRUE, row.get("candidateApplied"), row.toString());
-    assertEquals(row.get("baselineTotalCases"), row.get("baselineAppliedCount"), row.toString());
-    assertEquals(row.get("candidateTotalCases"), row.get("candidateAppliedCount"), row.toString());
+    assertEquals(row.get("baselineTotalCases"), row.get("baselineEvidencedCount"), row.toString());
+    assertEquals(row.get("candidateTotalCases"), row.get("candidateEvidencedCount"), row.toString());
+    assertEquals(row.get("candidateTotalCases"), row.get("comparedCases"), row.toString());
+    assertEquals(row.get("comparedCases"), row.get("changedCases"), row.toString());
+
+    @SuppressWarnings("unchecked")
+    var caseDiff = (List<Map<String, Object>>) result.get("caseDiff");
+    assertEquals(1, caseDiff.size(), caseDiff.toString());
+    var caseRow = caseDiff.getFirst();
+    assertEquals("KNOWN", caseRow.get("baselineEvidence"), caseRow.toString());
+    assertEquals("KNOWN", caseRow.get("candidateEvidence"), caseRow.toString());
+    assertEquals(Boolean.TRUE, caseRow.get("countedInAttribution"), caseRow.toString());
+    assertEquals("CHANGED", caseRow.get("executionDiff"), caseRow.toString());
+    assertEquals(
+        Boolean.FALSE,
+        ((dev.workbench.evaluation.EvalCompactionEvidence) caseRow.get("baselineCompaction"))
+            .triggered(),
+        caseRow.toString());
   }
 
   private void wait(String id) {

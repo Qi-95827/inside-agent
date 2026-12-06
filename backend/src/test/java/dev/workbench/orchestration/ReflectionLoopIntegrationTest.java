@@ -94,7 +94,7 @@ class ReflectionLoopIntegrationTest {
                     null,
                     null,
                     List.of(),
-                    true),
+                    true).withPlanningRoute("DEEPSEEK", null),
                 null,
                 "draft-reflection-0001"));
     long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();

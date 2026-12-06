@@ -2,6 +2,7 @@ package dev.workbench.evaluation.runner;
 
 import dev.workbench.domain.TaskEntryKind;
 import dev.workbench.domain.ToolKind;
+import dev.workbench.evaluation.EvalCompactionEvidence;
 import dev.workbench.framework.evaluation.EvalAnswerModel;
 import dev.workbench.framework.evaluation.EvalCaseExecution;
 import dev.workbench.framework.evaluation.EvalCategory;
@@ -136,6 +137,11 @@ public class PlanningMultiAgentRunner implements EvalCategoryRunner {
     trace.put("fileScopes", files);
     trace.put("plans", planResults);
     if (envelope != null) trace.put("handoffEnvelope", envelope);
+    // 规划与交接题不测量上下文压缩：显式声明不适用，不强迫实现压缩。
+    trace.put(
+        EvalCompactionEvidence.TRACE_KEY,
+        EvalCompactionEvidence.notApplicable(
+            config == null ? null : config.enableCompaction()));
     trace.put("measurement", "plan_candidate_validator_and_handoff_extractor");
 
     long duration = (System.nanoTime() - started) / 1_000_000;
@@ -145,6 +151,11 @@ public class PlanningMultiAgentRunner implements EvalCategoryRunner {
 
   private EvalCaseExecution runAgent(EvalSample sample, EvalExperimentConfig config, String owner) {
     var result = new AgentEvalCase(answerModel, config, "multi_hop_agent");
+    // 规划与交接题不测量上下文压缩；即使后续模型调用失败，也保留显式的 applicable=false。
+    result.trace.put(
+        EvalCompactionEvidence.TRACE_KEY,
+        EvalCompactionEvidence.notApplicable(
+            config == null ? null : config.enableCompaction()));
     return result.run(
         () -> {
           var passages = new LinkedHashMap<String, String>();

@@ -20,6 +20,23 @@ import { useI18n } from '../../i18n/I18nProvider';
 
 const MODEL_MODES = ['', 'mock', 'user'];
 
+/**
+ * 把服务端资格原因码翻译成当前语言；未知原因码回退到后端人类可读原因。
+ *
+ * <p>节点列表来自资格里的可定位阻断项，只用 `nodeKey`/标签/标识，不回填或猜测缺失节点。
+ */
+function forkBlockedText(t, eligibility) {
+  if (!eligibility || eligibility.eligible) return '';
+  const nodes = (eligibility.nodes ?? [])
+    .map(item => item.nodeKey || item.label || item.nodeId)
+    .filter(Boolean);
+  const key = `checkpoint.eligibility.${eligibility.reasonCode}`;
+  const message = t(key, { nodes: nodes.join(' · ') });
+  return message === key
+    ? t('checkpoint.eligibilityBlocked', { reason: eligibility.reason || eligibility.reasonCode })
+    : message;
+}
+
 /** 检查点的冻结状态：已完成节点、交接、模型调用与累计 Token，均为记录原值。 */
 function FrozenSummary({ frozen, t }) {
   return (
@@ -93,6 +110,10 @@ export default function CheckpointTimeTravelPanel({ runId, onForked }) {
   });
 
   const items = checkpoints.data?.checkpoints ?? [];
+  // 资格只以后端结论为准：未返回或未通过时按钮与提交都必须禁用，不能先让用户填完再失败。
+  const eligibility = forks.data?.eligibility;
+  const canFork = eligibility?.eligible === true;
+  const blockedText = forkBlockedText(t, eligibility);
 
   return (
     <Box data-testid="checkpoint-time-travel">
@@ -103,16 +124,24 @@ export default function CheckpointTimeTravelPanel({ runId, onForked }) {
           size="small"
           variant="outlined"
           data-testid="checkpoint-fork-open"
+          disabled={!canFork}
+          title={canFork ? undefined : blockedText || t('checkpoint.forkUnavailable')}
           onClick={() => setOpen(true)}
         >
           {t('checkpoint.forkAction')}
         </Button>
       </Stack>
 
+      {blockedText && (
+        <Alert severity="warning" data-testid="checkpoint-fork-blocked" sx={{ mb: 1 }}>
+          {blockedText}
+        </Alert>
+      )}
+
       {checkpoints.error && <Alert severity="error">{checkpoints.error.message}</Alert>}
       {!checkpoints.isLoading && !items.length && (
         <Alert severity="info" data-testid="checkpoint-empty">
-          {t('checkpoint.empty')}
+          {canFork ? t('checkpoint.empty') : t('checkpoint.emptyNoFork')}
         </Alert>
       )}
 
@@ -175,6 +204,11 @@ export default function CheckpointTimeTravelPanel({ runId, onForked }) {
         <DialogContent>
           <Stack spacing={1.25} sx={{ mt: 0.5 }}>
             <Alert severity="info">{t('checkpoint.forkBoundary')}</Alert>
+            {blockedText && (
+              <Alert severity="warning" data-testid="fork-dialog-blocked">
+                {blockedText}
+              </Alert>
+            )}
             <TextField
               select
               size="small"
@@ -223,6 +257,7 @@ export default function CheckpointTimeTravelPanel({ runId, onForked }) {
             variant="contained"
             data-testid="fork-submit"
             loading={fork.isPending}
+            disabled={!canFork}
             onClick={() =>
               fork.mutate({
                 sourceNodeKey: nodeKey || null,

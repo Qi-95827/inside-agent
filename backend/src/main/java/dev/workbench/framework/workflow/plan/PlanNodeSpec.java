@@ -30,7 +30,8 @@ public record PlanNodeSpec(
   public record Output(Kind kind, String path, boolean required) {}
 
   public PlanNodeSpec {
-    if (nodeId == null || key == null || !key.matches("[a-z][a-z0-9-]{0,31}"))
+    // 候选计划使用小写键；内置模板步骤使用大写语义键（如 ANALYZE / IMPLEMENT），两者都必须可冻结。
+    if (nodeId == null || key == null || !key.matches("[A-Za-z][A-Za-z0-9_-]{0,31}"))
       throw new IllegalArgumentException("节点规格标识无效。");
     if (candidateSha256 == null || !candidateSha256.matches("[0-9a-f]{64}"))
       throw new IllegalArgumentException("节点规格候选摘要无效。");

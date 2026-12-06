@@ -580,6 +580,11 @@ export default function TaskComposer({ onCreated, onModelChange }) {
           acceptanceCriteria,
           deliverable: null,
           modelConnectionId: selection.modelConnectionId,
+          planningModelMode: selection.modelConnectionId
+            ? 'USER'
+            : selection.modelMode === 'deepseek'
+              ? 'DEEPSEEK'
+              : 'MOCK',
           locale
         }}
       />

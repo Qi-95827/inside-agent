@@ -80,7 +80,7 @@ class PlanCandidateQueueRejectionTest {
             List.of("a.java"),
             List.of(),
             List.of("compile passes"),
-            "deliverable");
+            "deliverable").withPlanningRoute("DEEPSEEK", null);
     assertThrows(
         IllegalStateException.class,
         () -> service.generate(new PlanCandidateService.GenerateRequest("request-1", input, null, null)));

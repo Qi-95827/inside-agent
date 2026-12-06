@@ -3,6 +3,7 @@ package dev.workbench.evaluation.runner;
 import dev.workbench.domain.MemoryCategory;
 import dev.workbench.domain.MemorySource;
 import dev.workbench.domain.MemoryStatus;
+import dev.workbench.evaluation.EvalCompactionEvidence;
 import dev.workbench.framework.evaluation.EvalAnswerModel;
 import dev.workbench.framework.evaluation.EvalCaseExecution;
 import dev.workbench.framework.evaluation.EvalCategory;
@@ -125,6 +126,11 @@ public class LongTermMemoryRunner implements EvalCategoryRunner {
       trace.put("distractors", distractors.size());
       trace.put("candidates", candidates.size());
       trace.put("matches", matches);
+      // 本类别只测量长期记忆召回，不测量上下文压缩：显式声明不适用，不强迫实现压缩。
+      trace.put(
+          EvalCompactionEvidence.TRACE_KEY,
+          EvalCompactionEvidence.notApplicable(
+              config == null ? null : config.enableCompaction()));
 
       long duration = (System.nanoTime() - started) / 1_000_000;
       return new EvalCaseExecution(
@@ -136,6 +142,11 @@ public class LongTermMemoryRunner implements EvalCategoryRunner {
 
   private EvalCaseExecution runAgent(EvalSample sample, EvalExperimentConfig config) {
     var result = new AgentEvalCase(answerModel, config, "memory_agent");
+    // 记忆题不测量上下文压缩；即使后续模型调用失败，也必须在 trace 里保留显式的 applicable=false。
+    result.trace.put(
+        EvalCompactionEvidence.TRACE_KEY,
+        EvalCompactionEvidence.notApplicable(
+            config == null ? null : config.enableCompaction()));
     return result.run(
         () -> {
           String workspaceId = UUID.randomUUID().toString();

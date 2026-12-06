@@ -446,7 +446,8 @@ class PlanCandidateIntegrationTest {
         null,
         null,
         List.of("."),
-        List.of());
+        List.of(),
+        "DEEPSEEK");
   }
 
   private PlanCandidateInput input(String workspaceId, String goal) {
@@ -458,7 +459,7 @@ class PlanCandidateIntegrationTest {
         FILES,
         List.of("使用原生 JavaScript，不引入构建工具。"),
         List.of("输入 5,1,4,2,8，单步执行后显示升序结果 1,2,4,5,8。"),
-        "冒泡排序网页");
+        "冒泡排序网页").withPlanningRoute("DEEPSEEK", null);
   }
 
   private static String validPlan() {

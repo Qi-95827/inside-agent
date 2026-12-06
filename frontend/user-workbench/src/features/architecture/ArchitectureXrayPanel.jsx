@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Box,
@@ -102,11 +102,26 @@ function ModuleCard({ module, t, onOpen }) {
  * <p>面板不模拟、不预判：模块指标全部来自后端对已落库记录的统计；没被走到的模块显示为空闲。
  * 底部步进回放只裁剪「已发生的步骤」，不会改变模块的累计指标口径。
  */
-export default function ArchitectureXrayPanel({ initialRunId = '', onOpenRun }) {
+export default function ArchitectureXrayPanel({
+  initialRunId = '',
+  initialStep = null,
+  onOpenRun,
+  onStateChange
+}) {
   const { t } = useI18n();
   const [runId, setRunId] = useState(initialRunId);
   const [loaded, setLoaded] = useState(initialRunId);
-  const [step, setStep] = useState(null);
+  const [step, setStep] = useState(initialStep);
+  const [stepReset, setStepReset] = useState(false);
+
+  // 浏览器后退/前进只改变 URL：已加载运行与步数必须跟随 URL 恢复，不能停留在旧内存状态。
+  useEffect(() => {
+    setRunId(initialRunId);
+    setLoaded(initialRunId);
+  }, [initialRunId]);
+  useEffect(() => {
+    setStep(initialStep);
+  }, [initialStep]);
 
   const xray = useQuery({
     queryKey: ['architecture-xray', loaded],
@@ -127,6 +142,17 @@ export default function ArchitectureXrayPanel({ initialRunId = '', onOpenRun }) 
 
   const data = xray.data;
   const steps = useMemo(() => data?.steps ?? [], [data]);
+
+  // 深链步号可能因证据更新而失效：安全回退到最新步骤并给出提示，绝不越界渲染空回放。
+  useEffect(() => {
+    if (!data || step == null) return;
+    if (step > steps.length) {
+      setStep(null);
+      setStepReset(true);
+      onStateChange?.({ runId: loaded, step: null, focus: 'xray-step-slider' });
+    }
+  }, [data, step, steps.length, loaded, onStateChange]);
+
   const current = step == null ? steps.length : step;
   const visible = steps.slice(0, current);
 
@@ -139,6 +165,7 @@ export default function ArchitectureXrayPanel({ initialRunId = '', onOpenRun }) 
 
   const open = (nodeId, moduleId) => {
     if (!nodeId) return;
+    onStateChange?.({ runId: loaded, step: current, focus: 'xray-open-step' });
     onOpenRun?.(loaded, nodeId, MODULE_TAB[moduleId] ?? 'result', moduleId);
   };
 
@@ -158,8 +185,11 @@ export default function ArchitectureXrayPanel({ initialRunId = '', onOpenRun }) 
           size="small"
           data-testid="xray-load"
           onClick={() => {
-            setLoaded(runId.trim());
+            const next = runId.trim();
+            setLoaded(next);
             setStep(null);
+            setStepReset(false);
+            onStateChange?.({ runId: next, step: null, focus: 'xray-load' });
           }}
           disabled={!runId.trim()}
         >
@@ -176,6 +206,8 @@ export default function ArchitectureXrayPanel({ initialRunId = '', onOpenRun }) 
               setRunId(picked);
               setLoaded(picked);
               setStep(null);
+              setStepReset(false);
+              onStateChange?.({ runId: picked, step: null, focus: 'xray-recent-runs' });
             }}
             sx={{ minWidth: 240 }}
             data-testid="xray-recent-runs"
@@ -216,6 +248,11 @@ export default function ArchitectureXrayPanel({ initialRunId = '', onOpenRun }) 
 
           {steps.length > 0 && (
             <Box sx={{ mt: 2 }} data-testid="xray-replay">
+              {stepReset && (
+                <Alert severity="info" sx={{ mb: 1 }} data-testid="xray-step-reset">
+                  {t('xray.stepReset')}
+                </Alert>
+              )}
               <Typography variant="caption" color="text.secondary">
                 {t('xray.step', { index: current, total: steps.length })}
                 {latestStep ? ` · ${latestStep.kind} · ${latestStep.label ?? ''}` : ''}
@@ -225,7 +262,12 @@ export default function ArchitectureXrayPanel({ initialRunId = '', onOpenRun }) 
                 min={0}
                 max={steps.length}
                 value={current}
-                onChange={(_, value) => setStep(value)}
+                onChange={(_, value) => {
+                  setStep(value);
+                  setStepReset(false);
+                  // 每一步都写回当前历史项：后退回来仍停在第 N 步。
+                  onStateChange?.({ runId: loaded, step: value, focus: 'xray-step-slider' });
+                }}
                 data-testid="xray-step-slider"
               />
               {latestStep?.nodeId && (

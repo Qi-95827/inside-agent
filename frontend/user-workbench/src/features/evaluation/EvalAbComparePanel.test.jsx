@@ -200,3 +200,127 @@ it('marks insufficient evidence as non-attributable with coverage and a warning 
     /insufficient-evidence/i
   );
 });
+
+const compactionCase = (overrides = {}) => ({
+  ...row,
+  baselineCompaction: { requested: false, applicable: true, effective: false, triggered: false },
+  candidateCompaction: { requested: true, applicable: true, effective: true, triggered: true },
+  baselineEvidence: 'KNOWN',
+  candidateEvidence: 'KNOWN',
+  executionDiff: 'CHANGED',
+  countedInAttribution: true,
+  ...overrides
+});
+
+it('renders per-case four-element compaction evidence and keeps UNKNOWN when evidence is missing', async () => {
+  setComparable(true);
+  setAttribution({
+    fullyAttributable: false,
+    attributionWarnings: [
+      'enableCompaction 请求值不同（false → true），但缺少逐题压缩证据，当前指标差值不可归因给此变量。'
+    ],
+    configDiff: [
+      {
+        field: 'enableCompaction',
+        baseline: false,
+        candidate: true,
+        baselineApplied: false,
+        candidateApplied: null,
+        baselineAppliedCount: 0,
+        baselineTotalCases: 1,
+        candidateAppliedCount: 0,
+        candidateTotalCases: 1,
+        attributionStatus: 'INSUFFICIENT_EVIDENCE',
+        attributable: false,
+        evidenceStatus: 'PARTIAL',
+        baselineEvidencedCount: 1,
+        candidateEvidencedCount: 0,
+        note: 'enableCompaction 缺少逐题压缩证据，当前指标差值不可归因给此变量。'
+      }
+    ],
+    caseDiff: [
+      compactionCase({
+        candidateCompaction: {
+          requested: null,
+          applicable: null,
+          effective: null,
+          triggered: null
+        },
+        candidateEvidence: 'UNKNOWN',
+        executionDiff: 'UNKNOWN',
+        countedInAttribution: false
+      })
+    ]
+  });
+  await openComparison();
+
+  const baseline = await screen.findByTestId('case-compaction-q1-a');
+  expect(baseline).toHaveTextContent('requested no · effective no · triggered no');
+  expect(baseline).toHaveAttribute('data-evidence', 'KNOWN');
+  const candidate = screen.getByTestId('case-compaction-q1-b');
+  expect(candidate).toHaveTextContent(/UNKNOWN/);
+  expect(candidate).toHaveAttribute('data-evidence', 'UNKNOWN');
+  expect(screen.getByTestId('case-compaction-q1')).toHaveTextContent(/not counted in attribution/);
+  expect(screen.getByTestId('config-diff-enableCompaction')).toHaveAttribute(
+    'data-evidence-status',
+    'PARTIAL'
+  );
+});
+
+it('marks a per-case compaction pair as not applicable without inventing false evidence', async () => {
+  setComparable(true);
+  setAttribution({
+    fullyAttributable: false,
+    attributionWarnings: ['enableCompaction 请求值不同，但本批次类别不测量上下文压缩。'],
+    configDiff: [
+      {
+        field: 'enableCompaction',
+        baseline: false,
+        candidate: true,
+        baselineApplied: false,
+        candidateApplied: false,
+        baselineAppliedCount: 0,
+        baselineTotalCases: 1,
+        candidateAppliedCount: 0,
+        candidateTotalCases: 1,
+        attributionStatus: 'NOT_APPLICABLE',
+        attributable: false,
+        evidenceStatus: 'NOT_APPLICABLE',
+        baselineEvidencedCount: 0,
+        candidateEvidencedCount: 0,
+        note: 'enableCompaction 请求值不同，但本批次类别不测量上下文压缩。'
+      }
+    ],
+    caseDiff: [
+      compactionCase({
+        baselineCompaction: {
+          requested: false,
+          applicable: false,
+          effective: false,
+          triggered: null
+        },
+        candidateCompaction: {
+          requested: true,
+          applicable: false,
+          effective: false,
+          triggered: null
+        },
+        baselineEvidence: 'NOT_APPLICABLE',
+        candidateEvidence: 'NOT_APPLICABLE',
+        executionDiff: 'UNKNOWN',
+        countedInAttribution: false
+      })
+    ]
+  });
+  await openComparison();
+
+  const baseline = await screen.findByTestId('case-compaction-q1-a');
+  expect(baseline).toHaveTextContent('not applicable');
+  expect(baseline).toHaveAttribute('data-evidence', 'NOT_APPLICABLE');
+  const candidate = screen.getByTestId('case-compaction-q1-b');
+  expect(candidate).toHaveTextContent('not applicable');
+  expect(screen.getByTestId('case-compaction-q1')).toHaveTextContent(/not counted in attribution/);
+  expect(screen.getByTestId('config-diff-enableCompaction')).toHaveTextContent(
+    /Not applicable · non-attributable/
+  );
+});

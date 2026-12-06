@@ -1,102 +1,122 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { EditorView } from '@codemirror/view';
 import WorkspacesPage from './WorkspacesPage';
-import { setModuleLocale } from '../../i18n';
+import { ToastProvider } from '../../components/ToastProvider';
 import { I18nProvider } from '../../i18n/I18nProvider';
+import { setModuleLocale } from '../../i18n';
 
-const hooks = vi.hoisted(() => ({
-  useWorkspaces: vi.fn(),
-  useWorkspaceStatus: vi.fn()
+const api = vi.hoisted(() => ({
+  list: vi.fn(),
+  status: vi.fn(),
+  files: vi.fn(),
+  readFile: vi.fn(),
+  writeFile: vi.fn(),
+  untracked: vi.fn(),
+  approvals: vi.fn(),
+  commits: vi.fn(),
+  deliveries: vi.fn(),
+  memories: vi.fn(),
+  create: vi.fn()
 }));
 
-vi.mock('../../hooks/useWorkspaces', () => hooks);
+vi.mock('../../api/workspaces', () => ({ workspacesApi: api }));
 vi.mock('../../layout/pageChrome', () => ({ usePageChrome: () => {} }));
-vi.mock('../architecture/ArchitectureLensButton', () => ({ default: () => null }));
-vi.mock('./NewWorkspaceDialog', () => ({ default: () => null }));
-vi.mock('./WorkspaceFileEditor', () => ({ default: () => null }));
-vi.mock('./WorkspaceMemoryPanel', () => ({ default: () => null }));
-vi.mock('./WorkspaceKnowledgePanel', () => ({ default: () => null }));
-vi.mock('./WorkspaceGitPanel', () => ({ default: () => null }));
-vi.mock('../memory/MemoryAndChunksPanel', () => ({ default: () => null }));
-
-const PATCH = `diff --git a/src/a.ts b/src/a.ts
-index 1111111..2222222 100644
---- a/src/a.ts
-+++ b/src/a.ts
-@@ -1,2 +1,2 @@
--const a = 1;
-+const a = 2;
- export default a;
-`;
+vi.mock('../../components/useToastMessage', () => ({
+  useToastMessage: () => ({ success: () => {}, error: () => {}, info: () => {}, warning: () => {} })
+}));
 
 const workspace = {
-  id: 'ws-1',
+  id: 'ws-A',
   branchName: 'agent/work-1',
-  repositoryPath: 'D:/repo',
-  workspacePath: 'D:/repo-workspaces/ws-1',
-  baseCommit: 'a'.repeat(40),
-  createdAt: '2026-12-03T08:00:00Z'
+  workspacePath: 'D:/worktrees/ws-A',
+  repositoryPath: 'D:/repos/demo',
+  baseBranch: 'main',
+  baseCommit: 'abcdef1234567890',
+  createdAt: '2026-12-01T00:00:00Z',
+  status: 'READY'
 };
 
-function renderPage() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
-      <I18nProvider initialLocale="zh-CN">
-        <MemoryRouter initialEntries={['/workspaces?id=ws-1']}>
-          <WorkspacesPage />
-        </MemoryRouter>
-      </I18nProvider>
-    </QueryClientProvider>
-  );
+function deferred() {
+  let resolve: (value: { changes: string }) => void = () => {};
+  const promise = new Promise(done => {
+    resolve = done;
+  });
+  return { promise, resolve };
 }
 
-describe('WorkspacesPage 已跟踪差异展示', () => {
+function findEditorView(): EditorView {
+  const dom = document.querySelector('.cm-editor');
+  expect(dom).not.toBeNull();
+  const view = EditorView.findFromDOM(dom as HTMLElement);
+  expect(view).not.toBeNull();
+  return view as EditorView;
+}
+
+/** 真实页面 + 真实编辑器：保存后无需手动刷新，概览立即重拉并显示刷新中而不是旧「干净」。 */
+describe('WorkspacesPage 保存后状态新鲜度', () => {
   beforeEach(() => {
     setModuleLocale('zh-CN');
-    hooks.useWorkspaces.mockReturnValue({ data: [workspace], isLoading: false });
-    hooks.useWorkspaceStatus.mockReturnValue({
-      data: { changes: 'M src/a.ts', diff: PATCH, baseChanged: false },
-      isLoading: false,
-      isError: false
-    });
+    vi.clearAllMocks();
+    api.list.mockResolvedValue([workspace]);
+    api.files.mockResolvedValue({ paths: ['src/a.ts'], truncated: false });
+    api.readFile.mockResolvedValue({ content: 'const a = 1;', sha256: 'a'.repeat(64) });
+    api.writeFile.mockResolvedValue({ content: 'const a = 2;', sha256: 'c'.repeat(64) });
+    api.untracked.mockResolvedValue({ paths: [] });
+    api.approvals.mockResolvedValue([]);
+    api.commits.mockResolvedValue([]);
+    api.deliveries.mockResolvedValue([]);
   });
 
-  it('用 CodeDiffViewer 渲染补丁并做语义高亮', async () => {
-    renderPage();
+  it('保存后切概览立即重拉状态，重拉在途时显示刷新中', async () => {
+    const slowStatus = deferred();
+    api.status
+      .mockResolvedValueOnce({ changes: '' })
+      .mockReturnValueOnce(slowStatus.promise)
+      .mockResolvedValue({ changes: 'M src/a.ts' });
 
-    await waitFor(() => expect(document.querySelector('.cm-editor')).not.toBeNull());
-    expect(screen.getByTestId('workspace-tracked-diff')).toBeInTheDocument();
-    expect(document.querySelector('.wb-patch-add')).not.toBeNull();
-    expect(document.querySelector('.wb-patch-del')).not.toBeNull();
-  });
-
-  it('空差异展示空补丁文案而不是空白编辑器', () => {
-    hooks.useWorkspaceStatus.mockReturnValue({
-      data: { changes: '', diff: '', baseChanged: false },
-      isLoading: false,
-      isError: false
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } }
     });
-    renderPage();
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <I18nProvider initialLocale="zh-CN">
+            <ToastProvider>
+              <WorkspacesPage />
+            </ToastProvider>
+          </I18nProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
 
-    expect(screen.getByTestId('workspace-tracked-diff-empty')).toHaveTextContent('无差异');
-    expect(document.querySelector('.cm-editor')).toBeNull();
-  });
+    // 首次概览读完「干净」。
+    await waitFor(() =>
+      expect(screen.getByTestId('workspace-clean-chip')).toHaveTextContent('工作区干净')
+    );
+    const before = api.status.mock.calls.length;
 
-  it('changes 含文件路径而 diff 为空时，Git 状态明细与空差异两块信息同时可见', () => {
-    hooks.useWorkspaceStatus.mockReturnValue({
-      data: { changes: '?? untracked.txt\n M src/a.ts', diff: '', baseChanged: false },
-      isLoading: false,
-      isError: false
+    fireEvent.click(screen.getByRole('tab', { name: '文件' }));
+    fireEvent.click(await screen.findByText('src/a.ts'));
+    await screen.findByTestId('workspace-code-editor-surface');
+    act(() => {
+      findEditorView().dispatch({ changes: { from: 10, to: 11, insert: '2' } });
     });
-    renderPage();
+    fireEvent.click(screen.getByTestId('workspace-save'));
+    await waitFor(() => expect(api.writeFile).toHaveBeenCalledTimes(1));
 
-    expect(screen.getByText('Git 状态')).toBeInTheDocument();
-    expect(screen.getByTestId('workspace-git-status')).toHaveTextContent('untracked.txt');
-    expect(screen.getByTestId('workspace-git-status')).toHaveTextContent('src/a.ts');
-    expect(screen.getByText('已跟踪文件差异')).toBeInTheDocument();
-    expect(screen.getByTestId('workspace-tracked-diff-empty')).toHaveTextContent('无差异');
+    // 精确失效触发重新拉取：不需要用户点「刷新」。
+    await waitFor(() => expect(api.status.mock.calls.length).toBeGreaterThan(before));
+
+    fireEvent.click(screen.getByRole('tab', { name: '概览与差异' }));
+    expect(screen.getByTestId('workspace-status-refreshing')).toBeInTheDocument();
+    expect(screen.getByTestId('workspace-clean-chip')).toHaveTextContent('正在重新读取工作区状态…');
+
+    await act(async () => slowStatus.resolve({ changes: 'M src/a.ts' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('workspace-clean-chip')).toHaveTextContent('存在工作区变更')
+    );
   });
 });

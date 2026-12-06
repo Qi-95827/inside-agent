@@ -12,6 +12,10 @@ import java.util.Objects;
  *
  * <p>目录范围（{@code directoryScopes}）在整个工作区 {@code "."} 时由服务端展开为有效文件集合，展开结果
  * 写回 {@code fileScopes} 并随候选一起冻结；排除规则一并保存，确认运行时重新核对。
+ *
+ * <p>{@code planningModelMode} 显式声明本次候选由哪一类模型生成：{@code MOCK}/{@code LOCAL} 只使用本地
+ * 规则规划器（零外呼），{@code USER} 使用用户自带 Key 连接，{@code DEEPSEEK} 才允许宿主机全局密钥；
+ * 字段为空表示旧客户端未声明，服务端按安全规则归一化后落库，绝不静默回退到任何付费连接。
  */
 public record PlanCandidateInput(
     String goal,
@@ -30,7 +34,8 @@ public record PlanCandidateInput(
     String modelConnectionId,
     String locale,
     List<String> directoryScopes,
-    List<String> excludedPaths) {
+    List<String> excludedPaths,
+    String planningModelMode) {
   /** 兼容未选择自带 Key 连接、也未记录语言的旧候选与客户端。 */
   public PlanCandidateInput(
       String goal,
@@ -64,7 +69,8 @@ public record PlanCandidateInput(
         modelConnectionId,
         null,
         List.of(),
-        List.of());
+        List.of(),
+        null);
   }
 
   /** 兼容未选择自带 Key 连接的旧候选与客户端。 */
@@ -184,6 +190,13 @@ public record PlanCandidateInput(
             : locale.strip().toLowerCase(java.util.Locale.ROOT).startsWith("en")
                 ? "en-US"
                 : "zh-CN";
+    planningModelMode =
+        planningModelMode == null || planningModelMode.isBlank()
+            ? null
+            : planningModelMode.strip().toUpperCase(java.util.Locale.ROOT);
+    if (planningModelMode != null
+        && !List.of("MOCK", "LOCAL", "USER", "DEEPSEEK").contains(planningModelMode))
+      throw new IllegalArgumentException("规划模型模式无效。");
   }
 
   /** 请求未显式指定任务语言时，由控制器从 Accept-Language 注入。 */
@@ -212,7 +225,33 @@ public record PlanCandidateInput(
         modelConnectionId,
         normalized,
         directoryScopes,
-        excludedPaths);
+        excludedPaths,
+        planningModelMode);
+  }
+
+  /** 冻结本次规划实际使用的模式与连接；两者一起落库，供候选读取与再次校验。 */
+  public PlanCandidateInput withPlanningRoute(String mode, String connectionId) {
+    if (java.util.Objects.equals(planningModelMode, mode)
+        && java.util.Objects.equals(modelConnectionId, connectionId)) return this;
+    return new PlanCandidateInput(
+        goal,
+        entryKind,
+        workspaceId,
+        writeEnabled,
+        fileScopes,
+        constraints,
+        acceptanceCriteria,
+        deliverable,
+        agentMode,
+        manualAgentId,
+        manualAgentVersion,
+        candidateAgentIds,
+        readOnly,
+        connectionId,
+        locale,
+        directoryScopes,
+        excludedPaths,
+        mode);
   }
 
   /** 已确认的授权快照；模型节点只能引用其中的文件。 */
@@ -240,7 +279,8 @@ public record PlanCandidateInput(
         connectionId,
         locale,
         directoryScopes,
-        excludedPaths);
+        excludedPaths,
+        planningModelMode);
   }
 
   /** 目录展开后的服务端快照：保留目录与排除规则，同时冻结有效文件集合。 */
@@ -263,7 +303,8 @@ public record PlanCandidateInput(
         modelConnectionId,
         locale,
         directories,
-        exclusions);
+        exclusions,
+        planningModelMode);
   }
 
   /** 输入摘要进入候选摘要；同一内容的重复请求得到同一指纹。 */
@@ -299,6 +340,8 @@ public record PlanCandidateInput(
     }
     // 未选择自带 Key 时保持历史输入摘要不变，旧候选仍可读取和校验。
     if (modelConnectionId != null) digest.field(modelConnectionId);
+    // 仅显式声明规划模式时扩展摘要；不含该字段的历史输入指纹保持完全不变。
+    if (planningModelMode != null) digest.field("planning-mode-v1").field(planningModelMode);
     return digest.hex();
   }
 

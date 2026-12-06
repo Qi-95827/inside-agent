@@ -31,6 +31,10 @@ public class CandidatePlanCopyService {
 
   /** 源运行的图是否可以被完整复制；系统检查节点与缺失规格的历史图返回 false。 */
   public boolean copyable(String sourceRunId) {
+    // 只有候选计划需要按键复制并重算验收条件；标准模板计划必须由 PlanService#templateOf 重建，
+    // 否则会丢掉模板标识/版本/范围与节点预算（模板节点现在同样有规格，不能仅凭「规格齐全」误判）。
+    var plan = plans.workflowPlan(sourceRunId);
+    if (plan == null || !"plan-candidate".equals(plan.templateId())) return false;
     List<PlanNode> nodes = plans.find(sourceRunId);
     if (nodes.isEmpty() || nodes.size() > MAX_NODES) return false;
     Map<UUID, PlanNodeSpec> specs = plans.specsByNode(sourceRunId);

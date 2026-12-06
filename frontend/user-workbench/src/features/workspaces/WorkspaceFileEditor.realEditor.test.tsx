@@ -5,6 +5,16 @@ import { undo } from '@codemirror/commands';
 import WorkspaceFileEditor from './WorkspaceFileEditor';
 import { I18nProvider } from '../../i18n/I18nProvider';
 import { setModuleLocale } from '../../i18n';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
+
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: false } }
+});
+
+function withClient(ui: ReactNode) {
+  return <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>;
+}
 
 const api = vi.hoisted(() => ({
   files: vi.fn(),
@@ -42,9 +52,11 @@ describe('WorkspaceFileEditor 真实 CodeMirror 回归（撤销隔离与 CRLF �
 
   it('连续打开同扩展名文件 a.ts → b.ts，在 b.ts 执行撤销绝不带回 a.ts 正文，且单文件保存保留本文件撤销历史', async () => {
     render(
-      <I18nProvider initialLocale="zh-CN">
-        <WorkspaceFileEditor workspaceId="ws-A" />
-      </I18nProvider>
+      withClient(
+        <I18nProvider initialLocale="zh-CN">
+          <WorkspaceFileEditor workspaceId="ws-A" />
+        </I18nProvider>
+      )
     );
 
     // 1. 读取 a.ts，在真实 CodeMirror 内修改并保存。
@@ -108,9 +120,11 @@ describe('WorkspaceFileEditor 真实 CodeMirror 回归（撤销隔离与 CRLF �
 
   it('CRLF 文件单字符修改后，提交给后端的完整字符串保持 \\r\\n 换行符', async () => {
     render(
-      <I18nProvider initialLocale="zh-CN">
-        <WorkspaceFileEditor workspaceId="ws-A" />
-      </I18nProvider>
+      withClient(
+        <I18nProvider initialLocale="zh-CN">
+          <WorkspaceFileEditor workspaceId="ws-A" />
+        </I18nProvider>
+      )
     );
 
     const originalCrlf = 'const first = 1;\r\nconst second = 2;\r\n';
@@ -146,9 +160,11 @@ describe('WorkspaceFileEditor 真实 CodeMirror 回归（撤销隔离与 CRLF �
     media.set('(min-width:900px)', true);
 
     render(
-      <I18nProvider initialLocale="zh-CN">
-        <WorkspaceFileEditor workspaceId="ws-A" />
-      </I18nProvider>
+      withClient(
+        <I18nProvider initialLocale="zh-CN">
+          <WorkspaceFileEditor workspaceId="ws-A" />
+        </I18nProvider>
+      )
     );
 
     expect(screen.getByTestId('workspace-file-split')).toHaveAttribute('data-split-mode', 'split');
@@ -198,5 +214,66 @@ describe('WorkspaceFileEditor 真实 CodeMirror 回归（撤销隔离与 CRLF �
       undo(restoredView);
     });
     expect(restoredView.state.sliceDoc()).toBe('const keep = 1;');
+  });
+
+  it('保存后只精确失效目标工作区的 status/untracked 查询，A 的保存不牵连 B', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(['workspace-status', 'ws-A'], { changes: '' });
+    client.setQueryData(['workspace-untracked', 'ws-A'], { paths: [] });
+    client.setQueryData(['workspace-status', 'ws-B'], { changes: '' });
+    client.setQueryData(['workspace-untracked', 'ws-B'], { paths: [] });
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    render(
+      <QueryClientProvider client={client}>
+        <I18nProvider initialLocale="zh-CN">
+          <WorkspaceFileEditor workspaceId="ws-A" />
+        </I18nProvider>
+      </QueryClientProvider>
+    );
+
+    api.readFile.mockResolvedValueOnce({ content: 'const a = 1;', sha256: HASH_A });
+    fireEvent.click(await screen.findByText('src/a.ts'));
+    await screen.findByTestId('workspace-code-editor-surface');
+    act(() => {
+      findEditorView().dispatch({ changes: { from: 10, to: 11, insert: '2' } });
+    });
+
+    api.writeFile.mockResolvedValueOnce({ content: 'const a = 2;', sha256: HASH_A2 });
+    fireEvent.click(screen.getByTestId('workspace-save'));
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+
+    const invalidatedKeys = invalidate.mock.calls.map(call => {
+      const options = call[0] as { queryKey?: unknown[]; exact?: boolean };
+      return { key: JSON.stringify(options?.queryKey), exact: options?.exact };
+    });
+    expect(invalidatedKeys).toContainEqual({ key: '["workspace-status","ws-A"]', exact: true });
+    expect(invalidatedKeys).toContainEqual({ key: '["workspace-untracked","ws-A"]', exact: true });
+    expect(invalidatedKeys.some(item => item.key?.includes('ws-B'))).toBe(false);
+    expect(client.getQueryState(['workspace-status', 'ws-B'])?.isInvalidated).toBe(false);
+  });
+
+  it('保存冲突保留草稿与快照哈希，可修正后重试', async () => {
+    render(
+      withClient(
+        <I18nProvider initialLocale="zh-CN">
+          <WorkspaceFileEditor workspaceId="ws-A" />
+        </I18nProvider>
+      )
+    );
+
+    api.readFile.mockResolvedValueOnce({ content: 'const a = 1;', sha256: HASH_A });
+    fireEvent.click(await screen.findByText('src/a.ts'));
+    await screen.findByTestId('workspace-code-editor-surface');
+    act(() => {
+      findEditorView().dispatch({ changes: { from: 10, to: 11, insert: '2' } });
+    });
+
+    api.writeFile.mockRejectedValueOnce(new Error('文件已被其他人修改，请重新读取。'));
+    fireEvent.click(screen.getByTestId('workspace-save'));
+    await waitFor(() => expect(screen.getByTestId('workspace-file-error')).toBeInTheDocument());
+
+    expect(findEditorView().state.sliceDoc()).toBe('const a = 2;');
+    expect(screen.getByTestId('workspace-save')).toBeEnabled();
   });
 });

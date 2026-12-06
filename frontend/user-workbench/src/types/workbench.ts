@@ -831,8 +831,13 @@ export interface EvalBatchRef {
  * 配置差异行。
  *
  * <p>`attributionStatus` 是稳定三态：`ATTRIBUTABLE` / `NOT_APPLIED` / `INSUFFICIENT_EVIDENCE`；
- * `note` 在可归因时为空字符串。`*Applied` 只在字段是消融开关时才有值，`*Count` / `*TotalCases`
+ * 压缩开关额外可能返回 `NOT_APPLICABLE`（类别不测量压缩）与 `PARTIALLY_ATTRIBUTABLE`（部分题随开关改变）。
+ * `note` 说明归因结论或证据缺口。`*Applied` 只在字段是消融开关时才有值，`*Count` / `*TotalCases`
  * 用于展示生效覆盖度。
+ *
+ * <p>压缩开关（`enableCompaction`）额外下发逐题四元证据的批次汇总：`evidenceStatus` 为
+ * `MISSING` / `PARTIAL` / `NOT_APPLICABLE` / `COMPLETE`，`*ApplicableCount` / `*EvidencedCount` /
+ * `*TriggeredCount` 只统计「有证据的适用题」，`comparedCases` / `changedCases` 是成对比较结果。
  */
 export interface EvalConfigDiffRow {
   field: string;
@@ -847,6 +852,18 @@ export interface EvalConfigDiffRow {
   attributionStatus: string;
   attributable: boolean;
   note: string;
+  /** 压缩开关的批次级证据覆盖状态；其他开关缺失。 */
+  evidenceStatus?: string;
+  baselineApplicableCount?: number;
+  baselineEvidencedCount?: number;
+  baselineTriggeredCount?: number;
+  baselineTriggered?: boolean | null;
+  candidateApplicableCount?: number;
+  candidateEvidencedCount?: number;
+  candidateTriggeredCount?: number;
+  candidateTriggered?: boolean | null;
+  comparedCases?: number;
+  changedCases?: number;
 }
 
 /**
@@ -873,6 +890,20 @@ export interface EvalMetricDeltaRow {
   delta: number | null;
 }
 
+/**
+ * 单题压缩四元证据，来自后端 `EvalCompactionEvidence`。
+ *
+ * <p>`requested` 是本题请求值，`applicable` 表示本题是否适用压缩，`effective` 是运行时实际生效值，
+ * `triggered` 表示本题是否真实触发压缩动作。历史记录缺字段时后端下发全 `null`，前端必须展示 `UNKNOWN`，
+ * 绝不补成 `false`。
+ */
+export interface EvalCaseCompactionEvidence {
+  requested: boolean | null;
+  applicable: boolean | null;
+  effective: boolean | null;
+  triggered: boolean | null;
+}
+
 /** 逐题对照行；分数是 0~100 的百分制。 */
 export interface EvalCaseDiffRow {
   key: string;
@@ -886,6 +917,16 @@ export interface EvalCaseDiffRow {
   candidatePassed: boolean;
   /** `IMPROVED` / `REGRESSED` / `UNCHANGED`；一侧缺题时按 `UNCHANGED` 处理。 */
   status: string;
+  /** 压缩四元证据；缺证据时为全 null 对象。其他类别同样下发，`applicable=false`。 */
+  baselineCompaction?: EvalCaseCompactionEvidence;
+  candidateCompaction?: EvalCaseCompactionEvidence;
+  /** `KNOWN` / `UNKNOWN` / `NOT_APPLICABLE`。 */
+  baselineEvidence?: string;
+  candidateEvidence?: string;
+  /** 两侧四元证据齐全时的执行差异：`CHANGED` / `SAME`；否则 `UNKNOWN`。 */
+  executionDiff?: string;
+  /** 是否「有证据的适用题」：只有这类题才进入归因汇总。 */
+  countedInAttribution?: boolean;
 }
 
 /** 裁判成本对照；`enabled` 表示候选批次是否配置了裁判模型连接。 */
@@ -1112,10 +1153,36 @@ export interface RunForkSource {
   createdAt: string;
 }
 
-/** 某条运行的全部分支（`GET /api/runs/{id}/forks`）。 */
+/** 阻断分叉的节点/边；`message` 是服务端人类可读解释，`reasonCode` 才是稳定判定依据。 */
+export interface RunForkBlockerNode {
+  nodeId: string;
+  nodeKey: string | null;
+  label: string | null;
+  reasonCode: string;
+  message: string;
+}
+
+export interface RunForkBlockerEdge {
+  fromNodeId: string;
+  toNodeId: string;
+  reasonCode: string;
+  message: string;
+}
+
+/** 分叉资格（`RunForkService.Eligibility`）；`OK` 时两个阻断列表均为空。 */
+export interface RunForkEligibility {
+  eligible: boolean;
+  reasonCode: string;
+  reason: string;
+  nodes: RunForkBlockerNode[];
+  edges: RunForkBlockerEdge[];
+}
+
+/** 某条运行的全部分支（`GET /api/runs/{id}/forks`），同时携带提交前的只读分叉资格。 */
 export interface RunForkList {
   runId: string;
   forks: RunForkSource[];
+  eligibility?: RunForkEligibility;
 }
 
 /** 分叉结果。 */

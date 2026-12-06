@@ -57,14 +57,14 @@ class EvalCompareAttributionTest {
         .thenReturn(
             detail(
                 "run-a",
-                Map.of("enableCompaction", false, "repeatK", 1),
-                Map.of("compactionApplied", true)));
+                Map.of("enableReflection", false, "repeatK", 1),
+                Map.of("reflectionApplied", true)));
     when(lab.detail("run-b"))
         .thenReturn(
             detail(
                 "run-b",
-                Map.of("enableCompaction", true, "repeatK", 1),
-                Map.of("compactionApplied", true)));
+                Map.of("enableReflection", true, "repeatK", 1),
+                Map.of("reflectionApplied", true)));
 
     var compared = service.compare("run-a", "run-b");
 

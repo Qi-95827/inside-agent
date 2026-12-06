@@ -182,7 +182,7 @@ class PrivateAgentModelBudgetIntegrationTest {
             null,
             null,
             List.of(analyst.id(), reviewer.id()),
-            true);
+            true).withPlanningRoute("DEEPSEEK", null);
     var created =
         candidates.generate(
             new PlanCandidateService.GenerateRequest(

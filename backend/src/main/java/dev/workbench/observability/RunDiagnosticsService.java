@@ -9,7 +9,6 @@ import dev.workbench.persistence.repository.MonitoringDashboardRepository.Assemb
 import dev.workbench.persistence.repository.MonitoringDashboardRepository.EventRow;
 import dev.workbench.persistence.repository.MonitoringDashboardRepository.GatewayTraceRow;
 import dev.workbench.persistence.repository.MonitoringDashboardRepository.GitActionRow;
-import dev.workbench.persistence.repository.MonitoringDashboardRepository.HandoffRow;
 import dev.workbench.persistence.repository.MonitoringDashboardRepository.ModelCallRow;
 import dev.workbench.persistence.repository.MonitoringDashboardRepository.NodeRow;
 import dev.workbench.persistence.repository.MonitoringDashboardRepository.PayloadRow;
@@ -48,10 +47,21 @@ public class RunDiagnosticsService {
 
   private final MonitoringDashboardRepository repository;
   private final ObjectMapper json;
+  private final RunHandoffProjectionService handoffs;
 
-  public RunDiagnosticsService(MonitoringDashboardRepository repository, ObjectMapper json) {
+  @org.springframework.beans.factory.annotation.Autowired
+  public RunDiagnosticsService(
+      MonitoringDashboardRepository repository,
+      ObjectMapper json,
+      RunHandoffProjectionService handoffs) {
     this.repository = repository;
     this.json = json;
+    this.handoffs = handoffs;
+  }
+
+  /** 兼容既有单元测试与历史装配：投影只依赖同一个只读仓储。 */
+  public RunDiagnosticsService(MonitoringDashboardRepository repository, ObjectMapper json) {
+    this(repository, json, new RunHandoffProjectionService(repository));
   }
 
   @Transactional(readOnly = true)
@@ -71,7 +81,9 @@ public class RunDiagnosticsService {
     List<ToolCallRow> toolCalls = repository.toolCalls(runIds);
     List<GatewayTraceRow> traces = repository.gatewayTraces(runIds);
     List<PayloadRow> payloads = repository.modelPayloads(runId);
-    List<HandoffRow> handoffs = repository.handoffs(runId);
+    // 统一投影：旧版角色交接 + 工作流依赖交接；无显式身份映射时保留来源，绝不按节点名去重。
+    List<RunHandoffProjectionService.UnifiedHandoff> handoffFacts =
+        handoffs.project(runId, nodes);
     List<EventRow> events = repository.recentEvents(runId, 30);
     List<String> agentIds =
         nodes.stream().map(NodeRow::agentId).filter(Objects::nonNull).distinct().toList();
@@ -103,7 +115,9 @@ public class RunDiagnosticsService {
             .filter(node -> node.agentId() != null && !grantedTools.contains("WORKSPACE_WRITE"))
             .toList();
     long missingReceipts =
-        handoffs.stream().filter(handoff -> handoff.receivedAt() == null).count();
+        handoffFacts.stream()
+            .filter(fact -> RunHandoffProjectionService.SENT.equals(fact.status()))
+            .count();
 
     boolean runTerminalIssue = CRITICAL_RUN_STATUSES.contains(run.status());
     boolean blockedIssue = "BLOCKED".equals(run.status()) && !delivered;
@@ -135,7 +149,7 @@ public class RunDiagnosticsService {
                 terminalStep(run, problemNodes, taskStatus, reasonHint, en),
                 gatewayStep(runId, denies, toolCalls, nodesById, nodesByAgent, en),
                 modelStep(runId, modelCalls, modelIssues, truncatedPayloadIds, nodesByAgent, en),
-                handoffStep(runId, nodes, missingWriteGrants, missingReceipts, handoffs, en),
+                handoffStep(runId, nodes, missingWriteGrants, missingReceipts, handoffFacts, en),
                 workspaceStep(run, hasWorkspace, delivered, gitActions, en)));
     String primaryIssue =
         primaryIssue(
@@ -425,7 +439,7 @@ public class RunDiagnosticsService {
       List<NodeRow> nodes,
       List<NodeRow> missingWriteGrants,
       long missingReceipts,
-      List<HandoffRow> handoffs,
+      List<RunHandoffProjectionService.UnifiedHandoff> handoffFacts,
       boolean en) {
     String title = en
         ? "Step 4: Verify upstream handoff integrity and assembly permissions"
@@ -447,7 +461,13 @@ public class RunDiagnosticsService {
           nodeRoute(runId, target.id(), "assembly"));
     }
     if (missingReceipts > 0) {
-      NodeRow target = nodes.stream().filter(node -> node.agentId() != null).findFirst().orElse(null);
+      // 已发送未接收：有接收节点身份时精确深链到该节点，否则退回运行级交接视图。
+      RunHandoffProjectionService.UnifiedHandoff pending =
+          handoffFacts.stream()
+              .filter(fact -> RunHandoffProjectionService.SENT.equals(fact.status()))
+              .filter(fact -> fact.toNodeId() != null)
+              .findFirst()
+              .orElse(null);
       return new RunDiagnostics.TroubleshootingStep(
           4,
           title,
@@ -457,9 +477,21 @@ public class RunDiagnosticsService {
                   + " handoff records have no receive receipt; downstream may not have consumed the upstream result. Check the handoff envelopes."
               : "存在 " + missingReceipts + " 条交接记录没有接收回执；下游可能没有真正接收上游产物，请核对交接信封。",
           en ? "View handoff envelopes" : "查看交接信封",
-          target == null ? runRoute(runId) : nodeRoute(runId, target.id(), "handoff"));
+          pending == null ? runRoute(runId) : nodeRoute(runId, pending.toNodeId(), "handoff"));
     }
-    if (nodes.size() > 1 && handoffs.isEmpty()) {
+    if (handoffFacts.isEmpty()) {
+      // 零记录与「只有依赖边、尚未发生交接」必须区分：单节点/无节点没有交接属正常，多节点才值得排查。
+      if (nodes.size() <= 1) {
+        return new RunDiagnostics.TroubleshootingStep(
+            4,
+            title,
+            RunDiagnostics.LOOKS_OK,
+            en
+                ? "No handoff records exist and this run has at most one node, so no handoff is expected."
+                : "该运行没有任何交接记录，且节点数不超过 1，本就不需要节点间交接。",
+            en ? "View node assembly and handoffs" : "查看节点装配与交接",
+            runRoute(runId));
+      }
       return new RunDiagnostics.TroubleshootingStep(
           4,
           title,
@@ -467,20 +499,39 @@ public class RunDiagnosticsService {
           en
               ? "This run has "
                   + nodes.size()
-                  + " nodes but no handoff records. Confirm whether this is a single-node reuse plan or whether handoff evidence is missing."
-              : "该运行包含 " + nodes.size() + " 个节点，但没有交接记录；请确认是否为单节点复用计划或交接证据缺失。",
+                  + " nodes and dependency edges, but no handoff has been recorded yet. Confirm whether the downstream nodes have consumed the upstream result."
+              : "该运行包含 " + nodes.size() + " 个节点并已声明依赖边，但尚无任何交接记录；请确认下游节点是否真正消费了上游产物。",
           en ? "View node assembly and handoffs" : "查看节点装配与交接",
           runRoute(runId));
     }
+    long workflowCount =
+        handoffFacts.stream()
+            .filter(fact -> RunHandoffProjectionService.WORKFLOW.equals(fact.source()))
+            .count();
+    long legacyCount = handoffFacts.size() - workflowCount;
+    RunHandoffProjectionService.UnifiedHandoff received =
+        handoffFacts.stream()
+            .filter(fact -> RunHandoffProjectionService.RECEIVED.equals(fact.status()))
+            .filter(fact -> fact.toNodeId() != null)
+            .findFirst()
+            .orElse(null);
     return new RunDiagnostics.TroubleshootingStep(
         4,
         title,
         RunDiagnostics.LOOKS_OK,
         en
-            ? "All writing nodes have WORKSPACE_WRITE assembly permission; no missing handoff records or receive receipts were found."
-            : "写入节点均具备 WORKSPACE_WRITE 装配权限，交接记录与接收回执未发现缺失。",
-        en ? "View node assembly recipe" : "查看节点装配配方",
-        runRoute(runId));
+            ? "Handoff records: "
+                + legacyCount
+                + " legacy role handoff(s) and "
+                + workflowCount
+                + " workflow dependency handoff(s); every applicable record has a receive receipt and writing nodes hold WORKSPACE_WRITE."
+            : "交接记录共 "
+                + legacyCount
+                + " 条旧版角色交接、"
+                + workflowCount
+                + " 条工作流依赖交接；适用记录均已接收，写入节点也具备 WORKSPACE_WRITE 装配权限。",
+        en ? "View handoff envelopes" : "查看交接信封",
+        received == null ? runRoute(runId) : nodeRoute(runId, received.toNodeId(), "handoff"));
   }
 
   private RunDiagnostics.TroubleshootingStep workspaceStep(

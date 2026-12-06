@@ -213,7 +213,7 @@ class PrivateAgentVersionPinIntegrationTest {
             null,
             null,
             List.of(agentId),
-            true);
+            true).withPlanningRoute("DEEPSEEK", null);
     return candidates.generate(
         new PlanCandidateService.GenerateRequest(
             dev.workbench.domain.WorkbenchIds.newId().replace("-", ""), input, null, "pin-" + agentId));

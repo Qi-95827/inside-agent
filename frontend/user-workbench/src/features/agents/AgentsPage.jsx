@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert, Box, Button, Chip, Stack, Tab, Tabs, Typography } from '@mui/material';
 import AutoAwesomeOutlined from '@mui/icons-material/AutoAwesomeOutlined';
 import AddRounded from '@mui/icons-material/AddRounded';
@@ -52,6 +52,12 @@ export default function AgentsPage() {
   const publish = usePublishAgentComponent();
   const [tab, setTab] = useState('agents');
   const [editor, setEditor] = useState(null);
+  /** 每次打开递增：同类型同记录重开也会重建弹窗，杜绝上一轮字段残留。 */
+  const editorSeqRef = useRef(0);
+  const openEditor = next => {
+    editorSeqRef.current += 1;
+    setEditor(next);
+  };
   const [versions, setVersions] = useState(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [draftOpen, setDraftOpen] = useState(false);
@@ -78,7 +84,7 @@ export default function AgentsPage() {
   const error = skills.error || tools.error || agents.error;
 
   const openNew = () =>
-    setEditor({ type: tab === 'skills' ? 'skill' : tab === 'tools' ? 'tool' : 'agent' });
+    openEditor({ type: tab === 'skills' ? 'skill' : tab === 'tools' ? 'tool' : 'agent' });
 
   return (
     <Box sx={{ overflowY: 'auto', height: '100%' }}>
@@ -161,7 +167,7 @@ export default function AgentsPage() {
                 <ComponentCard
                   key={row.id}
                   row={row}
-                  onEdit={() => setEditor({ type: 'agent', initial: row })}
+                  onEdit={() => openEditor({ type: 'agent', initial: row })}
                   onPublish={() => act('agent', row.id, 'publish', t('agents.published'))}
                   onArchive={() => act('agent', row.id, 'archive', t('agents.archived'))}
                   onVersions={() => setVersions({ type: 'agent', id: row.id })}
@@ -292,7 +298,7 @@ export default function AgentsPage() {
                 <ComponentCard
                   key={row.id}
                   row={row}
-                  onEdit={() => setEditor({ type: 'skill', initial: row })}
+                  onEdit={() => openEditor({ type: 'skill', initial: row })}
                   onPublish={() =>
                     act(
                       'skill',
@@ -388,7 +394,7 @@ export default function AgentsPage() {
                 <ComponentCard
                   key={row.id}
                   row={row}
-                  onEdit={() => setEditor({ type: 'tool', initial: row })}
+                  onEdit={() => openEditor({ type: 'tool', initial: row })}
                   onPublish={() =>
                     act(
                       'tool',
@@ -460,15 +466,18 @@ export default function AgentsPage() {
         {tab === 'accounts' && user?.role === 'ADMIN' && <AccountsPanel />}
       </Box>
 
-      <ComponentDialog
-        open={Boolean(editor)}
-        type={editor?.type ?? 'skill'}
-        initial={editor?.initial}
-        skills={skillRows}
-        tools={toolRows}
-        onClose={() => setEditor(null)}
-        onRotateSecret={tool => setRotateTool(tool)}
-      />
+      {editor && (
+        <ComponentDialog
+          key={`${editor.type}:${editor.initial?.id ?? 'new'}:${editorSeqRef.current}`}
+          open
+          type={editor.type}
+          initial={editor.initial}
+          skills={skillRows}
+          tools={toolRows}
+          onClose={() => setEditor(null)}
+          onRotateSecret={tool => setRotateTool(tool)}
+        />
+      )}
 
       <FunnelPreviewDialog
         open={Boolean(funnelAgent)}
@@ -502,7 +511,7 @@ export default function AgentsPage() {
         onClose={() => setDraftOpen(false)}
         onApply={initial => {
           setTab('agents');
-          setEditor({ type: 'agent', initial });
+          openEditor({ type: 'agent', initial });
         }}
       />
     </Box>

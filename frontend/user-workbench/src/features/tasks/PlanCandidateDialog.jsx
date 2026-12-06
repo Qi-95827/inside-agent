@@ -25,12 +25,27 @@ import RunFlowGraph from '../workflows/RunFlowGraph';
 import PlanComposerCanvas from './PlanComposerCanvas';
 import { usePlanCandidate } from '../../hooks/usePlanCandidate';
 import { agentsApi } from '../../api/agents';
-import { parseModelValue } from '../../api/modelConnections';
+import { parseModelValue, modelSelectionLabel } from '../../api/modelConnections';
 import { useModelConnections } from '../../hooks/useModelConnections';
 import { googleTokens } from '../../theme/googleTheme';
 import { useI18n } from '../../i18n/I18nProvider';
 
 const roleLabels = { ANALYZE: '分析', IMPLEMENT: '开发', REVIEW: '审查' };
+
+/** 规划模型选择值 → 显式后端模式；免密钥的「mock」永远只走本地规则。 */
+function planSelection(value) {
+  if (value === 'deepseek') return { planningModelMode: 'DEEPSEEK', modelConnectionId: null };
+  const selection = parseModelValue(value);
+  return selection.modelConnectionId
+    ? { planningModelMode: 'USER', modelConnectionId: selection.modelConnectionId }
+    : { planningModelMode: 'MOCK', modelConnectionId: null };
+}
+
+/** 打开对话框时的规划模型：父级显式连接优先，否则默认本地规则，绝不再默认服务端付费模型。 */
+function initialPlanModel(input) {
+  if (input?.modelConnectionId) return `user:${input.modelConnectionId}`;
+  return input?.planningModelMode === 'DEEPSEEK' ? 'deepseek' : 'mock';
+}
 
 function requestId() {
   return (
@@ -160,12 +175,13 @@ export default function PlanCandidateDialog({ open, input, onClose, onRun, maxCo
   const [runModel, setRunModel] = useState(
     input.modelConnectionId ? `user:${input.modelConnectionId}` : 'mock'
   );
-  const [planModel, setPlanModel] = useState(
-    input.modelConnectionId ? `user:${input.modelConnectionId}` : ''
-  );
+  const [planModel, setPlanModel] = useState(() => initialPlanModel(input));
   const [maxCost, setMaxCost] = useState(maxCostMicros ?? null);
   const [error, setError] = useState('');
   const draftKey = useRef(requestId());
+  const inputRef = useRef(input);
+  inputRef.current = input;
+  const openedRef = useRef(false);
   const agents = useQuery({ queryKey: ['my-agents'], queryFn: agentsApi.myAgents, enabled: open });
   const connections = useModelConnections(open);
   const connectionList = connections.data?.connections ?? [];
@@ -173,35 +189,62 @@ export default function PlanCandidateDialog({ open, input, onClose, onRun, maxCo
     item => item.id === 'legacy-deepseek'
   );
 
-  const effectiveInput = useMemo(
-    () => ({
-      ...input,
-      agentMode: mode,
-      manualAgentId: mode === 'MANUAL' ? manualId : null,
+  /** 依据当前选择构造请求载荷；规划模式与连接一起显式发送，绝不留给服务端猜默认。 */
+  const buildInput = state => {
+    const source = inputRef.current;
+    return {
+      ...source,
+      agentMode: state.mode,
+      manualAgentId: state.mode === 'MANUAL' ? state.manualId : null,
       manualAgentVersion: null,
-      candidateAgentIds: mode === 'RECOMMEND' ? candidateIds : [],
-      readOnly: Boolean(input.readOnly),
-      locale: input.locale,
-      writeEnabled: input.readOnly ? false : Boolean(input.writeEnabled),
-      modelConnectionId: planModel === 'mock' ? null : parseModelValue(planModel).modelConnectionId
-    }),
-    [input, mode, manualId, candidateIds, planModel]
-  );
+      candidateAgentIds: state.mode === 'RECOMMEND' ? state.candidateIds : [],
+      readOnly: Boolean(source.readOnly),
+      locale: source.locale,
+      writeEnabled: source.readOnly ? false : Boolean(source.writeEnabled),
+      ...planSelection(state.planModel)
+    };
+  };
 
-  const generate = previousId => {
+  const generate = (previousId, overrides) => {
     setError('');
+    const state = overrides ?? { mode, manualId, candidateIds, planModel };
     plan.generate({
       requestId: requestId(),
-      input: effectiveInput,
+      input: buildInput(state),
       previousCandidateId: previousId ?? null,
       draftKey: draftKey.current
     });
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      openedRef.current = false;
+      return;
+    }
+    // 常驻挂载的对话框每次从关闭到打开都按最新输入复位，避免串用上一次的模型、草稿键和错误。
+    if (openedRef.current) return;
+    openedRef.current = true;
+    const fresh = {
+      mode: inputRef.current.agentMode || 'BUILTIN',
+      manualId: inputRef.current.manualAgentId || null,
+      candidateIds: inputRef.current.candidateAgentIds || [],
+      planModel: initialPlanModel(inputRef.current),
+      runModel: inputRef.current.modelConnectionId
+        ? `user:${inputRef.current.modelConnectionId}`
+        : 'mock'
+    };
     setSelected(null);
-    generate(null);
+    setPlanView('graph');
+    setMode(fresh.mode);
+    setManualId(fresh.manualId);
+    setCandidateIds(fresh.candidateIds);
+    setPlanModel(fresh.planModel);
+    setRunModel(fresh.runModel);
+    setMaxCost(maxCostMicros ?? null);
+    setError('');
+    plan.reset();
+    draftKey.current = requestId();
+    generate(null, fresh);
     // 只在对话框打开时生成，后续输入变化由按钮显式触发。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -214,6 +257,15 @@ export default function PlanCandidateDialog({ open, input, onClose, onRun, maxCo
   const selectedNode = current?.candidate?.nodes?.find(node => node.key === selected) ?? null;
   const busy = plan.isLoading || current?.status === 'GENERATING';
   const finalError = error || plan.error?.message;
+  // 已结算候选回传服务端归一化后的模式；生成中先展示本次选择，避免把「服务端默认」当作可选项。
+  const effectiveMode =
+    current?.input?.planningModelMode ?? planSelection(planModel).planningModelMode;
+  const effectivePlanLabel =
+    effectiveMode === 'MOCK' || effectiveMode === 'LOCAL'
+      ? t('plan.localRulesShort')
+      : effectiveMode === 'DEEPSEEK'
+        ? t('plan.hostDeepSeek')
+        : modelSelectionLabel(connections.data, planModel);
 
   const startRun = async () => {
     setError('');
@@ -276,7 +328,8 @@ export default function PlanCandidateDialog({ open, input, onClose, onRun, maxCo
               sx={{ minWidth: 210 }}
             >
               <ListSubheader>{t('idea.builtInNoKey')}</ListSubheader>
-              <MenuItem value="">{t('plan.serverPlanningModel')}</MenuItem>
+              <MenuItem value="mock">{t('plan.localRules')}</MenuItem>
+              {legacyDeepSeek && <MenuItem value="deepseek">{t('plan.hostDeepSeek')}</MenuItem>}
               <ListSubheader>{t('composer.myModels')}</ListSubheader>
               {connectionList.map(connection => (
                 <MenuItem key={connection.id} value={`user:${connection.id}`}>
@@ -368,6 +421,12 @@ export default function PlanCandidateDialog({ open, input, onClose, onRun, maxCo
 
         <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
           <StatusChip value={current?.status ?? 'GENERATING'} />
+          <Chip
+            size="small"
+            variant="outlined"
+            data-testid="plan-effective-mode"
+            label={t('plan.effectiveMode', { model: effectivePlanLabel })}
+          />
           {current && (
             <Typography variant="caption" color="text.secondary">
               版本 {current.inputVersion} · 输入摘要 {current.inputSha256?.slice(0, 12)}…
@@ -392,10 +451,15 @@ export default function PlanCandidateDialog({ open, input, onClose, onRun, maxCo
         </Stack>
 
         {current?.modelName && (
-          <Typography variant="caption" color="text.secondary">
-            规划模型：{current.modelName}；Token 用量：
-            {current.inputTokens == null ? '未知' : current.inputTokens} /{' '}
-            {current.outputTokens == null ? '未知' : current.outputTokens}（未知不等于 0）。
+          <Typography variant="caption" color="text.secondary" data-testid="plan-usage">
+            {effectiveMode === 'MOCK' || effectiveMode === 'LOCAL'
+              ? t('plan.usageLocal', { model: current.modelName })
+              : t('plan.usageModel', {
+                  model: current.modelName,
+                  input: current.inputTokens == null ? t('plan.unknownUsage') : current.inputTokens,
+                  output:
+                    current.outputTokens == null ? t('plan.unknownUsage') : current.outputTokens
+                })}
           </Typography>
         )}
 

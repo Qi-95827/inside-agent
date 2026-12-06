@@ -54,6 +54,8 @@ export default function TaskIdeaDialog({
   const [draftMeta, setDraftMeta] = useState({ prepared: null, idea: null });
   const [planOpen, setPlanOpen] = useState(false);
   const lastAutoIdeaRef = useRef('');
+  /** 单调递增的整理纪元：只允许最新一次整理回写草稿与状态。 */
+  const draftSeqRef = useRef(0);
 
   const phase = draftStatus.phase;
   const error = draftStatus.error;
@@ -77,9 +79,12 @@ export default function TaskIdeaDialog({
 
   const generate = useCallback(
     async (overrideIdea, overrideMode) => {
-      const targetIdea = (overrideIdea ?? idea).trim();
+      // 只接受显式字符串；绝不用 String() 把点击事件等对象转成 "[object Object]"。
+      if (overrideIdea !== undefined && typeof overrideIdea !== 'string') return;
+      const targetIdea = (typeof overrideIdea === 'string' ? overrideIdea : idea).trim();
       const selected = overrideMode ?? mode;
       if (!targetIdea) return;
+      const seq = ++draftSeqRef.current;
       const targetMode = selected === 'LOCAL' ? 'LOCAL' : 'DEEPSEEK';
       const selectedConnection = parseModelValue(selected);
       setPhase('draft');
@@ -91,6 +96,8 @@ export default function TaskIdeaDialog({
           modelConnectionId: selectedConnection.modelConnectionId,
           locale
         });
+        // 迟到响应：弹窗已关闭、文本已改或已重新发起整理时，不得覆盖当前草稿与状态。
+        if (seq !== draftSeqRef.current) return;
         setForm({
           entryKind: draft.entryKind,
           goal: draft.goal,
@@ -110,9 +117,10 @@ export default function TaskIdeaDialog({
               : 'mock'
         );
       } catch (failure) {
+        if (seq !== draftSeqRef.current) return;
         setError(failure.message);
       } finally {
-        setPhase(null);
+        if (seq === draftSeqRef.current) setPhase(null);
       }
     },
     [idea, mode, locale]
@@ -121,6 +129,8 @@ export default function TaskIdeaDialog({
   useEffect(() => {
     if (!open) {
       lastAutoIdeaRef.current = '';
+      // 关闭弹窗后任何仍在途的整理响应都必须作废，不能回写下一次打开的草稿。
+      draftSeqRef.current += 1;
       return;
     }
     const incoming = initialIdea.trim();
@@ -219,6 +229,9 @@ export default function TaskIdeaDialog({
           value={idea}
           disabled={busy}
           onChange={event => {
+            // 编辑文本即刻作废在途整理，迟到响应不得把新文本变回旧草稿。
+            draftSeqRef.current += 1;
+            setPhase(null);
             setIdea(event.target.value);
             setError('');
           }}
@@ -265,7 +278,7 @@ export default function TaskIdeaDialog({
             startIcon={<AutoAwesomeOutlined />}
             loading={phase === 'draft'}
             disabled={busy || !idea.trim()}
-            onClick={generate}
+            onClick={() => generate()}
           >
             {form ? t('idea.regenerate') : t('idea.generate')}
           </Button>
@@ -473,7 +486,12 @@ export default function TaskIdeaDialog({
             constraints: splitLines(form.constraints),
             acceptanceCriteria: splitLines(form.acceptance),
             deliverable: form.deliverable.trim() || null,
-            modelConnectionId: parseModelValue(modelValue).modelConnectionId
+            modelConnectionId: parseModelValue(mode).modelConnectionId,
+            planningModelMode: parseModelValue(mode).modelConnectionId
+              ? 'USER'
+              : mode === 'deepseek'
+                ? 'DEEPSEEK'
+                : 'MOCK'
           }}
         />
       )}

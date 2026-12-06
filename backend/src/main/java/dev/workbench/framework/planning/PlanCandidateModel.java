@@ -18,5 +18,15 @@ public interface PlanCandidateModel {
     return propose(instructions, input);
   }
 
+  /**
+   * 该实现在没有连接时会读取宿主机全局遗留密钥。
+   *
+   * <p>只有真正持有全局凭据的生产适配器返回 {@code true}，服务端据此在外呼前强制管理员权限校验；
+   * 测试替身与本地规则实现返回 {@code false}，避免把「不存在的凭据风险」误报成权限错误。
+   */
+  default boolean usesHostLegacyKey() {
+    return false;
+  }
+
   record Reply(String text, String modelName, Integer inputTokens, Integer outputTokens) {}
 }

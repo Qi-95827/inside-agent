@@ -119,6 +119,6 @@ class PlanCandidateValidatorRevisionTest {
         null,
         null,
         List.of(),
-        false);
+        false).withPlanningRoute("DEEPSEEK", null);
   }
 }

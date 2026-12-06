@@ -34,6 +34,8 @@ class PlanCandidateGenerationService {
   private final PlanCandidateWorkspaceService workspaces;
   private final PlanCandidateValidator validator;
   private final PlanCandidateModel model;
+  /** 零外呼的本地规则规划器；{@code MOCK}/{@code LOCAL} 模式只走这里。 */
+  private final LocalPlanCandidatePlanner localPlanner = new LocalPlanCandidatePlanner();
   private final ExecutionScopeResolver scopes;
   private final dev.workbench.ownership.OwnershipService ownership;
   private final dev.workbench.privateagent.PrivateAgentCatalog privateAgents;
@@ -83,13 +85,9 @@ class PlanCandidateGenerationService {
     if (input.workspaceId() != null) ownership.requireWorkspace(input.workspaceId());
     // 目录授权（含整个工作区 "."）先展开并冻结，后续摘要、快照与模型输入都使用同一份有效文件集合。
     input = workspaces.expandDirectories(input);
-    String planningConnection = connections == null ? null : input.modelConnectionId();
-    if (planningConnection != null)
-      planningConnection = connections.requireEnabledOwned(planningConnection);
-    else if (connections != null)
-      planningConnection = connections.defaultConnectionId().orElse(null);
-    if (planningConnection != null && input.modelConnectionId() == null)
-      input = input.withModelConnection(planningConnection);
+    // 外呼前完成显式路由：白名单模式之外一律拒绝，绝不为旧客户端回退默认连接或宿主机密钥。
+    PlanningRoute route = planningRoute(input);
+    input = input.withPlanningRoute(route.mode(), route.connectionId());
     String requestId = requestId(request.requestId());
     String inputSha = input.sha256();
     var existing = store.findByRequestId(scope.ownerScopeKey(), requestId);
@@ -122,6 +120,40 @@ class PlanCandidateGenerationService {
                     previous));
     submit(created.id(), input);
     return created;
+  }
+
+  /** 本次规划实际使用的模式与已校验连接；{@code mode} 为归一化后的白名单值。 */
+  private record PlanningRoute(String mode, String connectionId) {}
+
+  /**
+   * 在调度任何模型之前做显式路由。
+   *
+   * <p>{@code MOCK}/{@code LOCAL} 只使用零外呼的本地规则规划器；{@code USER} 必须携带并通过当前用户
+   * 已启用的连接校验，失效/停用/无权使用一律直接拒绝且绝不改选其他连接；{@code DEEPSEEK} 只有显式声明
+   * 且通过宿主机密钥校验时才允许。旧客户端未声明模式时：带显式连接按 {@code USER} 处理，否则安全降级为
+   * 本地规则，绝不静默回退到默认 BYOK 连接或宿主机全局密钥。
+   */
+  private PlanningRoute planningRoute(PlanCandidateInput input) {
+    String mode = input.planningModelMode();
+    String connectionId = input.modelConnectionId();
+    if (mode == null) mode = connectionId == null ? "LOCAL" : "USER";
+    return switch (mode) {
+      case "MOCK", "LOCAL" -> {
+        if (connectionId != null) throw new IllegalArgumentException("本地规则规划不能同时指定模型连接。");
+        yield new PlanningRoute(mode, null);
+      }
+      case "USER" -> {
+        if (connectionId == null) throw new IllegalArgumentException("使用自带 Key 规划时必须选择模型连接。");
+        if (connections == null) throw new IllegalStateException("模型连接服务不可用，无法使用自带 Key 规划。");
+        yield new PlanningRoute(mode, connections.requireEnabledOwned(connectionId));
+      }
+      case "DEEPSEEK" -> {
+        if (connectionId != null) throw new IllegalArgumentException("宿主机内置模型不能同时指定自带 Key 连接。");
+        if (connections != null && model.usesHostLegacyKey()) connections.requireLegacyKeyAccess();
+        yield new PlanningRoute(mode, null);
+      }
+      default -> throw new IllegalArgumentException("规划模型模式无效。");
+    };
   }
 
   /** 声明了前一候选时沿用其组；草稿分组不一致时拒绝，避免旧候选跨草稿过期。 */
@@ -251,8 +283,11 @@ class PlanCandidateGenerationService {
               + "\n\n"
               + dev.workbench.framework.prompt.PromptResourceLoader.outputLanguageDirective(
                   input.locale());
+      String planningJson = planningInput(input, planning);
       reply =
-          model.propose(instructions, planningInput(input, planning), input.modelConnectionId());
+          isLocalMode(input.planningModelMode())
+              ? localPlanner.propose(instructions, planningJson)
+              : model.propose(instructions, planningJson, input.modelConnectionId());
       if (reply.text() == null || reply.text().length() > 200_000)
         throw new IllegalStateException("模型返回内容为空或超出计划容量。");
       PlanCandidateDraft draft =
@@ -282,6 +317,10 @@ class PlanCandidateGenerationService {
       if (reason.length() > 500) reason = reason.substring(0, 499) + "…";
       store.settle(id, PlanCandidateStatus.FAILED, null, null, null, List.of(reason), reply);
     }
+  }
+
+  private static boolean isLocalMode(String mode) {
+    return mode == null || "MOCK".equals(mode) || "LOCAL".equals(mode);
   }
 
   private String bindingJson(List<PlanCandidateValidator.ResolvedNode> nodes) {

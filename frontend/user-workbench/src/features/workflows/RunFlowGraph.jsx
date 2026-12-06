@@ -693,6 +693,7 @@ function FlowCanvas({
       }}
     >
       <ReactFlow
+        className="wb-readonly-flow"
         key={runId || 'draft'}
         forceColorMode={resolvedMode}
         style={{ '--xy-background-color': 'transparent' }}

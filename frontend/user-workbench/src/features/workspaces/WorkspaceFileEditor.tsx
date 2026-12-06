@@ -21,6 +21,7 @@ import {
 import SaveOutlined from '@mui/icons-material/SaveOutlined';
 import SearchRounded from '@mui/icons-material/SearchRounded';
 import DescriptionOutlined from '@mui/icons-material/DescriptionOutlined';
+import { useQueryClient } from '@tanstack/react-query';
 import { workspacesApi } from '../../api/workspaces';
 import { useToastMessage } from '../../components/useToastMessage';
 import SplitPane from '../../components/SplitPane';
@@ -77,6 +78,7 @@ function messageOf(failure: unknown): string {
 export default function WorkspaceFileEditor({ workspaceId }: WorkspaceFileEditorProps) {
   const { t } = useI18n();
   const toast = useToastMessage();
+  const queryClient = useQueryClient();
   // 宽屏才启用可拖拽分屏；窄屏保持单列上下堆叠，绝不挤压代码阅读区。
   const wideLayout = useMediaQuery('(min-width:900px)');
 
@@ -233,6 +235,16 @@ export default function WorkspaceFileEditor({ workspaceId }: WorkspaceFileEditor
           setDraft(next.content);
         }
       }
+      // 保存只失效本次写入工作区的概览与未跟踪清单：切换到工作区 B 时不会连带刷新 B，
+      // 也不会全局清空缓存；概览页据此重新拉取真实状态，不再把旧「干净」当作最新事实。
+      queryClient.invalidateQueries({
+        queryKey: ['workspace-status', targetSnapshot.workspaceId],
+        exact: true
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['workspace-untracked', targetSnapshot.workspaceId],
+        exact: true
+      });
       toast.success(t('workspaceFile.saved'));
     } catch (failure) {
       // 冲突或普通报错都完整保留 draft，只高亮告警；若已切离该快照则不污染新视图。
@@ -245,7 +257,7 @@ export default function WorkspaceFileEditor({ workspaceId }: WorkspaceFileEditor
     } finally {
       setSaving(false);
     }
-  }, [draft, snapshot, t, toast]);
+  }, [draft, queryClient, snapshot, t, toast]);
 
   const confirmDiscardFile = () => {
     const target = pendingFilePath;

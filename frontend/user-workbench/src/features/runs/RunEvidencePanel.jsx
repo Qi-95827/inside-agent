@@ -1,4 +1,4 @@
-import { Alert, Box, Stack, Typography } from '@mui/material';
+import { Alert, Box, Chip, Stack, Typography } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 import { runsApi } from '../../api/runs';
 import { modelConnectionsApi } from '../../api/modelConnections';
@@ -43,6 +43,9 @@ export default function RunEvidencePanel({ runId, detail }) {
   const memory = data?.memoryLoad;
   const estimate = data?.estimate;
   const handoffs = detail?.handoffs ?? [];
+  // 工作流依赖交接与旧版角色交接是两条独立链路：都展示，但不把同名节点误当成同一条记录。
+  const workflowHandoffs = detail?.workflowHandoffs ?? [];
+  const handoffCount = handoffs.length + workflowHandoffs.length;
 
   return (
     <Box
@@ -227,31 +230,73 @@ export default function RunEvidencePanel({ runId, detail }) {
 
         <TraceSection
           title={t('glassbox.handoff')}
-          subtitle={t('evidence.rows', { count: handoffs.length })}
+          subtitle={t('evidence.rows', { count: handoffCount })}
         >
-          {handoffs.length === 0 ? (
+          {handoffCount === 0 ? (
             <Typography variant="body2" color="text.secondary">
               {t('evidence.noHandoffs')}
             </Typography>
           ) : (
-            handoffs.map(handoff => (
-              <Box key={handoff.ID} sx={{ mb: 0.8 }}>
-                <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                  {handoff.DIRECTION === 'DELEGATION'
-                    ? '协调者委派'
-                    : handoff.DIRECTION === 'AGENT_TRANSFER'
-                      ? 'Agent 间交接'
-                      : 'Agent 返回结果'}{' '}
-                  · {handoff.PAYLOAD?.sender} → {handoff.PAYLOAD?.receiver}
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  {t('evidence.handoffMeta', {
-                    goal: handoff.PAYLOAD?.goal,
-                    status: handoff.PAYLOAD?.status
-                  })}
-                </Typography>
-              </Box>
-            ))
+            <>
+              {handoffs.map(handoff => (
+                <Box key={handoff.ID} data-testid="legacy-handoff" sx={{ mb: 0.8 }}>
+                  <Stack direction="row" spacing={0.6} sx={{ alignItems: 'center' }}>
+                    <Chip size="small" variant="outlined" label={t('evidence.sourceLegacy')} />
+                    <Chip
+                      size="small"
+                      color={handoff.RECEIVED_AT ? 'success' : 'warning'}
+                      label={
+                        handoff.RECEIVED_AT ? t('evidence.received') : t('evidence.sentNotReceived')
+                      }
+                    />
+                  </Stack>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                    {handoff.DIRECTION === 'DELEGATION'
+                      ? '协调者委派'
+                      : handoff.DIRECTION === 'AGENT_TRANSFER'
+                        ? 'Agent 间交接'
+                        : 'Agent 返回结果'}{' '}
+                    · {handoff.PAYLOAD?.sender} → {handoff.PAYLOAD?.receiver}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {t('evidence.handoffMeta', {
+                      goal: handoff.PAYLOAD?.goal,
+                      status: handoff.PAYLOAD?.status
+                    })}
+                  </Typography>
+                </Box>
+              ))}
+              {workflowHandoffs.map(handoff => (
+                <Box
+                  key={`workflow:${handoff.receiverAttemptId}:${handoff.dependencyNodeId}`}
+                  data-testid="workflow-handoff"
+                  sx={{ mb: 0.8 }}
+                >
+                  <Stack direction="row" spacing={0.6} sx={{ alignItems: 'center' }}>
+                    <Chip size="small" variant="outlined" label={t('evidence.sourceWorkflow')} />
+                    <Chip
+                      size="small"
+                      color={handoff.acceptedAt ? 'success' : 'default'}
+                      label={
+                        handoff.acceptedAt ? t('evidence.received') : t('evidence.statusUnknown')
+                      }
+                    />
+                  </Stack>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                    {t('evidence.workflowHandoff', {
+                      from: shortId(handoff.dependencyNodeId),
+                      to: shortId(handoff.receiverNodeId)
+                    })}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {t('evidence.workflowHandoffMeta', {
+                      attempt: shortId(handoff.receiverAttemptId),
+                      time: handoff.acceptedAt || t('common.unknown')
+                    })}
+                  </Typography>
+                </Box>
+              ))}
+            </>
           )}
         </TraceSection>
 

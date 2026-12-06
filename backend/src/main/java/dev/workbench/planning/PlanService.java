@@ -262,8 +262,18 @@ public class PlanService implements dev.workbench.framework.workflow.plan.PlanOp
   public String adjustedGraphFingerprint(
       WorkflowPlan plan, List<PlanNode> nodes, List<RevisionEdgeState> edges) {
     if (plan.scope().allowsWrite()) PlanExecutionGuard.requireIndependentReview(nodes);
+    // 计划调整发生在审批前：模板节点已有冻结规格与装配记录时必须一并绑定，否则调整后的摘要会与执行守卫重算结果不一致。
+    String runId = nodes.isEmpty() ? null : nodes.getFirst().runId().toString();
+    var specs = runId == null ? Map.<UUID, PlanNodeSpec>of() : specsByNode(runId);
+    var bindings = runId == null ? Map.<UUID, String>of() : views.bindingsByNode(runId);
     return PlanGraphFingerprint.fingerprint(
-        nodes, plan.scope(), plan.authorizationSha256(), plan.maxAttempts(), Map.of(), Map.of(), edges);
+        nodes,
+        plan.scope(),
+        plan.authorizationSha256(),
+        plan.maxAttempts(),
+        specs,
+        bindings,
+        edges);
   }
 
   /** 固定计划的摘要不含状态与时间，用于发现图、规格或装配引用发生意外变化。 */

@@ -138,7 +138,7 @@ class BubbleSortBrowserFixture {
         FILES,
         List.of("使用原生 JavaScript，不引入构建工具。"),
         List.of("输入 5,1,4,2,8，点下一步逐对比较，最终显示升序结果 1,2,4,5,8。", "自动播放可暂停和继续，重置后回到初始状态。"),
-        "冒泡排序网页");
+        "冒泡排序网页").withPlanningRoute("DEEPSEEK", null);
   }
 
   private void waitTerminal(String runId) {
