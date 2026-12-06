@@ -40,7 +40,7 @@ describe('I18nProvider', () => {
     expect(screen.getByTestId('items')).toHaveTextContent('12 items');
     expect(screen.getByTestId('save')).toHaveTextContent('Save');
     expect(document.documentElement.lang).toBe('en-US');
-    expect(document.title).toContain('Visual Code Agent Workbench');
+    expect(document.title).toContain('Transparent AI Agent Starter');
   });
 
   it('英文缺失 key 时回退中文，再回退 key 本身', () => {

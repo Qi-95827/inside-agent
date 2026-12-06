@@ -1,6 +1,6 @@
 {
-  "app.documentTitle": "Agent Studio · Visual Code Agent Workbench",
-  "app.name": "Agent Studio",
+  "app.documentTitle": "InsideAgent · Transparent AI Agent Starter",
+  "app.name": "InsideAgent",
   "nav.workspace": "Workspace",
   "nav.home": "Workbench",
   "nav.runs": "Runs",
@@ -1104,7 +1104,7 @@
   "evidence.modelLine": "Model {model} · {status} · {duration} · input {input} / output {output}",
   "evidence.noCalls": "No call records.",
   "docs.title": "Documentation",
-  "docs.description": "Agent Studio puts planning, execution, handoffs, evidence and delivery into one traceable chain.",
+  "docs.description": "InsideAgent puts planning, execution, handoffs, evidence and delivery into one traceable chain.",
   "docs.guide.plan.title": "From goal to plan",
   "docs.guide.plan.point1": "Describe the goal, constraints and acceptance criteria in the Workbench and choose the entry type.",
   "docs.guide.plan.point2": "Budgets, workflow, authorized files and model parameters live in Advanced run configuration, collapsed by default.",

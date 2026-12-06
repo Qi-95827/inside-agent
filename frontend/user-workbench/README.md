@@ -1,4 +1,4 @@
-# Agent Studio · 用户工作台
+# InsideAgent · 用户工作台
 
 React 19 + Vite + MUI + React Flow 的本地工作台，用于创建任务、确认计划、观察执行流程、回放事件、验收交付与管理私有 Agent。
 

@@ -1,4 +1,4 @@
-# Glass-Box Agent Studio 多阶段镜像：前端静态产物 → 可执行 Fat JAR → 最小 JRE 运行。
+# InsideAgent 多阶段镜像：前端静态产物 → 可执行 Fat JAR → 最小 JRE 运行。
 # 本文件绝不包含任何密钥；config/ 与 data/ 由 .dockerignore 排除，运行期只通过卷挂载。
 
 # ---------- Stage 1：构建前端静态资源 ----------

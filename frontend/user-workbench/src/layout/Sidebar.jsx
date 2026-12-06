@@ -300,7 +300,7 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onNaviga
         <AppLogo size={26} />
         {collapsed ? null : (
           <Typography sx={{ fontSize: 17, fontWeight: 600, letterSpacing: '-0.015em' }}>
-            Agent Studio
+            InsideAgent
           </Typography>
         )}
       </Stack>

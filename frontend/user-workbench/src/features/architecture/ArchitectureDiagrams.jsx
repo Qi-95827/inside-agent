@@ -378,7 +378,7 @@ function SystemOverviewDiagram({ isEn, selectedId, onSelect }) {
         y={136}
         width={172}
         height={88}
-        title={isEn ? 'Agent Studio UI' : 'Agent Studio 工作台'}
+        title={isEn ? 'InsideAgent UI' : 'InsideAgent 工作台'}
         subtitle={isEn ? 'React 19 · MUI · Flow' : 'React 19 · 玻璃盒 · 监控'}
         tone="blue"
         selected={selectedId === 'ui'}

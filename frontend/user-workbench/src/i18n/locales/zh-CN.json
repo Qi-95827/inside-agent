@@ -1,6 +1,6 @@
 {
-  "app.documentTitle": "Agent Studio · 可视化代码开发工作台",
-  "app.name": "Agent Studio",
+  "app.documentTitle": "InsideAgent · AI Agent 透明入门工作台",
+  "app.name": "InsideAgent",
   "nav.workspace": "工作空间",
   "nav.home": "工作台",
   "nav.runs": "观察运行",
@@ -1104,7 +1104,7 @@
   "evidence.modelLine": "模型 {model} · {status} · {duration} · 输入 {input} / 输出 {output}",
   "evidence.noCalls": "暂无调用记录。",
   "docs.title": "使用文档",
-  "docs.description": "Agent Studio 把计划、执行、交接、证据与交付放进同一条可追溯链路。",
+  "docs.description": "InsideAgent 把计划、执行、交接、证据与交付放进同一条可追溯链路。",
   "docs.guide.plan.title": "从目标到计划",
   "docs.guide.plan.point1": "在「工作台」描述目标、约束与验收条件，选择入口类型。",
   "docs.guide.plan.point2": "预算、工作流、授权文件与模型参数收在「高级运行配置」，默认折叠。",

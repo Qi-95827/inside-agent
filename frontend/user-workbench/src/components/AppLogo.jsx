@@ -5,7 +5,7 @@ const colors = [
   'var(--wb-brand-red)'
 ];
 
-/** Agent Studio 标识：四色 Google 风格星芒。 */
+/** InsideAgent 标识：四色 Google 风格星芒。 */
 export default function AppLogo({ size = 28 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">

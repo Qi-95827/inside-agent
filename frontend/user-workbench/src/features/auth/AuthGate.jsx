@@ -311,7 +311,7 @@ export default function AuthGate({ children }) {
           <Stack direction="row" spacing={1.2} sx={{ mb: 3, alignItems: 'center' }}>
             <AppLogo size={30} />
             <Typography sx={{ fontSize: 20, fontWeight: 600, letterSpacing: '-0.01em' }}>
-              Agent Studio
+              InsideAgent
             </Typography>
           </Stack>
           <Typography sx={{ fontSize: 24, fontWeight: 500, lineHeight: 1.35 }}>

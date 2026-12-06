@@ -84,7 +84,7 @@ describe('Sidebar 三分组导航与迷你折叠', () => {
   it('迷你模式只显示图标，并带 aria-label 与 aria-current', () => {
     renderSidebar({ path: '/runs', collapsed: true });
 
-    expect(screen.queryByText('Agent Studio')).not.toBeInTheDocument();
+    expect(screen.queryByText('InsideAgent')).not.toBeInTheDocument();
     expect(screen.queryByText('日常使用')).not.toBeInTheDocument();
     const runs = screen.getByRole('button', { name: '观察运行' });
     expect(runs).toHaveAttribute('aria-current', 'page');

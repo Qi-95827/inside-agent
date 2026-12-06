@@ -69,7 +69,7 @@ export const ARCHITECTURE_TOPICS = [
     ],
     nodes: {
       ui: {
-        label: { 'zh-CN': 'Agent Studio 工作台', 'en-US': 'Agent Studio UI' },
+        label: { 'zh-CN': 'InsideAgent 工作台', 'en-US': 'InsideAgent UI' },
         role: { 'zh-CN': '前端表现层', 'en-US': 'Frontend Layer' },
         tone: 'blue',
         intent: {

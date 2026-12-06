@@ -1,5 +1,5 @@
 /**
- * Glass-Box Agent Studio 工作台主题（V9 Phase 3A）。
+ * InsideAgent 工作台主题（V9 Phase 3A）。
  *
  * <p>基于 `@mui/material@9.5.0` 原生 CSS Variables 能力构建 Light / Dark 双色方案：
  * `createTheme({ cssVariables, colorSchemes })` 让 MUI 自身组件随 `[data-wb-theme]` 自动换肤，
