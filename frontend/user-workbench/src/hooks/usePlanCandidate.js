@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { planningApi } from '../api/planning';
 
 /** 候选计划：生成期间按 1.2 秒轮询，进入就绪/失败后自动停止。 */
@@ -20,6 +20,17 @@ export function usePlanCandidate(enabled = true) {
   const isSessionActive = (epoch, expectedCandidateId) =>
     epoch === sessionEpochRef.current &&
     (expectedCandidateId === undefined || candidateIdRef.current === expectedCandidateId);
+
+  const invalidateSessionRefs = () => {
+    sessionEpochRef.current += 1;
+    generateSeqRef.current += 1;
+    createRunSeqRef.current += 1;
+    candidateIdRef.current = null;
+  };
+
+  // 条件挂载场景（如 TaskIdeaDialog 关闭直接卸载候选弹窗）不经过 open: true → false，
+  // 卸载时同步递增会话纪元与序号，确保该实例仍在途的生成/确认回调全部失效，绝不触发旧 onRun。
+  useEffect(() => invalidateSessionRefs, []);
 
   const candidate = useQuery({
     queryKey: ['plan-candidate', candidateId],
@@ -105,10 +116,7 @@ export function usePlanCandidate(enabled = true) {
     },
     /** 关闭或重开对话框时推进会话纪元并清空旧候选，迟到响应（生成/确认/取消/改写）均不会回写或劫持当前会话。 */
     reset: () => {
-      sessionEpochRef.current += 1;
-      generateSeqRef.current += 1;
-      createRunSeqRef.current += 1;
-      candidateIdRef.current = null;
+      invalidateSessionRefs();
       setCandidateId(null);
       setActionError(null);
       setGeneratePending(false);

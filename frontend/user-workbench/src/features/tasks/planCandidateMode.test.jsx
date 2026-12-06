@@ -507,4 +507,56 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
     });
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith('run-from-B'));
   });
+
+  it('M1 条件挂载卸载竞态（整理想法入口）：A 确认在途→关闭并卸载 A→重开 B→A 迟到成功，父级 onCreated 仍为 0、B 保持可见，再确认 B 仅收到 B', async () => {
+    const user = userEvent.setup({ delay: null });
+    const onCreated = vi.fn();
+    const runGateA = deferred();
+    const runGateB = deferred();
+    runGates = [runGateA, runGateB];
+    nextCandidateTitles = ['整理候选 A 节点', '整理候选 B 节点'];
+
+    renderWithProviders(
+      <TaskIdeaDialog
+        open
+        initialIdea="制作可单步演示的冒泡排序网页"
+        onClose={() => {}}
+        onCreated={onCreated}
+      />
+    );
+
+    expect(await screen.findByText('可编辑草稿')).toBeInTheDocument();
+
+    // 1. 从「整理想法」打开条件挂载的候选弹窗 A，并点击确认创建运行使请求保持在途。
+    await user.click(screen.getByRole('button', { name: '生成执行计划草稿' }));
+    expect(await screen.findByText('整理候选 A 节点')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '确认并创建运行' }));
+    await waitFor(() => expect(runPayloads).toHaveLength(1));
+    expect(runPayloads[0].candidateId).toBe('cand-1');
+
+    // 2. 点击候选弹窗的「关闭」直接卸载 A，再打开新的候选弹窗 B。
+    const closeButtons = screen.getAllByRole('button', { name: '关闭' });
+    await user.click(closeButtons[closeButtons.length - 1]);
+    await waitFor(() => expect(screen.queryByText('执行计划草稿')).toBeNull());
+
+    await user.click(screen.getByRole('button', { name: '生成执行计划草稿' }));
+    expect(await screen.findByText('整理候选 B 节点')).toBeInTheDocument();
+
+    // 3. 释放已卸载实例 A 的迟到成功响应：卸载清理已作废 A 会话，父级 onCreated 必须保持 0 次，B 保持可见。
+    await act(async () => {
+      runGateA.resolve({ status: 200, body: { runId: 'run-from-A', workspaceId: 'ws-1' } });
+    });
+    expect(onCreated).toHaveBeenCalledTimes(0);
+    expect(screen.getByText('整理候选 B 节点')).toBeInTheDocument();
+
+    // 4. 在 B 中确认创建运行：请求目标为 cand-2，父级仅收到 B 的运行 ID。
+    await user.click(screen.getByRole('button', { name: '确认并创建运行' }));
+    await waitFor(() => expect(runPayloads).toHaveLength(2));
+    expect(runPayloads[1].candidateId).toBe('cand-2');
+    await act(async () => {
+      runGateB.resolve({ status: 200, body: { runId: 'run-from-B', workspaceId: 'ws-1' } });
+    });
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(onCreated).toHaveBeenCalledWith('run-from-B');
+  });
 });

@@ -192,7 +192,6 @@ export default function PlanCandidateDialog({
   initialRunModelRef.current = initialRunModel;
   const maxCostMicrosRef = useRef(maxCostMicros);
   maxCostMicrosRef.current = maxCostMicros;
-  const openedRef = useRef(false);
   const agents = useQuery({ queryKey: ['my-agents'], queryFn: agentsApi.myAgents, enabled: open });
   const connections = useModelConnections(open);
   const connectionList = connections.data?.connections ?? [];
@@ -228,18 +227,9 @@ export default function PlanCandidateDialog({
   };
 
   useEffect(() => {
-    if (!open) {
-      if (openedRef.current) {
-        openedRef.current = false;
-        // 关闭即作废当前会话，防止在途候选请求晚到后回写状态或污染下次打开。
-        plan.reset();
-      }
-      return;
-    }
-    // 常驻挂载的对话框每次从关闭到打开都按最新输入复位：规划模型归零到本地规则（零外呼），
+    if (!open) return undefined;
+    // 常驻挂载的对话框每次打开都按最新输入复位：规划模型归零到本地规则（零外呼），
     // 执行模型严格保留父表单的选择，草稿键重新生成。
-    if (openedRef.current) return;
-    openedRef.current = true;
     const fresh = {
       mode: inputRef.current.agentMode || 'BUILTIN',
       manualId: inputRef.current.manualAgentId || null,
@@ -259,6 +249,10 @@ export default function PlanCandidateDialog({
     plan.reset();
     draftKey.current = requestId();
     generate(null, fresh);
+    // 无论常驻弹窗关闭（open: true → false）还是条件挂载直接卸载，cleanup 均同步作废本次会话。
+    return () => {
+      plan.reset();
+    };
     // 只在对话框打开时生成，后续输入变化由按钮显式触发。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);

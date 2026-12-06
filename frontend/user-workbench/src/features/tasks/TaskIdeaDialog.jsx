@@ -122,11 +122,22 @@ export default function TaskIdeaDialog({
     [idea, mode, locale]
   );
 
+  useEffect(
+    () => () => {
+      openedRef.current = false;
+      lastAutoIdeaRef.current = '';
+      openEpochRef.current += 1;
+      draftSeqRef.current += 1;
+    },
+    []
+  );
+
   useEffect(() => {
     if (!open) {
       if (openedRef.current) openEpochRef.current += 1;
       openedRef.current = false;
       lastAutoIdeaRef.current = '';
+      setPlanOpen(false);
       // 关闭弹窗后任何仍在途的整理响应都必须作废，不能回写下一次打开的草稿。
       draftSeqRef.current += 1;
       return;
