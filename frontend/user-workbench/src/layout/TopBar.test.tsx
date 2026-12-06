@@ -283,17 +283,22 @@ describe('TopBar 双区通知（待我确认 + 需关注的任务）', () => {
   it('/api/inbox 失败时静默降级为纯任务清单，不制造假告警', async () => {
     const user = userEvent.setup();
     vi.spyOn(inboxApi, 'get').mockRejectedValue(new Error('offline'));
-    renderTopBar([row({ taskStatus: 'FAILED' })]);
+    const { client } = renderTopBar([row({ taskStatus: 'FAILED' })]);
 
-    await waitFor(() => expect(inboxApi.get).toHaveBeenCalled());
+    await waitFor(() => {
+      expect(client.getQueryState(['inbox'])?.status).toBe('error');
+      expect(client.getQueryState(['tasks', 'attention-count'])?.status).toBe('success');
+    });
     await user.click(screen.getByRole('button', { name: '通知' }));
 
-    expect(screen.getByText('需关注的任务')).toBeInTheDocument();
+    expect(await screen.findByText('需关注的任务')).toBeInTheDocument();
     expect(screen.queryByText('待我确认')).toBeNull();
     // 角标只反映真实任务态。
-    expect(
-      screen.getByTestId('topbar-notification-badge').querySelector('.MuiBadge-invisible')
-    ).toBeNull();
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('topbar-notification-badge').querySelector('.MuiBadge-invisible')
+      ).toBeNull()
+    );
   });
 
   it('先成功返回待审项后刷新失败：停止展示旧收件箱缓存、清零收件箱计数与红点，任务关注区独立工作（M4）', async () => {
@@ -324,7 +329,11 @@ describe('TopBar 双区通知（待我确认 + 需关注的任务）', () => {
 
     // 场景 A：无需关注任务，红点仅由收件箱点亮。
     const { client, unmount } = renderTopBar([]);
-    await waitFor(() => expect(inboxSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => {
+      expect(inboxSpy).toHaveBeenCalledTimes(1);
+      expect(client.getQueryState(['inbox'])?.status).toBe('success');
+      expect(client.getQueryState(['tasks', 'attention-count'])?.status).toBe('success');
+    });
     await waitFor(() =>
       expect(
         screen.getByTestId('topbar-notification-badge').querySelector('.MuiBadge-invisible')
@@ -371,15 +380,22 @@ describe('TopBar 双区通知（待我确认 + 需关注的任务）', () => {
       .mockRejectedValueOnce(new Error('timeout'));
 
     const second = renderTopBar([row({ taskStatus: 'FAILED', goal: '需要排查的失败任务' })]);
-    await waitFor(() => expect(inboxSpy).toHaveBeenCalledTimes(3));
+    await waitFor(() => {
+      expect(inboxSpy).toHaveBeenCalledTimes(3);
+      expect(second.client.getQueryState(['inbox'])?.status).toBe('success');
+      expect(second.client.getQueryState(['tasks', 'attention-count'])?.status).toBe('success');
+    });
     await act(async () => {
       await second.client.refetchQueries({ queryKey: ['inbox'] });
     });
 
     // 红点仍因失败任务亮起，菜单里旧收件箱条目消失而失败任务正常保留。
-    expect(
-      screen.getByTestId('topbar-notification-badge').querySelector('.MuiBadge-invisible')
-    ).toBeNull();
+    await waitFor(() => {
+      expect(second.client.getQueryState(['inbox'])?.status).toBe('error');
+      expect(
+        screen.getByTestId('topbar-notification-badge').querySelector('.MuiBadge-invisible')
+      ).toBeNull();
+    });
     await user.click(screen.getByRole('button', { name: '通知' }));
     expect(screen.queryByTestId('inbox-item-ap-stale-2')).toBeNull();
     expect(screen.queryByText('待我确认')).toBeNull();
