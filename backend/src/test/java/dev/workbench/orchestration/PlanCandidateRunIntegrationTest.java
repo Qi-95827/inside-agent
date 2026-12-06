@@ -25,19 +25,19 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
-import dev.workbench.framework.planning.PlanCandidateModel;
-import dev.workbench.planning.PlanService;
 import dev.workbench.infrastructure.agentscope.AgentScopeModelClient;
-import dev.workbench.store.RunRecordService;
 
 /** 确认候选后只创建一个运行，并按节点规格装配 Agent 与工具范围。 */
 @SpringBootTest(
@@ -91,6 +91,62 @@ class PlanCandidateRunIntegrationTest {
   @Autowired PlanCandidateRepository candidateStore;
   @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
   @MockitoSpyBean TaskCreationService taskCreations;
+  @Autowired @Qualifier("workflowRunTaskExecutor") ThreadPoolTaskExecutor workflowRunTaskExecutor;
+  @Autowired @Qualifier("workflowNodeTaskExecutor") ThreadPoolTaskExecutor workflowNodeTaskExecutor;
+  @Autowired @Qualifier("planningTaskExecutor") ThreadPoolTaskExecutor planningTaskExecutor;
+
+  /**
+   * 每次用例结束后必须等异步运行与节点线程池完全空闲，再交由 MockitoResetTestExecutionListener 重置 Spy，
+   * 避免上一用例残留的 workflow-node 线程在下一用例 stubbing WorkspaceService Spy 时触发 Mockito 并发竞态。
+   */
+  @AfterEach
+  void waitForBackgroundExecutorsIdle() {
+    long deadline = System.nanoTime() + Duration.ofSeconds(60).toNanos();
+    while (hasActiveRuns()
+        || !isExecutorIdle(workflowRunTaskExecutor)
+        || !isExecutorIdle(workflowNodeTaskExecutor)
+        || !isExecutorIdle(planningTaskExecutor)) {
+      if (System.nanoTime() > deadline) {
+        fail(
+            "后台执行器未在限定时间内空闲：activeRuns="
+                + activeRunCount()
+                + ", workflowRun="
+                + workflowRunTaskExecutor.getActiveCount()
+                + "/"
+                + workflowRunTaskExecutor.getThreadPoolExecutor().getQueue().size()
+                + ", workflowNode="
+                + workflowNodeTaskExecutor.getActiveCount()
+                + "/"
+                + workflowNodeTaskExecutor.getThreadPoolExecutor().getQueue().size()
+                + ", planning="
+                + planningTaskExecutor.getActiveCount()
+                + "/"
+                + planningTaskExecutor.getThreadPoolExecutor().getQueue().size());
+      }
+      try {
+        Thread.sleep(25);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        fail("等待后台执行器空闲时被中断");
+      }
+    }
+  }
+
+  private boolean hasActiveRuns() {
+    return activeRunCount() > 0;
+  }
+
+  private int activeRunCount() {
+    Integer count =
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM runs WHERE status IN ('PENDING', 'RUNNING')", Integer.class);
+    return count == null ? 0 : count;
+  }
+
+  private static boolean isExecutorIdle(ThreadPoolTaskExecutor executor) {
+    var pool = executor.getThreadPoolExecutor();
+    return pool.getActiveCount() == 0 && pool.getQueue().isEmpty();
+  }
 
   @Test
   void confirmationCreatesOneRunAndReusesItForDuplicateConfirmation() {
@@ -244,6 +300,7 @@ class PlanCandidateRunIntegrationTest {
         operationId,
         candidateStore.findById(view.id()).orElseThrow().getWorkspaceOperationId(),
         "接管前后必须使用稳定的工作区操作标识");
+    waitTerminal(confirmed.runId());
   }
 
   @Test
@@ -300,9 +357,11 @@ class PlanCandidateRunIntegrationTest {
           workspaceOperationId,
           candidateStore.findById(view.id()).orElseThrow().getWorkspaceOperationId(),
           "接管后仓库目录标识保持不变");
+      waitTerminal(secondResult.runId());
     } finally {
       release.countDown();
       pool.shutdownNow();
+      pool.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS);
     }
   }
 
@@ -348,9 +407,11 @@ class PlanCandidateRunIntegrationTest {
       assertEquals(beforeTasks + 1, records.tasks().size(), "只能创建一个任务");
       assertEquals(beforeDispatches + 1, runs.dispatchInvocationCount, "只能派发一次");
       assertEquals(1, calls.get());
+      waitTerminal(firstResult.runId());
     } finally {
       release.countDown();
       pool.shutdownNow();
+      pool.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS);
     }
   }
 
@@ -378,6 +439,7 @@ class PlanCandidateRunIntegrationTest {
     var confirmed = candidates.confirm(view.id(), confirm(view));
     assertEquals(before + 1, workspaces.list().size(), "重试不能创建第二个工作区");
     assertEquals(prepared, records.taskDefinition(confirmed.taskId()).workspaceId());
+    waitTerminal(confirmed.runId());
   }
 
   private PlanCandidateService.CandidateView ready(
