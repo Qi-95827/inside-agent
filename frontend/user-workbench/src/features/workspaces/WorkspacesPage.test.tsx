@@ -119,4 +119,99 @@ describe('WorkspacesPage 保存后状态新鲜度', () => {
       expect(screen.getByTestId('workspace-clean-chip')).toHaveTextContent('存在工作区变更')
     );
   });
+
+  it('M2：先缓存干净→保存成功→状态读取失败时显示状态未知而非工作区干净→重试成功显示变更', async () => {
+    api.status
+      .mockResolvedValueOnce({ changes: '', diff: '' })
+      .mockRejectedValueOnce(new Error('git status 超时'))
+      .mockResolvedValueOnce({
+        changes: 'M src/a.ts',
+        diff: 'diff --git a/src/a.ts b/src/a.ts\n-const a = 1;\n+const a = 2;'
+      });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } }
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <I18nProvider initialLocale="zh-CN">
+            <ToastProvider>
+              <WorkspacesPage />
+            </ToastProvider>
+          </I18nProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('workspace-clean-chip')).toHaveTextContent('工作区干净')
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: '文件' }));
+    fireEvent.click(await screen.findByText('src/a.ts'));
+    await screen.findByTestId('workspace-code-editor-surface');
+    act(() => {
+      findEditorView().dispatch({ changes: { from: 10, to: 11, insert: '2' } });
+    });
+    fireEvent.click(screen.getByTestId('workspace-save'));
+    await waitFor(() => expect(api.writeFile).toHaveBeenCalledTimes(1));
+
+    // 切回概览：刷新状态失败后绝不能跌落回绿色「工作区干净」或「无变更」。
+    fireEvent.click(screen.getByRole('tab', { name: '概览与差异' }));
+    await waitFor(() => expect(screen.getByText('git status 超时')).toBeInTheDocument());
+    expect(screen.getByTestId('workspace-clean-chip')).toHaveTextContent(
+      '当前状态未知（刷新失败）'
+    );
+    expect(screen.getByTestId('workspace-clean-chip')).not.toHaveTextContent('工作区干净');
+    expect(screen.getByTestId('workspace-git-status')).toHaveTextContent('当前工作区状态读取失败');
+    expect(screen.getByTestId('workspace-git-status')).not.toHaveTextContent('无变更');
+    expect(screen.getByTestId('workspace-tracked-diff')).toHaveTextContent(
+      '状态刷新失败，暂无法确认已跟踪文件差异。'
+    );
+
+    // 点击「刷新状态」重试成功：恢复真实的「存在工作区变更」与状态正文。
+    fireEvent.click(screen.getByRole('button', { name: '刷新状态' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('workspace-clean-chip')).toHaveTextContent('存在工作区变更')
+    );
+    expect(screen.getByTestId('workspace-git-status')).toHaveTextContent('M src/a.ts');
+  });
+
+  it('M2：首次读取失败且无缓存时显示未知；保留历史补丁时显式标明缓存已过期', async () => {
+    api.status
+      .mockResolvedValueOnce({
+        changes: 'M src/a.ts',
+        diff: 'diff --git a/src/a.ts b/src/a.ts\n-const a = 1;\n+const a = 2;'
+      })
+      .mockRejectedValueOnce(new Error('读取失败'));
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } }
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <I18nProvider initialLocale="zh-CN">
+            <ToastProvider>
+              <WorkspacesPage />
+            </ToastProvider>
+          </I18nProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('workspace-clean-chip')).toHaveTextContent('存在工作区变更')
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '刷新状态' }));
+    await waitFor(() => expect(screen.getByText('读取失败')).toBeInTheDocument());
+    expect(screen.getByTestId('workspace-clean-chip')).toHaveTextContent(
+      '当前状态未知（刷新失败）'
+    );
+    expect(screen.getByTestId('workspace-stale-diff-note')).toHaveTextContent(
+      '以下差异来自上次成功读取的缓存结果'
+    );
+  });
 });

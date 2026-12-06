@@ -41,10 +41,11 @@ function planSelection(value) {
     : { planningModelMode: 'MOCK', modelConnectionId: null };
 }
 
-/** 打开对话框时的规划模型：父级显式连接优先，否则默认本地规则，绝不再默认服务端付费模型。 */
-function initialPlanModel(input) {
-  if (input?.modelConnectionId) return `user:${input.modelConnectionId}`;
-  return input?.planningModelMode === 'DEEPSEEK' ? 'deepseek' : 'mock';
+/** 规范化父表单传入的执行模型选择，确保候选确认时完整保留用户的执行模型偏好。 */
+function normalizeRunModel(value) {
+  if (value === 'deepseek') return 'deepseek';
+  const selection = parseModelValue(value);
+  return selection.modelConnectionId ? `user:${selection.modelConnectionId}` : 'mock';
 }
 
 function requestId() {
@@ -164,7 +165,14 @@ function NodeDetail({ node, binding }) {
  * 候选计划草稿：只保存候选，不创建任务、运行或写入授权。
  * 「确认并创建运行」会提交候选摘要、输入版本与预算，服务端再次校验。
  */
-export default function PlanCandidateDialog({ open, input, onClose, onRun, maxCostMicros }) {
+export default function PlanCandidateDialog({
+  open,
+  input,
+  initialRunModel = 'mock',
+  onClose,
+  onRun,
+  maxCostMicros
+}) {
   const { t } = useI18n();
   const plan = usePlanCandidate(open);
   const [selected, setSelected] = useState(null);
@@ -172,15 +180,18 @@ export default function PlanCandidateDialog({ open, input, onClose, onRun, maxCo
   const [mode, setMode] = useState(input.agentMode || 'BUILTIN');
   const [manualId, setManualId] = useState(input.manualAgentId || null);
   const [candidateIds, setCandidateIds] = useState(input.candidateAgentIds || []);
-  const [runModel, setRunModel] = useState(
-    input.modelConnectionId ? `user:${input.modelConnectionId}` : 'mock'
-  );
-  const [planModel, setPlanModel] = useState(() => initialPlanModel(input));
+  const [runModel, setRunModel] = useState(() => normalizeRunModel(initialRunModel));
+  // 首次打开候选弹窗始终默认本地规则规划（零外呼），只有用户在弹窗内显式选择付费规划并重新生成才会外呼。
+  const [planModel, setPlanModel] = useState('mock');
   const [maxCost, setMaxCost] = useState(maxCostMicros ?? null);
   const [error, setError] = useState('');
   const draftKey = useRef(requestId());
   const inputRef = useRef(input);
   inputRef.current = input;
+  const initialRunModelRef = useRef(initialRunModel);
+  initialRunModelRef.current = initialRunModel;
+  const maxCostMicrosRef = useRef(maxCostMicros);
+  maxCostMicrosRef.current = maxCostMicros;
   const openedRef = useRef(false);
   const agents = useQuery({ queryKey: ['my-agents'], queryFn: agentsApi.myAgents, enabled: open });
   const connections = useModelConnections(open);
@@ -218,20 +229,23 @@ export default function PlanCandidateDialog({ open, input, onClose, onRun, maxCo
 
   useEffect(() => {
     if (!open) {
-      openedRef.current = false;
+      if (openedRef.current) {
+        openedRef.current = false;
+        // 关闭即作废当前会话，防止在途候选请求晚到后回写状态或污染下次打开。
+        plan.reset();
+      }
       return;
     }
-    // 常驻挂载的对话框每次从关闭到打开都按最新输入复位，避免串用上一次的模型、草稿键和错误。
+    // 常驻挂载的对话框每次从关闭到打开都按最新输入复位：规划模型归零到本地规则（零外呼），
+    // 执行模型严格保留父表单的选择，草稿键重新生成。
     if (openedRef.current) return;
     openedRef.current = true;
     const fresh = {
       mode: inputRef.current.agentMode || 'BUILTIN',
       manualId: inputRef.current.manualAgentId || null,
       candidateIds: inputRef.current.candidateAgentIds || [],
-      planModel: initialPlanModel(inputRef.current),
-      runModel: inputRef.current.modelConnectionId
-        ? `user:${inputRef.current.modelConnectionId}`
-        : 'mock'
+      planModel: 'mock',
+      runModel: normalizeRunModel(initialRunModelRef.current)
     };
     setSelected(null);
     setPlanView('graph');
@@ -240,7 +254,7 @@ export default function PlanCandidateDialog({ open, input, onClose, onRun, maxCo
     setCandidateIds(fresh.candidateIds);
     setPlanModel(fresh.planModel);
     setRunModel(fresh.runModel);
-    setMaxCost(maxCostMicros ?? null);
+    setMaxCost(maxCostMicrosRef.current ?? null);
     setError('');
     plan.reset();
     draftKey.current = requestId();
@@ -257,15 +271,22 @@ export default function PlanCandidateDialog({ open, input, onClose, onRun, maxCo
   const selectedNode = current?.candidate?.nodes?.find(node => node.key === selected) ?? null;
   const busy = plan.isLoading || current?.status === 'GENERATING';
   const finalError = error || plan.error?.message;
-  // 已结算候选回传服务端归一化后的模式；生成中先展示本次选择，避免把「服务端默认」当作可选项。
+  // 已结算候选回传服务端归一化后的模式与连接；生成中先展示本次选择，避免下拉改动但未重新生成时误导用户。
   const effectiveMode =
     current?.input?.planningModelMode ?? planSelection(planModel).planningModelMode;
+  const effectiveConnectionId =
+    current?.input?.planningModelMode != null
+      ? current.input.modelConnectionId
+      : planSelection(planModel).modelConnectionId;
   const effectivePlanLabel =
     effectiveMode === 'MOCK' || effectiveMode === 'LOCAL'
       ? t('plan.localRulesShort')
       : effectiveMode === 'DEEPSEEK'
         ? t('plan.hostDeepSeek')
-        : modelSelectionLabel(connections.data, planModel);
+        : modelSelectionLabel(
+            connections.data,
+            effectiveConnectionId ? `user:${effectiveConnectionId}` : planModel
+          );
 
   const startRun = async () => {
     setError('');

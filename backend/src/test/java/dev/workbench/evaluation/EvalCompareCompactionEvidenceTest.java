@@ -217,19 +217,91 @@ class EvalCompareCompactionEvidenceTest {
     assertEquals("CHANGED", caseRow.get("executionDiff"), caseRow.toString());
   }
 
+  @Test
+  void contradictoryRepeatBlocksFullAttributionWhileKeepingConsistentCaseDiff() {
+    // repeatK=2：题 X 在候选侧两次重复的四元证据各自完整但 triggered 矛盾（false vs true）；
+    // 题 Y 两侧两次重复各自一致且随开关改变。批次级绝不能在报告 X=UNKNOWN 的同时宣称 ATTRIBUTABLE。
+    stubRepeat(
+        "run-a",
+        false,
+        2,
+        List.of(
+            traceOf("case-x", new EvalCompactionEvidence(false, true, false, false)),
+            traceOf("case-x", new EvalCompactionEvidence(false, true, false, false)),
+            traceOf("case-y", new EvalCompactionEvidence(false, true, false, false)),
+            traceOf("case-y", new EvalCompactionEvidence(false, true, false, false))));
+    stubRepeat(
+        "run-b",
+        true,
+        2,
+        List.of(
+            traceOf("case-x", new EvalCompactionEvidence(true, true, true, false)),
+            traceOf("case-x", new EvalCompactionEvidence(true, true, true, true)),
+            traceOf("case-y", new EvalCompactionEvidence(true, true, true, true)),
+            traceOf("case-y", new EvalCompactionEvidence(true, true, true, true))));
+
+    var compared = service.compare("run-a", "run-b");
+
+    assertEquals(Boolean.FALSE, compared.get("fullyAttributable"), compared.toString());
+    var row = configRow(compared);
+    assertEquals("PARTIAL", row.get("evidenceStatus"), row.toString());
+    assertEquals("INSUFFICIENT_EVIDENCE", row.get("attributionStatus"), row.toString());
+    assertEquals(Boolean.FALSE, row.get("attributable"), row.toString());
+    assertEquals(2, row.get("baselineTotalCases"), row.toString());
+    assertEquals(2, row.get("baselineEvidencedCount"), row.toString());
+    assertEquals(2, row.get("candidateTotalCases"), row.toString());
+    assertEquals(2, row.get("candidateApplicableCount"), row.toString());
+    assertEquals(1, row.get("candidateEvidencedCount"), row.toString());
+    assertEquals(1, row.get("comparedCases"), row.toString());
+    assertEquals(1, row.get("changedCases"), row.toString());
+
+    var rows = caseRows(compared);
+    assertEquals(2, rows.size(), rows.toString());
+    var rowX =
+        rows.stream()
+            .filter(item -> "case-x".equals(item.get("sampleId")))
+            .findFirst()
+            .orElseThrow();
+    var rowY =
+        rows.stream()
+            .filter(item -> "case-y".equals(item.get("sampleId")))
+            .findFirst()
+            .orElseThrow();
+    assertEquals("KNOWN", rowX.get("baselineEvidence"), rowX.toString());
+    assertEquals("UNKNOWN", rowX.get("candidateEvidence"), rowX.toString());
+    assertEquals("UNKNOWN", rowX.get("executionDiff"), rowX.toString());
+    assertEquals(Boolean.FALSE, rowX.get("countedInAttribution"), rowX.toString());
+
+    assertEquals("KNOWN", rowY.get("baselineEvidence"), rowY.toString());
+    assertEquals("KNOWN", rowY.get("candidateEvidence"), rowY.toString());
+    assertEquals("CHANGED", rowY.get("executionDiff"), rowY.toString());
+    assertEquals(Boolean.TRUE, rowY.get("countedInAttribution"), rowY.toString());
+  }
+
   // ───────────────────────────── 夹具 ─────────────────────────────
 
   /** 带稳定题目主键的 trace，便于两侧同名题配对。 */
   private static Map<String, Object> trace(EvalCompactionEvidence evidence) {
+    return traceOf("s1", evidence);
+  }
+
+  private static Map<String, Object> traceOf(String sampleId, EvalCompactionEvidence evidence) {
     var trace = new LinkedHashMap<String, Object>();
     trace.put(EvalCompactionEvidence.TRACE_KEY, evidence);
     trace.put("category", "CONTEXT_COMPACTION");
-    trace.put("sampleId", "s1");
+    trace.put("sampleId", sampleId);
     return trace;
   }
 
   private void stub(String id, boolean compaction, List<Map<String, Object>> traces) {
-    when(lab.detail(id)).thenReturn(detail(id, config(compaction), traces));
+    stubRepeat(id, compaction, 1, traces);
+  }
+
+  private void stubRepeat(
+      String id, boolean compaction, int repeatK, List<Map<String, Object>> traces) {
+    var cfg = config(compaction);
+    cfg.put("repeatK", repeatK);
+    when(lab.detail(id)).thenReturn(detail(id, cfg, traces));
   }
 
   private static Map<String, Object> config(boolean compaction) {

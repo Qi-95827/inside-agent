@@ -122,6 +122,32 @@ class PlanCandidatePlanningModeIntegrationTest {
   }
 
   @Test
+  void missingModeWithValidConnectionStillDegradesToLocalWithoutExternalCall() {
+    String workspace = workspaces.createIdeaWorkspace(FILES).id();
+    String validConnection = createConnection("旧客户端携带的执行连接", true, false);
+    assertNotNull(defaultConnection(), "测试前置：存在默认 BYOK 连接");
+
+    // 复现旧前端把执行模型连接塞进 modelConnectionId 但不传 planningModelMode 的载荷。
+    var created =
+        candidates.generate(
+            new PlanCandidateService.GenerateRequest(
+                "req-legacy-conn-0001",
+                input(workspace, null, validConnection),
+                null,
+                "draft-legacy-conn-0001"));
+    var view = await(created.id());
+
+    assertEquals("READY", view.status(), view.errors().toString());
+    assertEquals(0, EXTERNAL_CALLS.get(), "旧请求缺规划模式时即使带有效连接也不得外呼付费规划");
+    assertNull(LAST_CONNECTION.get());
+    assertEquals("LOCAL", view.input().planningModelMode());
+    assertNull(view.input().modelConnectionId(), "安全降级为本地规则时必须剥离未确认的付费连接");
+    assertEquals("local-rule-plan", view.modelName());
+    assertNull(view.inputTokens());
+    assertNull(view.outputTokens());
+  }
+
+  @Test
   void userModeValidatesConnectionAndCallsExactlyOnce() {
     String workspace = workspaces.createIdeaWorkspace(FILES).id();
     String connection = createConnection("我的连接", true, false);
@@ -223,6 +249,18 @@ class PlanCandidatePlanningModeIntegrationTest {
     PlanCandidateInput input = json.readValue(legacy, PlanCandidateInput.class);
     assertNull(input.planningModelMode());
     assertEquals(List.of("sort.js"), input.fileScopes());
+
+    String legacyWithConnection =
+        """
+        {"goal":"制作可单步演示的冒泡排序网页","entryKind":"CODE","workspaceId":"ws-1",
+         "writeEnabled":true,"fileScopes":["sort.js"],"constraints":[],"acceptanceCriteria":["完成"],
+         "deliverable":null,"agentMode":"BUILTIN","manualAgentId":null,"manualAgentVersion":null,
+         "candidateAgentIds":[],"readOnly":false,"modelConnectionId":"conn-legacy-1","locale":null,
+         "directoryScopes":[],"excludedPaths":[]}
+        """;
+    PlanCandidateInput withConn = json.readValue(legacyWithConnection, PlanCandidateInput.class);
+    assertNull(withConn.planningModelMode());
+    assertEquals("conn-legacy-1", withConn.modelConnectionId());
   }
 
   private PlanCandidateService.GenerateRequest request(String id, PlanCandidateInput input) {

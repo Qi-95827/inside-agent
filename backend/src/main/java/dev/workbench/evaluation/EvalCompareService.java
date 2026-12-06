@@ -340,8 +340,20 @@ public class EvalCompareService {
     }
   }
 
+  /**
+   * 按「合并后的唯一题目（category + sampleId）」统计压缩四元证据覆盖率，与逐题配对口径完全一致。
+   *
+   * <p>同一题在 {@code repeatK>1} 下若多次重复的四元证据彼此矛盾（如一次触发一次未触发），
+   * {@link #combinedEvidence} 返回 {@code null}；若所有重复行均声明适用则记入适用题但不计入
+   * {@code evidencedCases}，确保批次级覆盖率降为 {@code PARTIAL} 而绝不误判为 {@code ATTRIBUTABLE}。
+   */
   private static CompactionCoverage compactionCoverage(List<EvalLabService.CaseView> cases) {
-    if (cases == null) return new CompactionCoverage(0, 0, 0, 0, 0, 0, 0);
+    if (cases == null || cases.isEmpty()) return new CompactionCoverage(0, 0, 0, 0, 0, 0, 0);
+    var grouped = new LinkedHashMap<String, List<EvalLabService.CaseView>>();
+    for (var item : cases)
+      grouped
+          .computeIfAbsent(item.category() + "|" + item.sampleId(), ignored -> new ArrayList<>())
+          .add(item);
     int totalCases = 0;
     int evidencePresentCases = 0;
     int notApplicableCases = 0;
@@ -349,10 +361,21 @@ public class EvalCompareService {
     int evidencedCases = 0;
     int effectiveTrueCases = 0;
     int triggeredTrueCases = 0;
-    for (var row : cases) {
+    for (var rows : grouped.values()) {
       totalCases += 1;
-      var evidence = traceCompaction(row);
-      if (evidence == null) continue;
+      var evidence = combinedEvidence(rows);
+      if (evidence == null) {
+        boolean anyPresent = false;
+        boolean allApplicable = true;
+        for (var row : rows) {
+          var item = traceCompaction(row);
+          if (item != null) anyPresent = true;
+          if (item == null || !Boolean.TRUE.equals(item.applicable())) allApplicable = false;
+        }
+        if (anyPresent) evidencePresentCases += 1;
+        if (allApplicable) applicableCases += 1;
+        continue;
+      }
       evidencePresentCases += 1;
       if (Boolean.FALSE.equals(evidence.applicable())) {
         notApplicableCases += 1;
@@ -479,7 +502,7 @@ public class EvalCompareService {
           head
               + "但缺少逐题压缩证据："
               + coverage
-              + "（历史题、失败题或旧版运行未上报 compaction 四元字段），当前差值不可归因给此变量。";
+              + "（历史题、失败题、重复执行证据不一致或旧版运行未上报 compaction 四元字段），当前差值不可归因给此变量。";
     };
   }
 

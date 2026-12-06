@@ -130,13 +130,13 @@ class PlanCandidateGenerationService {
    *
    * <p>{@code MOCK}/{@code LOCAL} 只使用零外呼的本地规则规划器；{@code USER} 必须携带并通过当前用户
    * 已启用的连接校验，失效/停用/无权使用一律直接拒绝且绝不改选其他连接；{@code DEEPSEEK} 只有显式声明
-   * 且通过宿主机密钥校验时才允许。旧客户端未声明模式时：带显式连接按 {@code USER} 处理，否则安全降级为
-   * 本地规则，绝不静默回退到默认 BYOK 连接或宿主机全局密钥。
+   * 且通过宿主机密钥校验时才允许。旧客户端未声明规划模式时（即使误携带执行模型连接），一律安全降级为
+   * 本地规则并剥离连接，绝不静默外呼默认 BYOK、旧连接或宿主机全局密钥。
    */
   private PlanningRoute planningRoute(PlanCandidateInput input) {
     String mode = input.planningModelMode();
     String connectionId = input.modelConnectionId();
-    if (mode == null) mode = connectionId == null ? "LOCAL" : "USER";
+    if (mode == null) return new PlanningRoute("LOCAL", null);
     return switch (mode) {
       case "MOCK", "LOCAL" -> {
         if (connectionId != null) throw new IllegalArgumentException("本地规则规划不能同时指定模型连接。");

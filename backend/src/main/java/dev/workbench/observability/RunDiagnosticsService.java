@@ -84,6 +84,7 @@ public class RunDiagnosticsService {
     // 统一投影：旧版角色交接 + 工作流依赖交接；无显式身份映射时保留来源，绝不按节点名去重。
     List<RunHandoffProjectionService.UnifiedHandoff> handoffFacts =
         handoffs.project(runId, nodes);
+    long dependencyEdges = repository.dependencyEdgeCount(runId);
     List<EventRow> events = repository.recentEvents(runId, 30);
     List<String> agentIds =
         nodes.stream().map(NodeRow::agentId).filter(Objects::nonNull).distinct().toList();
@@ -149,7 +150,8 @@ public class RunDiagnosticsService {
                 terminalStep(run, problemNodes, taskStatus, reasonHint, en),
                 gatewayStep(runId, denies, toolCalls, nodesById, nodesByAgent, en),
                 modelStep(runId, modelCalls, modelIssues, truncatedPayloadIds, nodesByAgent, en),
-                handoffStep(runId, nodes, missingWriteGrants, missingReceipts, handoffFacts, en),
+                handoffStep(
+                    runId, nodes, dependencyEdges, missingWriteGrants, missingReceipts, handoffFacts, en),
                 workspaceStep(run, hasWorkspace, delivered, gitActions, en)));
     String primaryIssue =
         primaryIssue(
@@ -437,6 +439,7 @@ public class RunDiagnosticsService {
   private RunDiagnostics.TroubleshootingStep handoffStep(
       String runId,
       List<NodeRow> nodes,
+      long dependencyEdges,
       List<NodeRow> missingWriteGrants,
       long missingReceipts,
       List<RunHandoffProjectionService.UnifiedHandoff> handoffFacts,
@@ -480,7 +483,7 @@ public class RunDiagnosticsService {
           pending == null ? runRoute(runId) : nodeRoute(runId, pending.toNodeId(), "handoff"));
     }
     if (handoffFacts.isEmpty()) {
-      // 零记录与「只有依赖边、尚未发生交接」必须区分：单节点/无节点没有交接属正常，多节点才值得排查。
+      // 严格按真实依赖边区分：单节点/独立多节点无依赖边属正常；只有真正声明了依赖边却无交接记录才建议排查。
       if (nodes.size() <= 1) {
         return new RunDiagnostics.TroubleshootingStep(
             4,
@@ -492,6 +495,19 @@ public class RunDiagnosticsService {
             en ? "View node assembly and handoffs" : "查看节点装配与交接",
             runRoute(runId));
       }
+      if (dependencyEdges <= 0) {
+        return new RunDiagnostics.TroubleshootingStep(
+            4,
+            title,
+            RunDiagnostics.LOOKS_OK,
+            en
+                ? "This run has "
+                    + nodes.size()
+                    + " independent nodes with no declared dependency edges, and no handoff records exist."
+                : "该运行包含 " + nodes.size() + " 个独立节点，未声明节点间依赖边，尚无交接记录。",
+            en ? "View node assembly and handoffs" : "查看节点装配与交接",
+            runRoute(runId));
+      }
       return new RunDiagnostics.TroubleshootingStep(
           4,
           title,
@@ -499,8 +515,14 @@ public class RunDiagnosticsService {
           en
               ? "This run has "
                   + nodes.size()
-                  + " nodes and dependency edges, but no handoff has been recorded yet. Confirm whether the downstream nodes have consumed the upstream result."
-              : "该运行包含 " + nodes.size() + " 个节点并已声明依赖边，但尚无任何交接记录；请确认下游节点是否真正消费了上游产物。",
+                  + " nodes and "
+                  + dependencyEdges
+                  + " declared dependency edge(s), but no handoff has been recorded yet. Confirm whether the downstream nodes have consumed the upstream result."
+              : "该运行包含 "
+                  + nodes.size()
+                  + " 个节点并声明了 "
+                  + dependencyEdges
+                  + " 条依赖边，但尚无任何交接记录；请确认下游节点是否真正消费了上游产物。",
           en ? "View node assembly and handoffs" : "查看节点装配与交接",
           runRoute(runId));
     }

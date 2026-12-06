@@ -292,6 +292,18 @@ public class MonitoringDashboardRepository {
         .toList();
   }
 
+  /** 统计运行内已声明的计划依赖边条数，用于区分「独立多节点」与「声明了依赖但尚未发生交接」。 */
+  public long dependencyEdgeCount(String runId) {
+    Long count =
+        sessions
+            .createQuery(
+                "select count(d) from PlanNodeDependencyEntity d where d.id.runId = :runId",
+                Long.class)
+            .setParameter("runId", runId)
+            .getSingleResult();
+    return count == null ? 0L : count;
+  }
+
   /** 读取运行内的交接与接收事实；没有接收记录时 receivedAt 为空。 */
   public List<HandoffRow> handoffs(String runId) {
     List<Object[]> rows =

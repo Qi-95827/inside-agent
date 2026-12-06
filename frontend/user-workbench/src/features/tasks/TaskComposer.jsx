@@ -557,6 +557,7 @@ export default function TaskComposer({ onCreated, onModelChange }) {
         open={planOpen}
         onClose={() => setPlanOpen(false)}
         maxCostMicros={numberOrNull(draft.maxCost)}
+        initialRunModel={draft.model}
         onRun={runId => {
           setPlanOpen(false);
           queryClient.invalidateQueries({ queryKey: ['tasks'] });
@@ -579,12 +580,8 @@ export default function TaskComposer({ onCreated, onModelChange }) {
           constraints,
           acceptanceCriteria,
           deliverable: null,
-          modelConnectionId: selection.modelConnectionId,
-          planningModelMode: selection.modelConnectionId
-            ? 'USER'
-            : selection.modelMode === 'deepseek'
-              ? 'DEEPSEEK'
-              : 'MOCK',
+          modelConnectionId: null,
+          planningModelMode: 'MOCK',
           locale
         }}
       />

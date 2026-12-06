@@ -177,6 +177,10 @@ export default function RunDetailPage() {
   const pendingInspectorFocusRef = useRef(false);
   // 上一次导航的 location.key：用于识别「同 runId 的无深链新导航」。
   const lastLocationKeyRef = useRef(location.key);
+  // 同一运行内时间轴的内层滚动容器与交互状态快照（Span、泳道筛选、缩放），切去深链后退可原位恢复。
+  const timelineScrollRef = useRef(null);
+  const timelineScrollTopRef = useRef(0);
+  const timelineStateRef = useRef(null);
   const inlineInspector = useMediaQuery('(min-width:1024px)');
 
   /** 关闭窄屏检查器抽屉：焦点归还延后到 DOM 提交后（见下方 effect）。 */
@@ -357,6 +361,8 @@ export default function RunDetailPage() {
     deepLinkOriginRef.current = null;
     previousRequestedNodeRef.current = null;
     diagnosticsTriggerRef.current = null;
+    timelineScrollTopRef.current = 0;
+    timelineStateRef.current = null;
   }, [runId]);
 
   useEffect(() => {
@@ -390,6 +396,8 @@ export default function RunDetailPage() {
         selectedRevisionEdge,
         inspectorOpen,
         scrollY: typeof window === 'undefined' ? 0 : window.scrollY,
+        timelineScrollTop: timelineScrollRef.current?.scrollTop ?? timelineScrollTopRef.current,
+        timelineState: timelineStateRef.current ? { ...timelineStateRef.current } : null,
         focusEl:
           document.activeElement instanceof HTMLElement && document.activeElement !== document.body
             ? document.activeElement
@@ -420,6 +428,8 @@ export default function RunDetailPage() {
     setGlassboxRequest(null);
     setDeepLinkOverrideMode(null);
     if (!origin) return undefined;
+    timelineStateRef.current = origin.timelineState ?? timelineStateRef.current;
+    timelineScrollTopRef.current = origin.timelineScrollTop ?? 0;
     setTab(ensureValidTab(origin.tab, preferredMode));
     setSelectedId(origin.selectedId ?? null);
     setSelectedEdge(origin.selectedEdge ?? null);
@@ -428,12 +438,23 @@ export default function RunDetailPage() {
     const raf = window.requestAnimationFrame(() => {
       const scrolling = document.scrollingElement;
       if (scrolling) scrolling.scrollTop = origin.scrollY ?? 0;
+      if (timelineScrollRef.current) {
+        timelineScrollRef.current.scrollTop = origin.timelineScrollTop ?? 0;
+      }
       if (origin.focusEl?.isConnected) origin.focusEl.focus();
       else if (origin.fallbackFocusEl?.isConnected) origin.fallbackFocusEl.focus();
       else canvasFocusRef.current?.focus();
     });
     return () => window.cancelAnimationFrame(raf);
   }, [requestedNodeId, preferredMode]);
+
+  // 同一运行回到时间轴 Tab 时，同步恢复内层容器滚动位置。
+  useEffect(() => {
+    if (tab !== 'timeline') return;
+    if (timelineScrollRef.current) {
+      timelineScrollRef.current.scrollTop = timelineScrollTopRef.current;
+    }
+  }, [tab, runId]);
 
   // 同 runId、且不含 nodeId/node/glassbox 的新导航：清除瞬态升档并把非法 Tab 收敛回 flow。
   useEffect(() => {
@@ -993,10 +1014,21 @@ export default function RunDetailPage() {
               )}
 
               {tab === 'timeline' && (
-                <Box sx={{ p: 2, overflow: 'auto', height: '100%' }}>
+                <Box
+                  ref={timelineScrollRef}
+                  data-testid="timeline-scroll-container"
+                  onScroll={event => {
+                    timelineScrollTopRef.current = event.currentTarget.scrollTop;
+                  }}
+                  sx={{ p: 2, overflow: 'auto', height: '100%' }}
+                >
                   <Stack spacing={2}>
                     <ExecutionTimelinePanel
                       runId={runId}
+                      savedState={timelineStateRef.current}
+                      onStateChange={next => {
+                        timelineStateRef.current = next;
+                      }}
                       onOpenNode={id => selectNode(id, { switchToFlow: true })}
                     />
                     <CheckpointTimeTravelPanel

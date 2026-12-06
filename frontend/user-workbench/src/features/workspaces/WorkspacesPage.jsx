@@ -257,105 +257,130 @@ export default function WorkspacesPage() {
                 </Box>
 
                 <Box sx={{ p: { xs: 2, sm: 2.5 } }}>
-                  {tab === 'overview' && (
-                    <Stack spacing={1.5}>
-                      {status.isLoading && (
-                        <Typography variant="body2" color="text.secondary">
-                          {t('workspace.loadingStatus')}
-                        </Typography>
-                      )}
-                      {status.isError && <Alert severity="error">{status.error.message}</Alert>}
-                      {status.data?.baseChanged && (
-                        <Alert severity="warning">{t('workspace.baseChanged')}</Alert>
-                      )}
-                      <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap' }}>
-                        {(status.isFetching || status.isLoading) && (
-                          <Typography
-                            variant="caption"
-                            color="text.secondary"
-                            data-testid="workspace-status-refreshing"
-                            sx={{ alignSelf: 'center' }}
-                          >
-                            {t('workspace.statusRefreshing')}
-                          </Typography>
-                        )}
-                        <Chip
-                          size="small"
-                          label={t('workspace.baseCommit', { id: shortId(selected.baseCommit) })}
-                        />
-                        <Chip
-                          size="small"
-                          label={t('workspace.createdAt', {
-                            time: dateTime(selected.createdAt, locale)
-                          })}
-                        />
-                        <Chip
-                          size="small"
-                          data-testid="workspace-clean-chip"
-                          label={
-                            status.isFetching || status.isLoading
-                              ? t('workspace.statusRefreshing')
-                              : status.data?.changes
-                                ? t('workspace.hasChanges')
-                                : t('workspace.clean')
-                          }
-                          sx={{
-                            bgcolor:
-                              status.isFetching || status.isLoading
-                                ? 'action.hover'
-                                : status.data?.changes
-                                  ? 'var(--wb-warning-bg)'
-                                  : 'var(--wb-success-bg)',
-                            color:
-                              status.isFetching || status.isLoading
-                                ? 'text.secondary'
-                                : status.data?.changes
-                                  ? 'var(--wb-warning-fg)'
-                                  : 'var(--wb-success-fg)'
-                          }}
-                        />
-                      </Stack>
-                      <Box>
-                        <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
-                          {t('workspace.gitStatus')}
-                        </Typography>
-                        <Box
-                          component="pre"
-                          data-testid="workspace-git-status"
-                          sx={{
-                            m: 0,
-                            p: 1.5,
-                            bgcolor: 'action.hover',
-                            borderRadius: 2.5,
-                            fontSize: 12.5,
-                            fontFamily: googleTokens.mono,
-                            whiteSpace: 'pre-wrap',
-                            overflowWrap: 'anywhere',
-                            maxHeight: 220,
-                            overflowY: 'auto'
-                          }}
-                        >
-                          {status.isFetching || status.isLoading
-                            ? t('workspace.statusRefreshing')
-                            : status.data?.changes || t('workspace.noChanges')}
-                        </Box>
-                      </Box>
-                      <Divider />
-                      <Box>
-                        <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
-                          {t('workspace.trackedDiff')}
-                        </Typography>
-                        <CodeDiffViewer
-                          mode="patch"
-                          patch={status.data?.diff ?? ''}
-                          emptyText={t('workspace.noDiff')}
-                          maxHeight={320}
-                          testId="workspace-tracked-diff"
-                        />
-                      </Box>
-                      <Alert severity="info">{t('workspace.untrackedNote')}</Alert>
-                    </Stack>
-                  )}
+                  {tab === 'overview' &&
+                    (() => {
+                      const statusRefreshing = status.isFetching || status.isLoading;
+                      const statusUnknown = !statusRefreshing && (status.isError || !status.data);
+                      const hasStaleDiff = status.isError && Boolean(status.data?.diff);
+                      return (
+                        <Stack spacing={1.5}>
+                          {status.isLoading && (
+                            <Typography variant="body2" color="text.secondary">
+                              {t('workspace.loadingStatus')}
+                            </Typography>
+                          )}
+                          {status.isError && <Alert severity="error">{status.error.message}</Alert>}
+                          {!status.isError && status.data?.baseChanged && (
+                            <Alert severity="warning">{t('workspace.baseChanged')}</Alert>
+                          )}
+                          <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap' }}>
+                            {statusRefreshing && (
+                              <Typography
+                                variant="caption"
+                                color="text.secondary"
+                                data-testid="workspace-status-refreshing"
+                                sx={{ alignSelf: 'center' }}
+                              >
+                                {t('workspace.statusRefreshing')}
+                              </Typography>
+                            )}
+                            <Chip
+                              size="small"
+                              label={t('workspace.baseCommit', {
+                                id: shortId(selected.baseCommit)
+                              })}
+                            />
+                            <Chip
+                              size="small"
+                              label={t('workspace.createdAt', {
+                                time: dateTime(selected.createdAt, locale)
+                              })}
+                            />
+                            <Chip
+                              size="small"
+                              data-testid="workspace-clean-chip"
+                              label={
+                                statusRefreshing
+                                  ? t('workspace.statusRefreshing')
+                                  : statusUnknown
+                                    ? t('workspace.statusUnknown')
+                                    : status.data?.changes
+                                      ? t('workspace.hasChanges')
+                                      : t('workspace.clean')
+                              }
+                              sx={{
+                                bgcolor: statusRefreshing
+                                  ? 'action.hover'
+                                  : statusUnknown
+                                    ? 'var(--wb-error-bg)'
+                                    : status.data?.changes
+                                      ? 'var(--wb-warning-bg)'
+                                      : 'var(--wb-success-bg)',
+                                color: statusRefreshing
+                                  ? 'text.secondary'
+                                  : statusUnknown
+                                    ? 'var(--wb-error-fg)'
+                                    : status.data?.changes
+                                      ? 'var(--wb-warning-fg)'
+                                      : 'var(--wb-success-fg)'
+                              }}
+                            />
+                          </Stack>
+                          <Box>
+                            <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+                              {t('workspace.gitStatus')}
+                            </Typography>
+                            <Box
+                              component="pre"
+                              data-testid="workspace-git-status"
+                              sx={{
+                                m: 0,
+                                p: 1.5,
+                                bgcolor: 'action.hover',
+                                borderRadius: 2.5,
+                                fontSize: 12.5,
+                                fontFamily: googleTokens.mono,
+                                whiteSpace: 'pre-wrap',
+                                overflowWrap: 'anywhere',
+                                maxHeight: 220,
+                                overflowY: 'auto'
+                              }}
+                            >
+                              {statusRefreshing
+                                ? t('workspace.statusRefreshing')
+                                : statusUnknown
+                                  ? t('workspace.statusUnknownBody')
+                                  : status.data?.changes || t('workspace.noChanges')}
+                            </Box>
+                          </Box>
+                          <Divider />
+                          <Box>
+                            <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+                              {t('workspace.trackedDiff')}
+                            </Typography>
+                            {hasStaleDiff && (
+                              <Alert
+                                severity="warning"
+                                data-testid="workspace-stale-diff-note"
+                                sx={{ mb: 1 }}
+                              >
+                                {t('workspace.staleDiffNote')}
+                              </Alert>
+                            )}
+                            <CodeDiffViewer
+                              mode="patch"
+                              patch={status.data?.diff ?? ''}
+                              emptyText={
+                                statusUnknown ? t('workspace.diffUnknown') : t('workspace.noDiff')
+                              }
+                              maxHeight={320}
+                              testId="workspace-tracked-diff"
+                            />
+                          </Box>
+                          <Alert severity="info">{t('workspace.untrackedNote')}</Alert>
+                        </Stack>
+                      );
+                    })()}
 
                   {tab === 'files' && <WorkspaceFileEditor workspaceId={selectedId} />}
                   {tab === 'memory' && <WorkspaceMemoryPanel workspaceId={selectedId} />}

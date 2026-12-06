@@ -54,6 +54,7 @@ export default function TaskIdeaDialog({
   const [draftMeta, setDraftMeta] = useState({ prepared: null, idea: null });
   const [planOpen, setPlanOpen] = useState(false);
   const lastAutoIdeaRef = useRef('');
+  const openedRef = useRef(false);
   /** 单调递增的整理纪元：只允许最新一次整理回写草稿与状态。 */
   const draftSeqRef = useRef(0);
 
@@ -109,13 +110,6 @@ export default function TaskIdeaDialog({
           questions: draft.questions
         });
         setDraftIdea(targetIdea);
-        setModelValue(
-          selectedConnection.modelConnectionId
-            ? selected
-            : targetMode === 'DEEPSEEK'
-              ? 'deepseek'
-              : 'mock'
-        );
       } catch (failure) {
         if (seq !== draftSeqRef.current) return;
         setError(failure.message);
@@ -128,23 +122,28 @@ export default function TaskIdeaDialog({
 
   useEffect(() => {
     if (!open) {
+      openedRef.current = false;
       lastAutoIdeaRef.current = '';
       // 关闭弹窗后任何仍在途的整理响应都必须作废，不能回写下一次打开的草稿。
       draftSeqRef.current += 1;
       return;
     }
-    const incoming = initialIdea.trim();
-    if (!incoming || incoming === lastAutoIdeaRef.current) return;
-    lastAutoIdeaRef.current = incoming;
     const value = initialModelConnectionId
       ? `user:${initialModelConnectionId}`
       : initialModelMode === 'deepseek'
         ? 'deepseek'
         : 'mock';
+    if (!openedRef.current) {
+      openedRef.current = true;
+      // 仅在弹窗新打开时同步父级执行模型；后续整理方式变化绝不覆盖用户选定的执行模型。
+      setModelValue(value);
+    }
+    const incoming = initialIdea.trim();
+    if (!incoming || incoming === lastAutoIdeaRef.current) return;
+    lastAutoIdeaRef.current = incoming;
     const nextMode = value === 'mock' ? 'LOCAL' : value;
     setIdea(incoming);
     setMode(nextMode);
-    setModelValue(value);
     generate(incoming, nextMode);
   }, [open, initialIdea, initialModelMode, initialModelConnectionId, generate]);
 
@@ -476,6 +475,7 @@ export default function TaskIdeaDialog({
           open
           onClose={() => setPlanOpen(false)}
           onRun={runId => onCreated?.(runId)}
+          initialRunModel={modelValue}
           input={{
             goal: form.goal.trim(),
             entryKind: 'CODE',
@@ -486,12 +486,9 @@ export default function TaskIdeaDialog({
             constraints: splitLines(form.constraints),
             acceptanceCriteria: splitLines(form.acceptance),
             deliverable: form.deliverable.trim() || null,
-            modelConnectionId: parseModelValue(mode).modelConnectionId,
-            planningModelMode: parseModelValue(mode).modelConnectionId
-              ? 'USER'
-              : mode === 'deepseek'
-                ? 'DEEPSEEK'
-                : 'MOCK'
+            modelConnectionId: null,
+            planningModelMode: 'MOCK',
+            locale
           }}
         />
       )}

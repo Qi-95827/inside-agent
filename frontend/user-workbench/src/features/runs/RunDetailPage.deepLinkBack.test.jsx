@@ -1,12 +1,13 @@
 /**
- * N-04 异常深链浏览器后退真实集成回归（不 Mock `NodeInspector` 与 `NodeGlassboxDialog`）。
+ * N-04 异常深链浏览器后退真实集成回归（不 Mock `NodeInspector`、`NodeGlassboxDialog` 与 `ExecutionTimelinePanel`）。
  *
- * <p>锁死核心缺陷：在工程调试视角（检查器原本已打开并保持挂载）下，从执行时间轴通过深链
- * `?nodeId=...&glassbox=result` 打开宽屏玻璃盒弹窗后，点击浏览器后退移除 URL 参数时：
+ * <p>锁死核心缺陷：在工程调试视角（检查器原本已打开并保持挂载）下，用户在真实执行时间轴上
+ * 选定 Span、筛选泳道、缩放区间并滚动内层容器后，经深链 `?nodeId=...&glassbox=result` 打开宽屏玻璃盒弹窗，
+ * 点击浏览器后退移除 URL 参数时：
  * 1. 即使 `NodeInspector` 未卸载，真实 `<Dialog role="dialog">` 也必须立即关闭，绝不残留遮罩；
- * 2. 来源 `timeline` Tab、原选中节点与焦点必须完整恢复；
+ * 2. 来源 `timeline` Tab、选定 Span、泳道筛选、缩放区间、内层容器滚动位置与焦点必须完整恢复；
  * 3. 用户先手动关闭深链弹窗再点后退，同样恢复 `timeline`；
- * 4. 用户不经深链手动点「深度透视」打开弹窗不受影响；跨运行切换必关旧弹窗。
+ * 4. 用户不经深链手动点「深度透视」打开弹窗不受影响；跨运行切换必关旧弹窗并复位时间轴状态。
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -44,7 +45,7 @@ vi.mock('../../components/ToastProvider', () => ({
 vi.mock('../auth/AuthGate', () => ({
   useAuth: () => ({ user: { id: 'u-1', username: 'admin', role: 'ADMIN' } })
 }));
-// 只替身重型画布与甘特容器，保持 RunDetailPage、SplitPane、NodeInspector、NodeGlassboxDialog 全部真实挂载。
+// 只替身流程图画布与时间旅行子面板，保持 RunDetailPage、SplitPane、NodeInspector、NodeGlassboxDialog、ExecutionTimelinePanel 全部真实挂载。
 vi.mock('../workflows/RunFlowGraph', () => ({
   default: ({ onSelectNode }) => (
     <div data-testid="stub-flow">
@@ -54,12 +55,69 @@ vi.mock('../workflows/RunFlowGraph', () => ({
     </div>
   )
 }));
-vi.mock('../checkpoints/ExecutionTimelinePanel', () => ({
-  default: () => <div data-testid="real-timeline-view">timeline</div>
-}));
 vi.mock('../checkpoints/CheckpointTimeTravelPanel', () => ({
   default: () => <div data-testid="real-checkpoint-view">checkpoints</div>
 }));
+
+const BASE_MS = 1764147600000;
+
+function makeTimeline(runId) {
+  return {
+    schemaVersion: 1,
+    runId,
+    summary: {
+      totalNodes: 2,
+      modelCalls: 1,
+      toolCalls: 1,
+      inputTokens: 120,
+      outputTokens: 60,
+      elapsedMs: 5000
+    },
+    spans: [
+      {
+        id: `${runId}:node:analyze`,
+        kind: 'NODE',
+        nodeId: 'analyze',
+        nodeKey: 'analyze',
+        label: '分析授权文件',
+        status: 'COMPLETED',
+        startMs: BASE_MS,
+        endMs: BASE_MS + 2000
+      },
+      {
+        id: `${runId}:model:m1`,
+        kind: 'MODEL',
+        nodeId: 'analyze',
+        nodeKey: 'analyze',
+        label: 'deepseek-chat',
+        status: 'COMPLETED',
+        startMs: BASE_MS + 300,
+        endMs: BASE_MS + 1800
+      },
+      {
+        id: `${runId}:compaction:c1`,
+        kind: 'COMPACTION',
+        nodeId: null,
+        nodeKey: null,
+        label: '上下文压缩',
+        status: 'COMPLETED',
+        startMs: BASE_MS + 2400,
+        endMs: BASE_MS + 2400
+      },
+      {
+        id: `${runId}:checkpoint:cp1`,
+        kind: 'CHECKPOINT',
+        nodeId: null,
+        nodeKey: null,
+        label: '检查点快照',
+        status: 'COMPLETED',
+        startMs: BASE_MS + 4800,
+        endMs: BASE_MS + 5000
+      }
+    ],
+    limitations: []
+  };
+}
 
 function makeView(runId) {
   return {
@@ -140,7 +198,7 @@ function renderRealRunPage(initialPath = '/runs/r1') {
   );
 }
 
-describe('RunDetailPage + 真实 NodeInspector 深链后退闭环（N-04）', () => {
+describe('RunDetailPage + 真实 NodeInspector + 真实 ExecutionTimelinePanel 深链后退闭环（N-04 + M3）', () => {
   beforeEach(() => {
     setModuleLocale('zh-CN');
     window.localStorage.clear();
@@ -174,7 +232,7 @@ describe('RunDetailPage + 真实 NodeInspector 深链后退闭环（N-04）', ()
       nodeEvents: []
     });
     runsApiMock.eventsPage.mockResolvedValue({ events: [], nextCursor: 0 });
-    runsApiMock.timeline.mockResolvedValue({ spans: [], limitations: [] });
+    runsApiMock.timeline.mockImplementation(async runId => makeTimeline(runId));
     runsApiMock.checkpoints.mockResolvedValue({ checkpoints: [] });
     runsApiMock.delivery.mockResolvedValue({ files: [] });
   });
@@ -183,7 +241,7 @@ describe('RunDetailPage + 真实 NodeInspector 深链后退闭环（N-04）', ()
     vi.restoreAllMocks();
   });
 
-  it('工程调试视角下检查器持续挂载时，从时间轴跳入深链再后退，真实玻璃盒 Dialog 必须关闭并回到时间轴', async () => {
+  it('在真实时间轴选定 Span、筛选泳道、缩放并滚动内层容器→深链跳入→后退，关闭弹窗且完整还原时间轴原位与焦点', async () => {
     renderRealRunPage('/runs/r1');
     await screen.findByTestId('stub-flow');
 
@@ -193,26 +251,68 @@ describe('RunDetailPage + 真实 NodeInspector 深链后退闭环（N-04）', ()
       expect(screen.getByRole('button', { name: '深度透视' })).toBeInTheDocument()
     );
 
-    // 切到执行时间轴，并记住出发焦点。
+    // 切到真实执行时间轴。
     fireEvent.click(screen.getByRole('tab', { name: '执行时间轴' }));
-    await screen.findByTestId('real-timeline-view');
+    await screen.findByTestId('execution-timeline');
+
+    // 1. 缩放区间（放大一次）并记录缩放边界。
+    const frameBefore = screen.getByTestId('timeline-chart-frame');
+    const initialSpan =
+      Number(frameBefore.getAttribute('data-zoom-end')) -
+      Number(frameBefore.getAttribute('data-zoom-start'));
+    fireEvent.click(screen.getByTestId('timeline-zoom-in'));
+    const zoomedStart = screen.getByTestId('timeline-chart-frame').getAttribute('data-zoom-start');
+    const zoomedEnd = screen.getByTestId('timeline-chart-frame').getAttribute('data-zoom-end');
+    expect(Number(zoomedEnd) - Number(zoomedStart)).toBeLessThan(initialSpan);
+
+    // 2. 筛选到 COMPACTION 泳道并选中该 Span。
+    fireEvent.click(screen.getByTestId('timeline-lane-filter-COMPACTION'));
+    expect(screen.getByTestId('timeline-lane-filter-COMPACTION')).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    const compactionRow = screen.getByTestId('timeline-span-COMPACTION');
+    expect(compactionRow).toHaveAttribute('data-span-id', 'r1:compaction:c1');
+    fireEvent.click(compactionRow);
+    expect(screen.getByTestId('timeline-selected')).toHaveTextContent('r1:compaction:c1');
+
+    // 3. 滚动内层 overflow:auto 容器并记住出发焦点。
+    const scrollContainer = screen.getByTestId('timeline-scroll-container');
+    scrollContainer.scrollTop = 240;
+    fireEvent.scroll(scrollContainer);
 
     const trigger = screen.getByTestId('jump-review-result');
     trigger.focus();
     fireEvent.click(trigger);
 
-    // 真实 NodeGlassboxDialog 弹出。
+    // 真实 NodeGlassboxDialog 弹出，且时间轴因切去 flow 而卸载。
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
+    expect(screen.queryByTestId('execution-timeline')).toBeNull();
 
-    // 模拟浏览器后退：虽然 NodeInspector 仍为 analyze 持续挂载，真实 Dialog 必须立即关闭并回到时间轴。
+    // 4. 浏览器后退：关闭真实 Dialog，并把时间轴的 Span、泳道筛选、缩放区间、内层滚动与焦点全部原位恢复。
     fireEvent.click(screen.getByTestId('browser-back'));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    await screen.findByTestId('real-timeline-view');
+    await screen.findByTestId('execution-timeline');
+
+    expect(screen.getByTestId('timeline-selected')).toHaveTextContent('r1:compaction:c1');
+    expect(screen.getByTestId('timeline-lane-filter-COMPACTION')).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    expect(screen.getByTestId('timeline-chart-frame').getAttribute('data-zoom-start')).toBe(
+      zoomedStart
+    );
+    expect(screen.getByTestId('timeline-chart-frame').getAttribute('data-zoom-end')).toBe(
+      zoomedEnd
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('timeline-scroll-container').scrollTop).toBe(240)
+    );
     expect(screen.getByRole('button', { name: '深度透视' })).toBeInTheDocument();
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
-  it('先手动关闭深链弹窗再点后退仍恢复来源时间轴；手动打开透视窗口不受影响；切运行自动关闭弹窗', async () => {
+  it('手动关闭深链弹窗再后退仍恢复时间轴；手动深度透视不受影响；切运行关闭弹窗并复位时间轴状态', async () => {
     renderRealRunPage('/runs/r1');
     await screen.findByTestId('stub-flow');
 
@@ -227,9 +327,12 @@ describe('RunDetailPage + 真实 NodeInspector 深链后退闭环（N-04）', ()
     fireEvent.click(screen.getByRole('button', { name: /关闭透视窗口/ }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
-    // 2. 从时间轴进深链，手动点关闭按钮后再点浏览器后退：依然恢复来源时间轴。
+    // 2. 从时间轴选定 Span 进深链，先手动点关闭再后退：仍恢复时间轴与原选中 Span。
     fireEvent.click(screen.getByRole('tab', { name: '执行时间轴' }));
-    await screen.findByTestId('real-timeline-view');
+    await screen.findByTestId('execution-timeline');
+    fireEvent.click(screen.getByTestId('timeline-span-COMPACTION'));
+    expect(screen.getByTestId('timeline-selected')).toHaveTextContent('r1:compaction:c1');
+
     fireEvent.click(screen.getByTestId('jump-review-result'));
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
 
@@ -237,13 +340,18 @@ describe('RunDetailPage + 真实 NodeInspector 深链后退闭环（N-04）', ()
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     fireEvent.click(screen.getByTestId('browser-back'));
-    await screen.findByTestId('real-timeline-view');
+    await screen.findByTestId('execution-timeline');
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId('timeline-selected')).toHaveTextContent('r1:compaction:c1');
 
-    // 3. 深链弹窗打开期间直接切换到其他运行 r2：旧运行弹窗立即关闭。
+    // 3. 深链弹窗打开期间直接切换到其他运行 r2：旧弹窗立即关闭，切到 r2 时间轴时不再残留 r1 选中态。
     fireEvent.click(screen.getByTestId('jump-review-result'));
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
     fireEvent.click(screen.getByTestId('jump-other-run'));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    fireEvent.click(await screen.findByRole('tab', { name: '执行时间轴' }));
+    await screen.findByTestId('execution-timeline');
+    expect(screen.queryByTestId('timeline-selected')).toBeNull();
   });
 });

@@ -547,20 +547,36 @@ function SpanIndexRow({ span, selected, instant, palette, instantLabel, onActiva
  * <p>点击画布色块或键盘激活下方索引条，都会选中同一个 Span；只有带真实 `nodeId` 的 Span
  * 才会把节点交给上层打开玻璃盒。
  */
-export default function ExecutionTimelinePanel({ runId, onOpenNode }) {
+export default function ExecutionTimelinePanel({
+  runId,
+  onOpenNode,
+  savedState = null,
+  onStateChange = undefined
+}) {
   const { t, locale } = useI18n();
   const { resolvedMode } = useThemeMode();
-  const [selectedId, setSelectedId] = useState(null);
-  const [laneFilter, setLaneFilter] = useState(ALL_LANES);
-  const [zoom, setZoom] = useState(null);
+  const [selectedId, setSelectedId] = useState(() => savedState?.selectedId ?? null);
+  const [laneFilter, setLaneFilter] = useState(() => savedState?.laneFilter ?? ALL_LANES);
+  const [zoom, setZoom] = useState(() => savedState?.zoom ?? null);
   const indexListRef = useRef(null);
+  const previousRunIdRef = useRef(runId);
+  const onStateChangeRef = useRef(onStateChange);
+  onStateChangeRef.current = onStateChange;
 
-  // 切换运行时重置选中、泳道筛选与缩放区间，避免上一运行的视口或筛选串到新运行。
+  // 仅在真正切换到其他运行时重置选中、泳道筛选与缩放区间；同一运行卸载重挂时保留 savedState。
   useEffect(() => {
-    setSelectedId(null);
-    setLaneFilter(ALL_LANES);
-    setZoom(null);
+    if (previousRunIdRef.current === runId) return;
+    previousRunIdRef.current = runId;
+    setSelectedId(savedState?.selectedId ?? null);
+    setLaneFilter(savedState?.laneFilter ?? ALL_LANES);
+    setZoom(savedState?.zoom ?? null);
+    // 仅响应 runId 切换；savedState 只作新运行的初始快照。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId]);
+
+  useEffect(() => {
+    onStateChangeRef.current?.({ selectedId, laneFilter, zoom });
+  }, [selectedId, laneFilter, zoom]);
 
   const timeline = useQuery({
     queryKey: ['run-timeline', runId],

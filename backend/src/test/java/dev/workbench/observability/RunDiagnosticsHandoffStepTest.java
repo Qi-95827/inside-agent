@@ -24,6 +24,14 @@ class RunDiagnosticsHandoffStepTest {
       List<NodeRow> nodes,
       List<HandoffRow> legacy,
       List<WorkflowHandoffRow> workflow) {
+    return diagnose(nodes, 0L, legacy, workflow);
+  }
+
+  private static RunDiagnostics diagnose(
+      List<NodeRow> nodes,
+      long dependencyEdges,
+      List<HandoffRow> legacy,
+      List<WorkflowHandoffRow> workflow) {
     var repository = mock(MonitoringDashboardRepository.class);
     when(repository.findRun("run-1"))
         .thenReturn(
@@ -40,6 +48,7 @@ class RunDiagnosticsHandoffStepTest {
                 "mock",
                 null));
     when(repository.nodes(List.of("run-1"))).thenReturn(nodes);
+    when(repository.dependencyEdgeCount("run-1")).thenReturn(dependencyEdges);
     when(repository.modelCalls(List.of("run-1"))).thenReturn(List.of());
     when(repository.toolCalls(List.of("run-1"))).thenReturn(List.of());
     when(repository.gatewayTraces(List.of("run-1"))).thenReturn(List.of());
@@ -66,11 +75,28 @@ class RunDiagnosticsHandoffStepTest {
   }
 
   @Test
-  void multipleNodesWithoutHandoffsExplainEdgesExistButNothingHappened() {
-    var step = step4(diagnose(List.of(node("a", "agent-a"), node("b", "agent-b")), List.of(), List.of()));
+  void multipleNodesWithDependenciesAndNoHandoffsRecommendCheck() {
+    var step =
+        step4(
+            diagnose(
+                List.of(node("a", "agent-a"), node("b", "agent-b")), 1L, List.of(), List.of()));
 
     assertEquals(RunDiagnostics.CHECK_RECOMMENDED, step.status());
-    assertTrue(step.finding().contains("依赖边"), step.finding());
+    assertTrue(step.finding().contains("1 条依赖边"), step.finding());
+    assertTrue(step.finding().contains("尚无任何交接记录"), step.finding());
+  }
+
+  @Test
+  void multipleIndependentNodesWithoutDependenciesDoNotClaimDeclaredEdges() {
+    var step =
+        step4(
+            diagnose(
+                List.of(node("a", "agent-a"), node("b", "agent-b")), 0L, List.of(), List.of()));
+
+    assertEquals(RunDiagnostics.LOOKS_OK, step.status());
+    assertTrue(step.finding().contains("独立节点"), step.finding());
+    assertTrue(step.finding().contains("未声明节点间依赖边"), step.finding());
+    assertFalse(step.finding().contains("并声明了"), step.finding());
   }
 
   @Test
