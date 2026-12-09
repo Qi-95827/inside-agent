@@ -32,20 +32,18 @@ import { useI18n } from '../../i18n/I18nProvider';
 
 const roleLabels = { ANALYZE: '分析', IMPLEMENT: '开发', REVIEW: '审查' };
 
-/** 规划模型选择值 → 显式后端模式；免密钥的「mock」永远只走本地规则。 */
+/** 规划模型选择值 → 显式后端模式；未选连接时只走 0 外呼本地规则。 */
 function planSelection(value) {
-  if (value === 'deepseek') return { planningModelMode: 'DEEPSEEK', modelConnectionId: null };
   const selection = parseModelValue(value);
   return selection.modelConnectionId
     ? { planningModelMode: 'USER', modelConnectionId: selection.modelConnectionId }
-    : { planningModelMode: 'MOCK', modelConnectionId: null };
+    : { planningModelMode: 'LOCAL', modelConnectionId: null };
 }
 
-/** 规范化父表单传入的执行模型选择，确保候选确认时完整保留用户的执行模型偏好。 */
+/** 规范化父表单传入的执行模型选择；没有连接时保持空，交由确认前校验拦截。 */
 function normalizeRunModel(value) {
-  if (value === 'deepseek') return 'deepseek';
   const selection = parseModelValue(value);
-  return selection.modelConnectionId ? `user:${selection.modelConnectionId}` : 'mock';
+  return selection.modelConnectionId ? `user:${selection.modelConnectionId}` : '';
 }
 
 function requestId() {
@@ -168,10 +166,11 @@ function NodeDetail({ node, binding }) {
 export default function PlanCandidateDialog({
   open,
   input,
-  initialRunModel = 'mock',
+  initialRunModel = '',
   onClose,
   onRun,
-  maxCostMicros
+  maxCostMicros,
+  maxReportedTokens
 }) {
   const { t } = useI18n();
   const plan = usePlanCandidate(open);
@@ -182,8 +181,9 @@ export default function PlanCandidateDialog({
   const [candidateIds, setCandidateIds] = useState(input.candidateAgentIds || []);
   const [runModel, setRunModel] = useState(() => normalizeRunModel(initialRunModel));
   // 首次打开候选弹窗始终默认本地规则规划（零外呼），只有用户在弹窗内显式选择付费规划并重新生成才会外呼。
-  const [planModel, setPlanModel] = useState('mock');
+  const [planModel, setPlanModel] = useState('LOCAL');
   const [maxCost, setMaxCost] = useState(maxCostMicros ?? null);
+  const [tokenLimit, setTokenLimit] = useState(maxReportedTokens ?? null);
   const [error, setError] = useState('');
   const draftKey = useRef(requestId());
   const inputRef = useRef(input);
@@ -192,12 +192,11 @@ export default function PlanCandidateDialog({
   initialRunModelRef.current = initialRunModel;
   const maxCostMicrosRef = useRef(maxCostMicros);
   maxCostMicrosRef.current = maxCostMicros;
+  const maxReportedTokensRef = useRef(maxReportedTokens);
+  maxReportedTokensRef.current = maxReportedTokens;
   const agents = useQuery({ queryKey: ['my-agents'], queryFn: agentsApi.myAgents, enabled: open });
   const connections = useModelConnections(open);
   const connectionList = connections.data?.connections ?? [];
-  const legacyDeepSeek = (connections.data?.builtIns ?? []).some(
-    item => item.id === 'legacy-deepseek'
-  );
 
   /** 依据当前选择构造请求载荷；规划模式与连接一起显式发送，绝不留给服务端猜默认。 */
   const buildInput = state => {
@@ -234,7 +233,7 @@ export default function PlanCandidateDialog({
       mode: inputRef.current.agentMode || 'BUILTIN',
       manualId: inputRef.current.manualAgentId || null,
       candidateIds: inputRef.current.candidateAgentIds || [],
-      planModel: 'mock',
+      planModel: 'LOCAL',
       runModel: normalizeRunModel(initialRunModelRef.current)
     };
     setSelected(null);
@@ -245,9 +244,11 @@ export default function PlanCandidateDialog({
     setPlanModel(fresh.planModel);
     setRunModel(fresh.runModel);
     setMaxCost(maxCostMicrosRef.current ?? null);
+    setTokenLimit(maxReportedTokensRef.current ?? null);
     setError('');
     plan.reset();
     draftKey.current = requestId();
+    // 打开即生成的是「本地规则草案」（0 外呼、0 任务创建）；任何付费模型规划都必须由用户显式点击触发。
     generate(null, fresh);
     // 无论常驻弹窗关闭（open: true → false）还是条件挂载直接卸载，cleanup 均同步作废本次会话。
     return () => {
@@ -289,14 +290,15 @@ export default function PlanCandidateDialog({
     setError('');
     try {
       const selection = parseModelValue(runModel);
+      if (!selection.modelConnectionId) throw new Error(t('composer.connectionRequired'));
       const created = await plan.createRun({
         expectedCandidateSha256: current.candidateSha256,
         expectedInputSha256: current.inputSha256,
         expectedInputVersion: current.inputVersion,
         modelMode: selection.modelMode,
         modelConnectionId: selection.modelConnectionId,
-        maxCostMicros:
-          selection.modelConnectionId || maxCost == null || maxCost === '' ? null : Number(maxCost)
+        maxCostMicros: maxCost == null || maxCost === '' ? null : Number(maxCost),
+        maxReportedTokens: tokenLimit == null || tokenLimit === '' ? null : Number(tokenLimit)
       });
       // 若确认在途期间弹窗已关闭、重开或切换到其他候选，丢弃前端关闭/跳转副作用（服务端已创建的运行不受影响）。
       if (!plan.isCurrentSession(epoch, targetCandidateId)) return;
@@ -348,9 +350,8 @@ export default function PlanCandidateDialog({
               onChange={event => setPlanModel(event.target.value)}
               sx={{ minWidth: 210 }}
             >
-              <ListSubheader>{t('idea.builtInNoKey')}</ListSubheader>
-              <MenuItem value="mock">{t('plan.localRules')}</MenuItem>
-              {legacyDeepSeek && <MenuItem value="deepseek">{t('plan.hostDeepSeek')}</MenuItem>}
+              <ListSubheader>{t('plan.localRules')}</ListSubheader>
+              <MenuItem value="LOCAL">{t('plan.localRules')}</MenuItem>
               <ListSubheader>{t('composer.myModels')}</ListSubheader>
               {connectionList.map(connection => (
                 <MenuItem key={connection.id} value={`user:${connection.id}`}>
@@ -600,19 +601,19 @@ export default function PlanCandidateDialog({
                       onChange={event => setRunModel(event.target.value)}
                       sx={{ minWidth: 230 }}
                     >
-                      <ListSubheader>{t('idea.builtInModels')}</ListSubheader>
-                      <MenuItem value="mock">{t('composer.mockModel')}</MenuItem>
-                      {legacyDeepSeek && (
-                        <MenuItem value="deepseek">{t('idea.deepseekFile')}</MenuItem>
-                      )}
                       <ListSubheader>{t('composer.myModels')}</ListSubheader>
+                      {connectionList.length === 0 && (
+                        <MenuItem value="" disabled>
+                          {t('composer.noConnection')}
+                        </MenuItem>
+                      )}
                       {connectionList.map(connection => (
                         <MenuItem key={connection.id} value={`user:${connection.id}`}>
                           {connection.displayName} · {connection.modelName}
                         </MenuItem>
                       ))}
                     </TextField>
-                    {!parseModelValue(runModel).modelConnectionId && (
+                    {parseModelValue(runModel).modelConnectionId && (
                       <TextField
                         size="small"
                         type="number"
@@ -625,6 +626,19 @@ export default function PlanCandidateDialog({
                         sx={{ minWidth: 210 }}
                       />
                     )}
+                    {/* Token 硬停上限与费用预算相互独立：BYOK 无参考单价时也能单独启用。 */}
+                    <TextField
+                      size="small"
+                      type="number"
+                      label={t('advanced.limit.tokenLimit')}
+                      value={tokenLimit ?? ''}
+                      onChange={event =>
+                        setTokenLimit(event.target.value === '' ? null : Number(event.target.value))
+                      }
+                      slotProps={{ htmlInput: { min: 1, max: 1000000 } }}
+                      sx={{ minWidth: 190 }}
+                      data-testid="plan-token-limit"
+                    />
 
                     <Button
                       variant="contained"
@@ -636,8 +650,7 @@ export default function PlanCandidateDialog({
                     </Button>
                   </Stack>
                   <Typography variant="caption" color="text.secondary">
-                    固定模型节点使用发布时保存的模型；自带 Key
-                    模型使用你自己的额度，平台费用硬预算不适用。
+                    {t('plan.byokBudgetHint')}
                   </Typography>
                 </Stack>
               </Alert>

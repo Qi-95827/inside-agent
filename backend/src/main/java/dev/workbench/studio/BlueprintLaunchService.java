@@ -60,7 +60,9 @@ public class BlueprintLaunchService {
   /** 启动事务边界：物化、幂等记录与派发注册必须在同一事务内。 */
   private final org.springframework.transaction.support.TransactionTemplate transactions;
   private final ObjectMapper json;
+  private final dev.workbench.modelconnection.ModelPolicyService modelPolicies;
 
+  /** 兼容不注入统一策略的旧单元测试装配；生产装配使用带策略的十七参构造器。 */
   public BlueprintLaunchService(
       BlueprintService blueprints,
       StudioStore store,
@@ -77,6 +79,43 @@ public class BlueprintLaunchService {
       dev.workbench.store.GlassboxTraceStore traces,
       org.springframework.transaction.support.TransactionTemplate transactions,
       ObjectMapper json) {
+    this(
+        blueprints,
+        store,
+        scopes,
+        workspaces,
+        authorizations,
+        definitions,
+        launcher,
+        records,
+        connections,
+        privateAgents,
+        costs,
+        plans,
+        traces,
+        transactions,
+        json,
+        null);
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public BlueprintLaunchService(
+      BlueprintService blueprints,
+      StudioStore store,
+      ExecutionScopeResolver scopes,
+      WorkspaceService workspaces,
+      WorkspaceAuthorizationService authorizations,
+      AgentDefinitionCatalog definitions,
+      BlueprintRunLauncher launcher,
+      dev.workbench.store.RunRecordReadPort records,
+      dev.workbench.modelconnection.ModelConnectionService connections,
+      dev.workbench.privateagent.PrivateAgentCatalog privateAgents,
+      dev.workbench.task.CostService costs,
+      dev.workbench.planning.PlanService plans,
+      dev.workbench.store.GlassboxTraceStore traces,
+      org.springframework.transaction.support.TransactionTemplate transactions,
+      ObjectMapper json,
+      dev.workbench.modelconnection.ModelPolicyService modelPolicies) {
     this.blueprints = blueprints;
     this.store = store;
     this.scopes = scopes;
@@ -92,6 +131,7 @@ public class BlueprintLaunchService {
     this.traces = traces;
     this.transactions = transactions;
     this.json = json;
+    this.modelPolicies = modelPolicies;
   }
 
   /**
@@ -416,13 +456,23 @@ public class BlueprintLaunchService {
    * 定价只对 BYOK 组合冻结（mock/宿主 deepseek 不产生计费预留）。
    */
   private Resolved resolveModelsAndBudgets(Draft snapshot, LaunchRequest request) {
-    String taskMode =
-        request.modelMode() == null || request.modelMode().isBlank()
-            ? "mock"
-            : request.modelMode().strip().toLowerCase(Locale.ROOT);
+    // 生产默认关闭 MOCK 与宿主机旧密钥：任务级模式也必须先经过统一策略，避免只校验节点覆写。
+    boolean legacyFallback = modelPolicies == null || modelPolicies.legacyFallbackAllowed();
+    String taskMode;
+    if (request.modelMode() == null || request.modelMode().isBlank()) {
+      if (!legacyFallback)
+        throw new dev.workbench.framework.api.CodedClientException(
+            dev.workbench.modelconnection.ModelPolicyService.MODEL_CONNECTION_REQUIRED,
+            "启动蓝图为运行必须显式选择模型模式与已启用的自有模型连接（BYOK/Ollama）。");
+      taskMode = "mock";
+    } else {
+      taskMode = request.modelMode().strip().toLowerCase(Locale.ROOT);
+    }
     var overrides = new LinkedHashMap<String, CandidateRunPlan.ModelOverride>();
     var budgets = new LinkedHashMap<String, CandidateRunPlan.NodeBudget>();
-    var kinds = new LinkedHashSet<dev.workbench.domain.ModelKind>();
+    var priceRequests =
+        new java.util.ArrayList<dev.workbench.planning.CandidateBudgetValidator.PriceRequest>();
+    var priceKeys = new LinkedHashSet<String>();
     for (var node : snapshot.nodes()) {
       var privateVersion = privateVersion(node);
       Integer defaultModelCalls = null;
@@ -466,22 +516,47 @@ public class BlueprintLaunchService {
       }
       if (mode == dev.workbench.domain.ModelMode.USER) {
         requireOwnedConnection(node.label(), connectionId);
+        addPriceRequest(
+            priceRequests,
+            priceKeys,
+            dev.workbench.domain.ModelKind.USER_CONNECTION,
+            connectionId);
       } else {
         connectionId = null;
+        if (mode == dev.workbench.domain.ModelMode.MOCK && modelPolicies != null)
+          modelPolicies.requireMockAllowed("蓝图节点「" + node.label() + "」");
+        if (mode == dev.workbench.domain.ModelMode.DEEPSEEK && modelPolicies != null)
+          modelPolicies.requireHostLegacyAllowed("蓝图节点「" + node.label() + "」");
+        addPriceRequest(
+            priceRequests, priceKeys, dev.workbench.domain.ModelKind.forMode(mode), null);
       }
       if (mode == dev.workbench.domain.ModelMode.DEEPSEEK) connections.requireLegacyKeyAccess();
       overrides.put(
           node.key(), new CandidateRunPlan.ModelOverride(mode.code(), connectionId));
-      kinds.add(dev.workbench.domain.ModelKind.forMode(mode));
     }
+    // 费用硬预算只在用户显式填写时冻结：未填时允许无参考单价的 Ollama/BYOK 正常启动，
+    // 不再强加平台默认预算，也不再因缺参考单价把纯本地蓝图挡在门外。
     var pricing =
-        kinds.contains(dev.workbench.domain.ModelKind.USER_CONNECTION)
-            ? costs.requireBudgetPricing(kinds, DEFAULT_MAX_COST_MICROS)
-            : null;
+        request.maxCostMicros() == null
+            ? null
+            : costs.requireBudgetPricingFor(priceRequests, request.maxCostMicros());
     return new Resolved(Map.copyOf(overrides), Map.copyOf(budgets), pricing);
   }
 
-  private static final long DEFAULT_MAX_COST_MICROS = 1_000_000L;
+  /** 同一连接/模型只冻结一次；不同 BYOK 连接各自生成复合键。 */
+  private static void addPriceRequest(
+      java.util.List<dev.workbench.planning.CandidateBudgetValidator.PriceRequest> requests,
+      java.util.Set<String> keys,
+      dev.workbench.domain.ModelKind kind,
+      String connectionId) {
+    String key =
+        kind == dev.workbench.domain.ModelKind.USER_CONNECTION
+            ? "user:" + connectionId
+            : kind.code();
+    if (keys.add(key))
+      requests.add(
+          new dev.workbench.planning.CandidateBudgetValidator.PriceRequest(kind, connectionId));
+  }
 
   private void requireOwnedConnection(String nodeLabel, String connectionId) {
     if (connectionId == null || connectionId.isBlank())
@@ -559,11 +634,17 @@ public class BlueprintLaunchService {
       String workspaceId,
       boolean writeScope,
       List<String> effectiveFiles) {
+    boolean legacyFallback = modelPolicies == null || modelPolicies.legacyFallbackAllowed();
+    String requested = request.modelMode();
+    if (requested == null || requested.isBlank()) {
+      if (!legacyFallback)
+        throw new dev.workbench.framework.api.CodedClientException(
+            dev.workbench.modelconnection.ModelPolicyService.MODEL_CONNECTION_REQUIRED,
+            "启动蓝图为运行必须显式选择模型模式与已启用的自有模型连接（BYOK/Ollama）。");
+    }
     ModelMode mode =
         ModelMode.fromCode(
-            request.modelMode() == null || request.modelMode().isBlank()
-                ? "mock"
-                : request.modelMode().strip());
+            requested == null || requested.isBlank() ? "mock" : requested.strip());
     String goal =
         request.goal() == null || request.goal().isBlank()
             ? snapshot.description() == null ? snapshot.name() : snapshot.description()
@@ -572,6 +653,20 @@ public class BlueprintLaunchService {
         request.modelConnectionId() == null || request.modelConnectionId().isBlank()
             ? null
             : request.modelConnectionId();
+    if (mode == ModelMode.USER) {
+      if (connectionId == null && !legacyFallback)
+        throw new dev.workbench.framework.api.CodedClientException(
+            dev.workbench.modelconnection.ModelPolicyService.MODEL_CONNECTION_REQUIRED,
+            "BYOK 蓝图运行必须显式提供 modelConnectionId。");
+      if (connectionId != null) connections.requireEnabledOwned(connectionId);
+    } else {
+      connectionId = null;
+      if (modelPolicies != null && mode == ModelMode.MOCK)
+        modelPolicies.requireMockAllowed("蓝图启动");
+      if (modelPolicies != null && mode == ModelMode.DEEPSEEK)
+        modelPolicies.requireHostLegacyAllowed("蓝图启动");
+      if (mode == ModelMode.DEEPSEEK) connections.requireLegacyKeyAccess();
+    }
     List<String> fileScopes =
         effectiveFiles.isEmpty() ? List.of() : List.copyOf(effectiveFiles);
     return new TaskDefinition(
@@ -613,6 +708,9 @@ public class BlueprintLaunchService {
     canonical.put("modelConnectionId", request.modelConnectionId());
     canonical.put("constraints", request.constraints());
     canonical.put("acceptanceCriteria", request.acceptanceCriteria());
+    // 升级前旧摘要没有该键：只有显式填写预算时才参与摘要，保证无预算请求仍命中历史幂等记录。
+    if (request.maxCostMicros() != null)
+      canonical.put("maxCostMicros", request.maxCostMicros());
     return dev.workbench.framework.tool.CanonicalJson.digest(json, canonical);
   }
 

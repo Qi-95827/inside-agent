@@ -16,7 +16,13 @@ vi.mock('../../api/evalLab', () => ({
 }));
 
 vi.mock('../../hooks/useModelConnections', () => ({
-  useModelConnections: () => ({ data: { connections: [] } })
+  useModelConnections: () => ({
+    data: {
+      connections: [
+        { id: 'c1', displayName: '我的连接', modelName: 'deepseek-chat', enabled: true }
+      ]
+    }
+  })
 }));
 
 vi.mock('../../hooks/useEvalLab', () => ({
@@ -55,19 +61,24 @@ describe('评测发起弹窗', () => {
     startMock.mockResolvedValue({ id: 'run-1' });
   });
 
-  it('默认选中全部六类并以冻结开关启动模拟评测', async () => {
+  it('默认选中全部六类并以 BYOK 连接与冻结开关启动评测', async () => {
     renderDialog();
     expect(screen.getByText('新建评测实验')).toBeInTheDocument();
     expect(screen.getByText(/代码 \/ Coding/)).toBeInTheDocument();
     expect(screen.getByText(/安全 \/ Safety/)).toBeInTheDocument();
 
+    await userEvent.click(screen.getByLabelText('被测模型模式'));
+    await userEvent.click(await screen.findByRole('option', { name: 'BYOK' }));
+    await userEvent.click(screen.getByLabelText('BYOK 模型连接'));
+    await userEvent.click(await screen.findByRole('option', { name: /我的连接/ }));
     await userEvent.click(screen.getByRole('button', { name: '开始评测' }));
 
     await waitFor(() => expect(startMock).toHaveBeenCalledTimes(1));
     const payload = startMock.mock.calls[0][0];
     expect(payload.sourceKind).toBe('MINI');
     expect(payload.categories).toHaveLength(6);
-    expect(payload.modelMode).toBe('mock');
+    expect(payload.modelMode).toBe('user');
+    expect(payload.modelConnectionId).toBe('c1');
     expect(payload.enableCompaction).toBe(true);
     expect(payload.enableMcp).toBe(false);
     expect(payload.repeatK).toBe(1);

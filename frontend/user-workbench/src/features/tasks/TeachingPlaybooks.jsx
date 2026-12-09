@@ -1,97 +1,31 @@
-import { useState } from 'react';
 import { Box, Button, Chip, Stack, Typography } from '@mui/material';
-import SchoolOutlined from '@mui/icons-material/SchoolOutlined';
-import PlayArrowRounded from '@mui/icons-material/PlayArrowRounded';
+import ChevronRightRounded from '@mui/icons-material/ChevronRightRounded';
+import { FlaskConical } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
-import { tasksApi } from '../../api/tasks';
-import { useToast } from '../../components/ToastProvider';
-import { googleTokens } from '../../theme/googleTheme';
+import { samplesApi } from '../../api/samples';
 import { useI18n } from '../../i18n/I18nProvider';
 
-function playbooks(t) {
-  return [
-    {
-      id: 'double-analysis',
-      title: t('playbooks.doubleAnalysis.title'),
-      tag: t('playbooks.doubleAnalysis.tag'),
-      description: t('playbooks.doubleAnalysis.description'),
-      payload: {
-        goal: t('playbooks.doubleAnalysis.goal'),
-        scenario: 'normal',
-        modelMode: 'mock',
-        entryKind: 'GENERAL',
-        workflowTemplate: 'dual-analysis',
-        reviewPlan: false,
-        constraints: [
-          t('playbooks.doubleAnalysis.constraint1'),
-          t('playbooks.doubleAnalysis.constraint2')
-        ],
-        acceptanceCriteria: [t('playbooks.doubleAnalysis.acceptance1')]
-      }
-    },
-    {
-      id: 'breakpoint-review',
-      title: t('playbooks.breakpoint.title'),
-      tag: t('playbooks.breakpoint.tag'),
-      description: t('playbooks.breakpoint.description'),
-      payload: {
-        goal: t('playbooks.breakpoint.goal'),
-        scenario: 'normal',
-        modelMode: 'mock',
-        entryKind: 'DESIGN',
-        workflowTemplate: 'dual-analysis',
-        reviewPlan: true,
-        constraints: [t('playbooks.breakpoint.constraint1')]
-      }
-    },
-    {
-      id: 'gateway-guard',
-      title: t('playbooks.gateway.title'),
-      tag: t('playbooks.gateway.tag'),
-      description: t('playbooks.gateway.description'),
-      payload: {
-        goal: t('playbooks.gateway.goal'),
-        scenario: 'normal',
-        modelMode: 'mock',
-        entryKind: 'GENERAL',
-        maxRounds: 4,
-        maxTools: 2,
-        maxIdenticalTools: 1,
-        reviewPlan: false
-      }
-    }
-  ];
-}
-
-/** 首页免 API Key 教学演示剧本：让开源学习者 1 分钟内一键体验玻璃盒多 Agent 协作。 */
+/**
+ * 首页冷态起步区：2 张真实只读标本 + 1 张 0-Key 架构解剖卡。
+ *
+ * <p>全部来自 `GET /api/samples` 的服务端录制件；这里不创建任务、不选择模型、不产生任何外呼。
+ * 卡片只消费主题令牌，玻璃质感来自 `.ia-glass` 类。
+ */
 export default function TeachingPlaybooks() {
   const navigate = useNavigate();
-  const toast = useToast();
-  const queryClient = useQueryClient();
-  const { t, locale } = useI18n();
-  const [busyId, setBusyId] = useState(null);
-  const items = playbooks(t);
-
-  const launch = async playbook => {
-    setBusyId(playbook.id);
-    try {
-      const created = await tasksApi.create({ ...playbook.payload, locale });
-      queryClient.invalidateQueries({ queryKey: ['tasks'] });
-      toast.success(t('playbooks.started', { title: playbook.title }));
-      navigate(`/runs/${created.runId}`);
-    } catch (error) {
-      toast.error(error.message || t('playbooks.failed'));
-    } finally {
-      setBusyId(null);
-    }
-  };
+  const { t } = useI18n();
+  const samples = useQuery({ queryKey: ['samples'], queryFn: samplesApi.list, staleTime: 60_000 });
+  const items = samples.data ?? [];
 
   return (
     <Box sx={{ mt: 4 }}>
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1.25 }}>
-        <SchoolOutlined sx={{ fontSize: 19, color: googleTokens.primary }} />
-        <Typography sx={{ fontSize: 15, fontWeight: 500 }}>{t('playbooks.title')}</Typography>
+        <FlaskConical size={18} color="var(--ia-accent-main)" aria-hidden />
+        <Typography sx={{ fontSize: 15, fontWeight: 500 }}>{t('samples.title')}</Typography>
+        <Typography variant="caption" color="text.secondary" sx={{ minWidth: 0 }} noWrap>
+          {t('samples.description')}
+        </Typography>
       </Stack>
       <Box
         sx={{
@@ -102,15 +36,10 @@ export default function TeachingPlaybooks() {
       >
         {items.map(item => (
           <Stack
-            key={item.id}
+            key={item.sampleId}
+            className="ia-glass"
             spacing={1}
-            sx={{
-              p: 2,
-              borderRadius: 4,
-              bgcolor: 'var(--wb-surface)',
-              border: `1px solid ${googleTokens.outline}`,
-              justifyContent: 'space-between'
-            }}
+            sx={{ p: 2, borderRadius: 4, justifyContent: 'space-between' }}
           >
             <Box>
               <Stack
@@ -118,29 +47,88 @@ export default function TeachingPlaybooks() {
                 spacing={0.75}
                 sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 0.75 }}
               >
-                <Typography sx={{ fontSize: 14, fontWeight: 600 }}>{item.title}</Typography>
+                <Typography sx={{ fontSize: 14, fontWeight: 600 }}>
+                  {item.title || item.sampleId}
+                </Typography>
                 <Chip
                   size="small"
-                  label={item.tag}
-                  sx={{ bgcolor: googleTokens.infoBg, color: googleTokens.infoFg, fontSize: 11 }}
+                  label={
+                    item.kind === 'PATH_WHITELIST_BLOCKED'
+                      ? t('samples.blockedTag')
+                      : t('samples.completedTag')
+                  }
+                  sx={{
+                    bgcolor: 'var(--ia-accent-soft)',
+                    color: 'var(--ia-accent-main)',
+                    fontSize: 11
+                  }}
                 />
               </Stack>
               <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.55 }}>
-                {item.description}
+                {item.summary}
+              </Typography>
+              <Typography
+                variant="caption"
+                sx={{ display: 'block', mt: 0.75, color: 'var(--ia-text-disabled)' }}
+              >
+                {t('samples.readOnly')}
+                {item.provenance?.recordedAt
+                  ? ` · ${t('samples.recordedAt', { time: item.provenance.recordedAt })}`
+                  : ''}
               </Typography>
             </Box>
             <Button
               size="small"
               variant="outlined"
-              startIcon={<PlayArrowRounded />}
-              disabled={busyId !== null}
-              onClick={() => launch(item)}
+              endIcon={<ChevronRightRounded />}
+              onClick={() => navigate(`/runs/${item.sampleId}`)}
               sx={{ alignSelf: 'flex-start' }}
             >
-              {busyId === item.id ? t('playbooks.starting') : t('playbooks.run')}
+              {t('home.openSample')}
             </Button>
           </Stack>
         ))}
+
+        {items.length === 0 && !samples.isLoading && (
+          <Typography variant="body2" color="text.secondary">
+            {samples.isError ? t('samples.loadFailed') : ''}
+          </Typography>
+        )}
+
+        <Stack
+          className="ia-glass"
+          spacing={1}
+          sx={{ p: 2, borderRadius: 4, justifyContent: 'space-between' }}
+        >
+          <Box>
+            <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', mb: 0.75 }}>
+              <Typography sx={{ fontSize: 14, fontWeight: 600 }}>
+                {t('samples.architectureCard')}
+              </Typography>
+              <Chip
+                size="small"
+                label="0-Key"
+                sx={{
+                  bgcolor: 'var(--ia-accent-soft)',
+                  color: 'var(--ia-accent-main)',
+                  fontSize: 11
+                }}
+              />
+            </Stack>
+            <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.55 }}>
+              {t('samples.architectureCardDescription')}
+            </Typography>
+          </Box>
+          <Button
+            size="small"
+            variant="outlined"
+            endIcon={<ChevronRightRounded />}
+            onClick={() => navigate('/architecture')}
+            sx={{ alignSelf: 'flex-start', borderColor: 'var(--ia-accent-main)' }}
+          >
+            {t('samples.architectureCard')}
+          </Button>
+        </Stack>
       </Box>
     </Box>
   );

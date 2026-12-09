@@ -227,6 +227,8 @@ class BlueprintLaunchIntegrationTest {
     int tasksBefore = runs.tasks().size();
     int runsBefore =
         jdbc.queryForObject("SELECT COUNT(*) FROM runs", Integer.class);
+    // 先等本上下文里既有的异步运行收敛，避免把其他用例的在途派发尝试误算进本次拒绝。
+    awaitNoActiveRuns();
     int attemptsBefore =
         jdbc.queryForObject("SELECT COUNT(*) FROM workflow_attempts", Integer.class);
 
@@ -244,8 +246,7 @@ class BlueprintLaunchIntegrationTest {
   }
 
   @Test
-  void byokPricingIsFrozenIntoRunCostLedger() {
-    String priceId = java.util.UUID.randomUUID().toString();
+  void byokPricingIsFrozenIntoRunCostLedger() {    String priceId = java.util.UUID.randomUUID().toString();
     jdbc.update(
         "INSERT INTO provider_price_versions(id, provider, model, version, currency,"
             + " input_micros_per_million, output_micros_per_million, input_token_upper_bound,"
@@ -265,6 +266,13 @@ class BlueprintLaunchIntegrationTest {
     org.mockito.Mockito.doReturn("conn-priced")
         .when(connectionService)
         .requireEnabledOwned("conn-priced");
+    // M1：BYOK 费用预算必须来自连接自身的参考单价，而不是历史 "user-connection" 全局价格。
+    org.mockito.Mockito.doReturn(
+            java.util.Optional.of(
+                new dev.workbench.modelconnection.ModelConnectionService.ReferencePrice(
+                    "conn-priced", 1.0, 2.0, "USD")))
+        .when(connectionService)
+        .referencePrice("conn-priced");
     var userNode =
         new Node(
             "analyze", "分析节点", "WORKER", "analyst", "builtin-analyst", null,
@@ -278,17 +286,23 @@ class BlueprintLaunchIntegrationTest {
                 List.of(userNode), List.of(), List.of()));
     String blueprintId =
         blueprints.publish(created.id(), new PublishRequest(created.draftSha256())).blueprintId();
-    var launched = launches.launch(blueprintId, 1, request("price-freeze-1", "目标"));
+    var launched =
+        launches.launch(
+            blueprintId,
+            1,
+            new LaunchRequest(
+                null, "目标", "mock", null, "price-freeze-1", List.of(), List.of(), 1_000_000L));
     var limit =
         jdbc.queryForMap(
             "SELECT max_cost_micros, price_version_id, model_price_versions_json"
                 + " FROM run_cost_limits WHERE run_id = ?",
             launched.runId());
     assertEquals(1_000_000L, ((Number) limit.get("MAX_COST_MICROS")).longValue());
-    assertEquals(priceId, limit.get("PRICE_VERSION_ID"), "必须冻结实际价格版本");
+    assertNotNull(limit.get("PRICE_VERSION_ID"), "必须冻结 BYOK 参考价格版本");
     assertTrue(
-        String.valueOf(limit.get("MODEL_PRICE_VERSIONS_JSON")).contains(priceId),
-        "逐模型价格版本必须写入账本");
+        String.valueOf(limit.get("MODEL_PRICE_VERSIONS_JSON"))
+            .contains("user_connection:conn-priced"),
+        "逐连接复合键必须写入账本：" + limit.get("MODEL_PRICE_VERSIONS_JSON"));
   }
 
   @Test
@@ -446,5 +460,24 @@ class BlueprintLaunchIntegrationTest {
         launched.runId());
     runService.resume(launched.runId());
     awaitStatus(launched.runId(), "FAILED");
+  }
+
+  /** 等待本上下文里所有既有异步运行收敛，保证拒绝用例的全局计数基线稳定。 */
+  private void awaitNoActiveRuns() {
+    long deadline = System.nanoTime() + java.time.Duration.ofSeconds(20).toNanos();
+    while (true) {
+      Integer active =
+          jdbc.queryForObject(
+              "SELECT COUNT(*) FROM runs WHERE status IN ('PENDING','RUNNING','PAUSED')",
+              Integer.class);
+      if (active == null || active == 0) return;
+      if (System.nanoTime() > deadline) throw new AssertionError("既有运行未在 20 秒内收敛");
+      try {
+        Thread.sleep(25);
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+        throw new AssertionError("等待既有运行收敛被中断");
+      }
+    }
   }
 }

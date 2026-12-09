@@ -82,7 +82,9 @@ public class TaskCreationService implements dev.workbench.planning.CandidateRunP
     if (route != null) entryRoutes.save(task.id().toString(), route);
     if (workspaceScope != null)
       workspaceAuthorization.save(task.id().toString(), task.workspaceId(), workspaceScope);
-    if (maxCostMicros != null) costs.bindLimit(runId.toString(), task.modelMode(), maxCostMicros);
+    if (maxCostMicros != null)
+      costs.bindLimit(
+          runId.toString(), task.modelMode(), task.modelConnectionId(), maxCostMicros);
   }
 
   /**

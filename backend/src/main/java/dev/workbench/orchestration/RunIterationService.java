@@ -80,7 +80,9 @@ public class RunIterationService {
   private final CostService costs;
   private final TransactionTemplate tx;
   private final WorkflowScheduler workflows;
+  private final dev.workbench.modelconnection.ModelPolicyService modelPolicies;
 
+  /** 兼容不注入统一策略的旧单元测试装配；生产装配使用带策略的十五参构造器。 */
   public RunIterationService(
       TaskRecordService tasks,
       RunRepository runRows,
@@ -96,6 +98,41 @@ public class RunIterationService {
       CostService costs,
       TransactionTemplate tx,
       WorkflowScheduler workflows) {
+    this(
+        tasks,
+        runRows,
+        taskRows,
+        plans,
+        planCopies,
+        workspaceAuthorization,
+        runCreation,
+        runs,
+        connections,
+        evidence,
+        iterations,
+        costs,
+        tx,
+        workflows,
+        null);
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public RunIterationService(
+      TaskRecordService tasks,
+      RunRepository runRows,
+      TaskRepository taskRows,
+      PlanService plans,
+      CandidatePlanCopyService planCopies,
+      WorkspaceAuthorizationService workspaceAuthorization,
+      RunCreationStore runCreation,
+      CandidateRunDispatcher runs,
+      ModelConnectionService connections,
+      RunEvidenceRecordService evidence,
+      RunIterationRecordService iterations,
+      CostService costs,
+      TransactionTemplate tx,
+      WorkflowScheduler workflows,
+      dev.workbench.modelconnection.ModelPolicyService modelPolicies) {
     this.tasks = tasks;
     this.runRows = runRows;
     this.taskRows = taskRows;
@@ -110,6 +147,7 @@ public class RunIterationService {
     this.costs = costs;
     this.tx = tx;
     this.workflows = workflows;
+    this.modelPolicies = modelPolicies;
   }
 
   public Iterated iterate(String sourceRunId, Request request) {
@@ -122,12 +160,16 @@ public class RunIterationService {
     TaskDefinition task = tasks.taskDefinition(taskId);
     String feedback = feedback(input.feedback());
     var snapshot = source.snapshot();
-    ModelMode mode = mode(task, input);
-    String connectionId = connection(mode, input.modelConnectionId());
+    // 源运行若属于同任务第 2+ 轮并覆盖过模型/连接，必须按该轮实际生效配置继续，而不是退回任务级旧值。
+    TaskDefinition effective = effectiveSource(sourceRunId, task);
+    ModelMode mode = mode(effective, input);
+    String connectionId = connection(effective, mode, input.modelConnectionId());
     String targetNodeKey = nodeKey(sourceRunId, input.targetNodeKey());
     // 先复验工作区授权与模型权限，再复制图：权限不满足时不必算一份跑不起来的计划。
     if (task.workspaceId() != null) verifyWorkspace(task);
     String previousSummary = previousSummary(source);
+    // 父运行有硬预算时在落库前冻结剩余额度与价格绑定：换连接缺价/跨币种直接拒绝，不静默丢账本。
+    var preparedLimit = costs.prepareInheritedLimit(sourceRunId, mode, connectionId);
 
     List<RunIterationRecordService.Note> history = iterations.notes(taskId);
     int roundIndex = history.size() + 2;
@@ -162,8 +204,8 @@ public class RunIterationService {
               previousSummary,
               java.time.Instant.now().toString());
           evidence.event(runId, EventType.RUN_ITERATION_STARTED, limited(message));
-          // 平台费用硬预算沿用源运行剩余额度；自带 Key 使用用户自己的额度，没有平台预算行。
-          costs.inheritLimit(sourceRunId, runId);
+          // 平台/ BYOK 费用硬预算沿用源运行剩余额度；无父账本时保持无硬预算。
+          preparedLimit.ifPresent(limit -> costs.applyPreparedLimit(runId, limit));
         });
     // 事务提交后才派发；派发失败不会留下已派发却没有计划或授权的运行。
     runs.dispatchConfirmed(runId);
@@ -254,28 +296,85 @@ public class RunIterationService {
   }
 
   private ModelMode mode(TaskDefinition task, Request request) {
-    if (request.modelMode() == null || request.modelMode().isBlank()) return task.modelMode();
-    return ModelMode.fromCode(request.modelMode().strip());
+    ModelMode mode =
+        request.modelMode() == null || request.modelMode().isBlank()
+            ? task.modelMode()
+            : ModelMode.fromCode(request.modelMode().strip());
+    // 历史 MOCK/DEEPSEEK 运行仍可完整回看，但生产策略下禁止据此继续假跑。
+    if (modelPolicies != null) modelPolicies.requireMode(mode, "运行迭代");
+    return mode;
   }
 
   /**
    * 模型覆盖的权限校验。
    *
    * <p>两种模式的特权完全不同：宿主机全局 DeepSeek 密钥是平台特权，只有 {@code DEEPSEEK} 才需要；自带 Key
-   * 走的是用户自己的额度与已启用连接，普通用户即可，不能误加平台特权校验。
+   * 走的是用户自己的额度与已启用连接，普通用户即可，不能误加平台特权校验。生产策略下不再静默回退默认连接。
    */
-  private String connection(ModelMode mode, String requested) {
+  private String connection(TaskDefinition task, ModelMode mode, String requested) {
     if (mode == ModelMode.DEEPSEEK) {
       connections.requireLegacyKeyAccess();
       return null;
     }
     if (mode != ModelMode.USER) return null;
-    return requested == null || requested.isBlank()
-        ? connections
-            .defaultConnectionId()
-            .orElseThrow(
-                () -> new IllegalArgumentException("请先在「设置 → 模型与 API Key」配置并启用模型连接。"))
-        : connections.requireEnabledOwned(requested);
+    if (requested != null && !requested.isBlank())
+      return connections.requireEnabledOwned(requested);
+    // 未显式覆写时沿用源运行实际生效的 BYOK 连接（含第 2+ 轮覆盖），并复验启用与归属。
+    String sourceConnection =
+        task != null && task.modelMode() == ModelMode.USER ? task.modelConnectionId() : null;
+    if (sourceConnection != null && !sourceConnection.isBlank())
+      return connections.requireEnabledOwned(sourceConnection);
+    boolean legacyFallback = modelPolicies == null || modelPolicies.legacyFallbackAllowed();
+    if (!legacyFallback)
+      throw new dev.workbench.framework.api.CodedClientException(
+          dev.workbench.modelconnection.ModelPolicyService.MODEL_CONNECTION_REQUIRED,
+          "迭代调改必须显式选择已启用的自有模型连接（BYOK/Ollama），不再静默回退默认连接。");
+    return connections
+        .defaultConnectionId()
+        .orElseThrow(
+            () -> new IllegalArgumentException("请先在「设置 → 模型与 API Key」配置并启用模型连接。"));
+  }
+
+  /**
+   * 还原所选源运行实际生效的模型模式与连接（与 {@code RunForkService.effectiveSource} /
+   * {@code WorkflowScheduler.effectiveTask} 同口径）。
+   *
+   * <p>调改轮次把覆盖写进 {@code run_iterations} 而不是回写任务定义；迭代/分叉都必须以该轮实际配置为基线，
+   * 否则第 2 轮换成 BYOK 后继续迭代会悄悄退回任务级旧模式。
+   */
+  private TaskDefinition effectiveSource(String sourceRunId, TaskDefinition task) {
+    if (iterations == null || task == null) return task;
+    return iterations
+        .note(sourceRunId)
+        .map(
+            note -> {
+              if (note.modelMode() == null || note.modelMode().isBlank()) return task;
+              ModelMode overrideMode = ModelMode.fromCode(note.modelMode());
+              String overrideConnection =
+                  overrideMode == ModelMode.USER ? note.modelConnectionId() : null;
+              if (overrideMode == task.modelMode()
+                  && java.util.Objects.equals(overrideConnection, task.modelConnectionId()))
+                return task;
+              return new TaskDefinition(
+                  task.id(),
+                  task.goal(),
+                  task.scenario(),
+                  overrideMode,
+                  task.workspaceId(),
+                  task.fileScope(),
+                  task.writeEnabled(),
+                  task.bugId(),
+                  task.memoryEnabled(),
+                  task.constraints(),
+                  task.acceptanceCriteria(),
+                  task.entryKind(),
+                  task.fileScopes(),
+                  task.roleBudgets(),
+                  task.toolBudgets(),
+                  overrideConnection,
+                  task.locale());
+            })
+        .orElse(task);
   }
 
   private String nodeKey(String sourceRunId, String requested) {

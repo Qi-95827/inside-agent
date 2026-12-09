@@ -71,7 +71,8 @@ public class PlanCandidateController {
       int expectedInputVersion,
       String modelMode,
       Long maxCostMicros,
-      String modelConnectionId) {}
+      String modelConnectionId,
+      Long maxReportedTokens) {}
 
   /** 确认候选并创建唯一运行；请求必须携带确认时看到的候选与输入摘要。 */
   @PostMapping("/api/plan-candidates/{id}/runs")
@@ -85,6 +86,7 @@ public class PlanCandidateController {
             request.expectedInputVersion(),
             request.modelMode(),
             request.maxCostMicros(),
-            request.modelConnectionId()));
+            request.modelConnectionId(),
+            request.maxReportedTokens()));
   }
 }

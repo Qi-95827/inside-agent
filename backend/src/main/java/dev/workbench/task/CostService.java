@@ -32,27 +32,71 @@ public class CostService
     implements dev.workbench.planning.CandidateBudgetValidator,
         dev.workbench.planning.CostLimitPort {
   private static final String PROVIDER = "default";
+  /** BYOK 参考单价的供应方标记：与平台内置模型价格物理隔离，管理员价格表不会覆盖它。 */
+  private static final String BYOK_PROVIDER = "byok";
+  /** 新格式 BYOK 绑定键前缀：{@code "user_connection:" + connectionId}。 */
+  private static final String BYOK_BINDING_PREFIX = "user_connection:";
+  /** 历史 BYOK 账本的真实旧键（{@link ModelKind#USER_CONNECTION#code()}）。 */
+  private static final String LEGACY_BYOK_KEY = ModelKind.USER_CONNECTION.code();
+  /** BYOK 单次调用的可计价 Token 上界：用于预留最坏情况，仍受运行费用上限约束。 */
+  private static final int BYOK_INPUT_UPPER_BOUND = 64_000;
+  private static final int BYOK_OUTPUT_UPPER_BOUND = 8_000;
   private final ProviderPriceVersionRepository prices;
   private final RunCostLimitRepository limits;
   private final CostReservationRepository reservations;
   private final TransactionTemplate tx;
   private final TransactionTemplate settlementTx;
   private final ObjectMapper json;
+  private final dev.workbench.modelconnection.ModelConnectionService connections;
+  /**
+   * 父运行→任务只读投影：仅用于确认历史旧账本的 BYOK 连接是否与本次分叉目标一致。
+   *
+   * <p>旧账本只把价格绑在历史键 {@code user-connection} 上，没有连接标识；这里通过父运行所属任务
+   * 的 {@code model_connection_id} 复验「是否同一连接」，避免把父冻结单价错套到另一条连接上。
+   */
+  private final dev.workbench.persistence.repository.RunRepository runRows;
+  private final dev.workbench.persistence.repository.TaskRepository taskRows;
+  /** 同任务迭代覆写记录：历史旧账本按父运行实际轮次连接判断，而不是只看任务初始连接。 */
+  private final dev.workbench.persistence.repository.RunIterationRepository runIterations;
 
+  /** 生产装配：注入轮次覆写表，保证旧键账本与 effectiveSource 同口径。 */
+  @org.springframework.beans.factory.annotation.Autowired
   public CostService(
       ProviderPriceVersionRepository prices,
       RunCostLimitRepository limits,
       CostReservationRepository reservations,
       TransactionTemplate tx,
       PlatformTransactionManager transactionManager,
-      ObjectMapper json) {
+      ObjectMapper json,
+      dev.workbench.modelconnection.ModelConnectionService connections,
+      dev.workbench.persistence.repository.RunRepository runRows,
+      dev.workbench.persistence.repository.TaskRepository taskRows,
+      dev.workbench.persistence.repository.RunIterationRepository runIterations) {
     this.prices = prices;
     this.limits = limits;
     this.reservations = reservations;
     this.tx = tx;
     this.json = json;
+    this.connections = connections;
+    this.runRows = runRows;
+    this.taskRows = taskRows;
+    this.runIterations = runIterations;
     this.settlementTx = new TransactionTemplate(transactionManager);
     this.settlementTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+  }
+
+  /** 兼容既有直接构造 CostService 的单元测试；无轮次表时回退任务连接。 */
+  public CostService(
+      ProviderPriceVersionRepository prices,
+      RunCostLimitRepository limits,
+      CostReservationRepository reservations,
+      TransactionTemplate tx,
+      PlatformTransactionManager transactionManager,
+      ObjectMapper json,
+      dev.workbench.modelconnection.ModelConnectionService connections,
+      dev.workbench.persistence.repository.RunRepository runRows,
+      dev.workbench.persistence.repository.TaskRepository taskRows) {
+    this(prices, limits, reservations, tx, transactionManager, json, connections, runRows, taskRows, null);
   }
 
   /** 模拟模型默认价格为零，便于没有费用配置时保持原行为。 */
@@ -77,7 +121,7 @@ public class CostService
       String publishedBy) {
     if (provider == null || !provider.matches("[A-Za-z0-9._-]{1,60}"))
       throw new IllegalArgumentException("供应方名称无效。");
-    if (model == null || !model.matches("[A-Za-z0-9._-]{1,80}"))
+    if (model == null || !model.matches("[A-Za-z0-9._:-]{1,80}"))
       throw new IllegalArgumentException("模型名称无效。");
     if (currency == null || !currency.matches("[A-Z]{2,10}"))
       throw new IllegalArgumentException("币种无效。");
@@ -113,25 +157,35 @@ public class CostService
     return toPrice(saved, publishedBy);
   }
 
-  /** 兼容直接创建任务的单模型预算绑定。 */
+  /** 兼容直接创建任务的单模型预算绑定（非 BYOK 模型）。 */
   @Transactional
   public void bindLimit(String runId, ModelMode mode, Long maxCostMicros) {
+    bindLimit(runId, mode, null, maxCostMicros);
+  }
+
+  /**
+   * 直接创建任务的单模型预算绑定。
+   *
+   * <p>BYOK 运行时按连接冻结参考单价版本；未配置参考单价直接拒绝费用硬预算（Token 上限不受影响）。
+   */
+  @Transactional
+  public void bindLimit(
+      String runId, ModelMode mode, String connectionId, Long maxCostMicros) {
     if (maxCostMicros == null) return;
-    ProviderPriceVersionEntity price = defaultPrice(mode);
-    if (price == null) throw new IllegalArgumentException("至少配置一个生效价格版本，才能启用费用硬预算。");
-    bindLimit(
-        runId,
-        new dev.workbench.planning.BudgetPricing(
-            maxCostMicros,
-            java.util.List.of(
-                new dev.workbench.planning.BudgetPricing.ModelPrice(
-                    ModelKind.forMode(mode), price.getId(), price.getCurrency()))));
+    ModelKind kind = ModelKind.forMode(mode);
+    dev.workbench.planning.BudgetPricing pricing =
+        requireBudgetPricingFor(
+            List.of(new dev.workbench.planning.CandidateBudgetValidator.PriceRequest(kind, connectionId)),
+            maxCostMicros);
+    bindLimit(runId, pricing);
   }
 
   /**
    * 在任务创建事务内冻结确认时解析出的每个实际模型价格版本。
    *
    * <p>后续发布同币种新版本只会让新运行使用新价格；本运行始终按这里保存的版本结算。
+   * 冻结校验与运行期取价使用同一绑定键（{@link BudgetPricing.ModelPrice#bindingKey()}），
+   * 避免「写入用旧键、读取用复合键」这类静默失配。
    */
   @Transactional
   public void bindLimit(String runId, dev.workbench.planning.BudgetPricing pricing) {
@@ -145,14 +199,14 @@ public class CostService
           prices
               .findById(binding.priceVersionId())
               .orElseThrow(() -> new IllegalArgumentException("确认时的价格版本已不存在，请重新确认。"));
-      if (!price.getModel().equals(binding.model().code()))
-        throw new IllegalArgumentException("确认时的价格版本与模型不匹配：" + binding.model().code());
+      if (!price.getModel().equals(binding.bindingKey()))
+        throw new IllegalArgumentException("确认时的价格版本与模型不匹配：" + binding.bindingKey());
       if (!price.getCurrency().equals(binding.currency()))
         throw new IllegalArgumentException("确认时的价格币种已变化，请重新确认。");
       if (currency == null) currency = price.getCurrency();
       else if (!currency.equals(price.getCurrency()))
         throw new IllegalArgumentException("确认时的模型价格币种不一致，请重新确认。");
-      byModel.put(binding.model().code(), price.getId());
+      byModel.put(binding.bindingKey(), price.getId());
       if (defaultPriceId == null) defaultPriceId = price.getId();
     }
     if (defaultPriceId == null) throw new IllegalArgumentException("费用硬预算没有绑定任何模型价格。");
@@ -205,13 +259,26 @@ public class CostService
   @Override
   public java.util.Optional<dev.workbench.planning.CostLimitPort.PreparedInheritedLimit>
       prepareInheritedLimit(String parentRunId, ModelMode childMode) {
-    if (parentRunId == null || childMode == null || childMode == ModelMode.USER)
-      return java.util.Optional.empty();
+    return prepareInheritedLimit(parentRunId, childMode, null);
+  }
+
+  /**
+   * BYOK 感知的预算继承解析：父运行有硬预算时，同连接沿用冻结价、换连接先按新连接冻结参考单价并校验币种。
+   *
+   * <p>父运行没有账本时返回空，子运行维持无硬预算。剩余额度为 0 时仍会写出一条 {@code maxCostMicros=0}
+   * 的子账本：这样首次 {@link #reserve(String, ModelKind, String)} 必然因 {@code 0 + estimate > 0} 抛出
+   * {@code StopExecution(COST_LIMIT)}，而不是让子运行在没有预算行的情况下继续跑。
+   */
+  @Override
+  public java.util.Optional<dev.workbench.planning.CostLimitPort.PreparedInheritedLimit>
+      prepareInheritedLimit(String parentRunId, ModelMode childMode, String childConnectionId) {
+    if (parentRunId == null || childMode == null) return java.util.Optional.empty();
     var parent = limits.findById(parentRunId).orElse(null);
     if (parent == null) return java.util.Optional.empty();
     long remaining =
         Math.max(0, parent.getMaxCostMicros() - parent.getSettledMicros() - parent.getReservedMicros());
-    String modelPricesJson = resolveChildModelPrices(parent, childMode);
+    String modelPricesJson =
+        resolveChildModelPrices(parentRunId, parent, childMode, childConnectionId);
     return java.util.Optional.of(
         new dev.workbench.planning.CostLimitPort.PreparedInheritedLimit(
             remaining, parent.getPriceVersionId(), modelPricesJson));
@@ -233,8 +300,39 @@ public class CostService
   }
 
   private String resolveChildModelPrices(RunCostLimitEntity parent, ModelMode childMode) {
+    return resolveChildModelPrices(null, parent, childMode, null);
+  }
+
+  private String resolveChildModelPrices(
+      String parentRunId, RunCostLimitEntity parent, ModelMode childMode, String childConnectionId) {
     String existingJson = parent.getModelPriceVersionsJson();
-    if (childMode == null || childMode == ModelMode.USER) return existingJson;
+    if (childMode == null) return existingJson;
+    if (childMode == ModelMode.USER) {
+      // 无目标连接（如恢复场景）时保持既有账本，由 boundPrice 在派发前失败关闭。
+      if (childConnectionId == null || childConnectionId.isBlank()) return existingJson;
+      var byokBindings = readModelPrices(existingJson);
+      String targetKey = BYOK_BINDING_PREFIX + childConnectionId;
+      if (byokBindings.containsKey(targetKey)) return existingJson;
+      // 历史旧账本：价格只绑在 user-connection 历史键上；仅当目标连接就是父运行所属任务的连接时才沿用，
+      // 否则按「换连接」重新冻结单价，绝不错套另一条连接的参考价。
+      if (byokBindings.containsKey(LEGACY_BYOK_KEY)
+          && sameAsParentConnection(parentRunId, childConnectionId)) return existingJson;
+      var targetPrice = byokPrice(childConnectionId);
+      var parentPrice = resolveParentPrice(parent, byokBindings);
+      if (parentPrice != null && !parentPrice.getCurrency().equals(targetPrice.getCurrency()))
+        throw new dev.workbench.framework.api.CodedClientException(
+            dev.workbench.modelconnection.ModelPolicyService.INCONSISTENT_BUDGET_CURRENCY,
+            "目标 BYOK 连接参考单价币种（"
+                + targetPrice.getCurrency()
+                + "）与源运行预算币种（"
+                + parentPrice.getCurrency()
+                + "）不一致，无法直接继承预算。");
+      var switched = new java.util.LinkedHashMap<>(byokBindings);
+      // 换连接后不再保留历史旧键：避免后续分叉把 A 的账本误读成 B 的历史价。
+      switched.remove(LEGACY_BYOK_KEY);
+      switched.put(targetKey, targetPrice.getId());
+      return writeModelPrices(switched);
+    }
     var bindings = readModelPrices(existingJson);
     String modelCode = ModelKind.forMode(childMode).code();
     if (bindings.containsKey(modelCode)) return existingJson;
@@ -277,6 +375,27 @@ public class CostService
     return writeModelPrices(updated);
   }
 
+  /**
+   * 旧账本历史键的连接归属复验：父运行所属任务记录的连接必须与本次目标连接一致。
+   *
+   * <p>只读投影缺失（历史数据、单测裸装配）时保守返回 false，按换连接重新取价并在缺价时失败关闭。
+   */
+  private boolean sameAsParentConnection(String parentRunId, String childConnectionId) {
+    if (parentRunId == null || parentRunId.isBlank() || childConnectionId == null) return false;
+    // 优先按父运行实际轮次的覆写记录判定：与 RunIterationService/RunForkService 的 effectiveSource 同口径。
+    if (runIterations != null) {
+      var note = runIterations.findById(parentRunId).orElse(null);
+      if (note != null && note.getModelMode() != null && !note.getModelMode().isBlank()) {
+        if (!ModelMode.USER.code().equalsIgnoreCase(note.getModelMode())) return false;
+        return childConnectionId.equals(note.getModelConnectionId());
+      }
+    }
+    var run = runRows.findRunById(parentRunId).orElse(null);
+    if (run == null || run.taskId() == null || run.taskId().isBlank()) return false;
+    var task = taskRows.findTaskById(run.taskId()).orElse(null);
+    return task != null && childConnectionId.equals(task.modelConnectionId());
+  }
+
   /** 父预算币种解析：默认价格版本优先，其次任意已绑定模型的价格版本。 */
   private dev.workbench.persistence.entity.ProviderPriceVersionEntity resolveParentPrice(
       RunCostLimitEntity parent, Map<String, String> bindings) {
@@ -291,17 +410,6 @@ public class CostService
     return null;
   }
 
-  /** 任务级预算只绑定默认价格；每次实际调用仍按 modelId 查表计价。 */
-  private ProviderPriceVersionEntity defaultPrice(ModelMode mode) {
-    String model = ModelKind.forMode(mode).code();
-    var exact = prices.findFirstByProviderAndModelAndActiveTrueOrderByVersionDesc(PROVIDER, model);
-    if (exact.isPresent()) return exact.get();
-    return prices.findAllByOrderByProviderAscModelAscVersionDesc().stream()
-        .filter(ProviderPriceVersionEntity::isActive)
-        .findFirst()
-        .orElse(null);
-  }
-
   /** 每次 ModelCall 使用实际模型的价格版本，支持同一运行混用不同模型。 */
   private ProviderPriceVersionEntity priceFor(ModelKind model) {
     return prices
@@ -314,17 +422,53 @@ public class CostService
 
   /** 已确认运行固定使用绑定价格；仅旧运行缺少绑定映射时回退到原默认价格/当前生效价格。 */
   private ProviderPriceVersionEntity boundPrice(RunCostLimitEntity limit, ModelKind model) {
+    return boundPrice(limit, model, null);
+  }
+
+  /**
+   * 已确认运行固定使用绑定价格，并对 BYOK 连接执行双格式校验。
+   *
+   * <p>① 新格式：{@code model == USER_CONNECTION && connectionId != null} 时优先按
+   * {@code "user_connection:" + connectionId} 取价，并严格校验价格版本的 {@code model} 与该复合键一致；
+   * ② 历史格式：新复合键缺失时按真实历史键 {@code "user-connection"} 兼容读取并校验；旧账本仅有
+   * {@code price_version_id} 时，只有该价格版本本身就是 {@code "user-connection"} 才允许继续；
+   * ③ 任一取价失败一律抛 {@link StopExecution}，绝不回退到「当前最新价格」静默计费。
+   */
+  private ProviderPriceVersionEntity boundPrice(
+      RunCostLimitEntity limit, ModelKind model, String connectionId) {
     var bindings = readModelPrices(limit.getModelPriceVersionsJson());
+    if (model == ModelKind.USER_CONNECTION && connectionId != null && !connectionId.isBlank()) {
+      String key = BYOK_BINDING_PREFIX + connectionId;
+      String priceId = bindings.get(key);
+      if (priceId != null) {
+        var bound = requireBoundPrice(priceId);
+        if (!bound.getModel().equals(key))
+          throw new StopExecution(
+              StopCause.COST_LIMIT, "运行绑定的价格版本与 BYOK 连接 " + connectionId + " 不匹配，不能继续派发。");
+        return bound;
+      }
+      String legacyId = bindings.get(LEGACY_BYOK_KEY);
+      if (legacyId != null) {
+        var legacy = requireBoundPrice(legacyId);
+        if (!legacy.getModel().equals(LEGACY_BYOK_KEY))
+          throw new StopExecution(
+              StopCause.COST_LIMIT, "历史 BYOK 价格版本与真实历史键 " + LEGACY_BYOK_KEY + " 不匹配，不能继续派发。");
+        return legacy;
+      }
+      if (bindings.isEmpty() && limit.getPriceVersionId() != null) {
+        var legacy = prices.findById(limit.getPriceVersionId()).orElse(null);
+        if (legacy != null && legacy.getModel().equals(LEGACY_BYOK_KEY)) return legacy;
+      }
+      throw new StopExecution(
+          StopCause.COST_LIMIT,
+          "运行未绑定 BYOK 连接 " + connectionId + " 的确认价格版本，不能继续派发。");
+    }
     if (!bindings.isEmpty()) {
       String priceId = bindings.get(model.code());
       if (priceId == null)
         throw new StopExecution(
             StopCause.COST_LIMIT, "运行未绑定模型 " + model.code() + " 的确认价格版本，不能继续派发。");
-      var bound =
-          prices
-              .findById(priceId)
-              .orElseThrow(
-                  () -> new StopExecution(StopCause.COST_LIMIT, "运行绑定的模型价格版本已不存在，不能继续派发。"));
+      var bound = requireBoundPrice(priceId);
       if (!bound.getModel().equals(model.code()))
         throw new StopExecution(
             StopCause.COST_LIMIT, "运行绑定的价格版本与模型 " + model.code() + " 不匹配，不能继续派发。");
@@ -337,6 +481,13 @@ public class CostService
       if (legacy.isPresent() && legacy.get().getModel().equals(model.code())) return legacy.get();
     }
     return priceFor(model);
+  }
+
+  private ProviderPriceVersionEntity requireBoundPrice(String priceId) {
+    return prices
+        .findById(priceId)
+        .orElseThrow(
+            () -> new StopExecution(StopCause.COST_LIMIT, "运行绑定的模型价格版本已不存在，不能继续派发。"));
   }
 
   /**
@@ -372,6 +523,115 @@ public class CostService
     return new dev.workbench.planning.BudgetPricing(maxCostMicros, bindings);
   }
 
+  /**
+   * BYOK 感知的预算冻结：每个 BYOK 连接按自身参考单价生成不可变价格版本。
+   *
+   * <p>约束：① 任一带费用的 BYOK 连接缺少参考单价 → {@code 400 MODEL_REFERENCE_PRICE_REQUIRED}；
+   * ② 全部条目必须同币种 → 否则 {@code 400 INCONSISTENT_BUDGET_CURRENCY}；③ 同一连接在一次运行里只冻结一次。
+   */
+  @Override
+  public dev.workbench.planning.BudgetPricing requireBudgetPricingFor(
+      java.util.List<dev.workbench.planning.CandidateBudgetValidator.PriceRequest> requests,
+      long maxCostMicros) {
+    if (maxCostMicros < 1 || maxCostMicros > 1_000_000_000L)
+      throw new IllegalArgumentException("费用硬预算须在 1 到 1000000000 微单位之间。");
+    if (requests == null || requests.isEmpty())
+      throw new IllegalArgumentException("费用硬预算没有绑定任何模型价格。");
+    var bindings = new java.util.ArrayList<dev.workbench.planning.BudgetPricing.ModelPrice>();
+    var seen = new java.util.LinkedHashSet<String>();
+    var missing = new java.util.ArrayList<String>();
+    String currency = null;
+    for (var request : requests) {
+      if (request == null || request.model() == null) continue;
+      ProviderPriceVersionEntity price;
+      String currencyOfPrice;
+      if (request.model() == ModelKind.USER_CONNECTION) {
+        String connectionId = request.connectionId();
+        if (connectionId == null || connectionId.isBlank())
+          throw new dev.workbench.framework.api.CodedClientException(
+              dev.workbench.modelconnection.ModelPolicyService.MODEL_REFERENCE_PRICE_REQUIRED,
+              "费用硬预算要求每个自带 Key 连接都显式选择连接并配置参考单价；仅限制 Token 时请改用 maxReportedTokens。");
+        String key = BYOK_BINDING_PREFIX + connectionId;
+        if (!seen.add(key)) continue;
+        price = byokPrice(connectionId);
+        currencyOfPrice = price.getCurrency();
+        if (currency == null) currency = currencyOfPrice;
+        else if (!currency.equals(currencyOfPrice))
+          throw new dev.workbench.framework.api.CodedClientException(
+              dev.workbench.modelconnection.ModelPolicyService.INCONSISTENT_BUDGET_CURRENCY,
+              "BYOK 连接参考单价币种不一致（" + currency + ", " + currencyOfPrice + "），不能汇总到同一硬预算。");
+        bindings.add(
+            new dev.workbench.planning.BudgetPricing.ModelPrice(
+                ModelKind.USER_CONNECTION, price.getId(), price.getCurrency(), connectionId));
+      } else {
+        var active =
+            prices.findFirstByProviderAndModelAndActiveTrueOrderByVersionDesc(
+                PROVIDER, request.model().code());
+        if (active.isEmpty()) {
+          missing.add(request.model().code());
+          continue;
+        }
+        price = active.get();
+        currencyOfPrice = price.getCurrency();
+        if (currency == null) currency = currencyOfPrice;
+        else if (!currency.equals(currencyOfPrice))
+          throw new dev.workbench.framework.api.CodedClientException(
+              dev.workbench.modelconnection.ModelPolicyService.INCONSISTENT_BUDGET_CURRENCY,
+              "实际模型价格币种不一致（" + currency + ", " + currencyOfPrice + "），不能汇总到同一硬预算。");
+        bindings.add(
+            new dev.workbench.planning.BudgetPricing.ModelPrice(
+                request.model(), price.getId(), price.getCurrency()));
+      }
+    }
+    if (!missing.isEmpty())
+      throw new IllegalArgumentException("以下实际模型缺少生效价格，不能启用费用硬预算：" + String.join(", ", missing));
+    return new dev.workbench.planning.BudgetPricing(maxCostMicros, bindings);
+  }
+
+  /**
+   * 复用或新建 BYOK 连接的不可变参考价格版本。
+   *
+   * <p>连接改价时发布新版本并让旧行失效，旧运行仍按各自冻结的 {@code price_version_id} 结算。
+   */
+  private ProviderPriceVersionEntity byokPrice(String connectionId) {
+    var reference =
+        connections == null
+            ? java.util.Optional.<dev.workbench.modelconnection.ModelConnectionService.ReferencePrice>
+                empty()
+            : connections.referencePrice(connectionId);
+    var price =
+        reference
+            .filter(dev.workbench.modelconnection.ModelConnectionService.ReferencePrice::configured)
+            .orElseThrow(
+                () ->
+                    new dev.workbench.framework.api.CodedClientException(
+                        dev.workbench.modelconnection.ModelPolicyService.MODEL_REFERENCE_PRICE_REQUIRED,
+                        "自带 Key 连接未配置参考单价；请补充输入/输出单价，或改用 maxReportedTokens 仅限制 Token。"));
+    String model = BYOK_BINDING_PREFIX + connectionId;
+    long inputMicros = Math.round(price.inputPricePer1m() * 1_000_000d);
+    long outputMicros = Math.round(price.outputPricePer1m() * 1_000_000d);
+    String currency = price.currency() == null ? "CNY" : price.currency();
+    var existing =
+        prices.findFirstByProviderAndModelAndActiveTrueOrderByVersionDesc(BYOK_PROVIDER, model);
+    if (existing.isPresent()
+        && existing.get().getCurrency().equals(currency)
+        && existing.get().getInputMicrosPerMillion() == inputMicros
+        && existing.get().getOutputMicrosPerMillion() == outputMicros)
+      return existing.get();
+    publish(
+        BYOK_PROVIDER,
+        model,
+        currency,
+        inputMicros,
+        outputMicros,
+        BYOK_INPUT_UPPER_BOUND,
+        BYOK_OUTPUT_UPPER_BOUND,
+        "byok");
+    return prices
+        .findFirstByProviderAndModelAndActiveTrueOrderByVersionDesc(BYOK_PROVIDER, model)
+        .orElseThrow(() -> new IllegalStateException("BYOK 参考价格版本发布后未生效。"));
+  }
+
   private String writeModelPrices(java.util.Map<String, String> byModel) {
     try {
       return json.writeValueAsString(byModel);
@@ -394,11 +654,21 @@ public class CostService
 
   /** 派发前预留可计价上界；额度不足时抛出受控停止，不启动模型调用。 */
   public Reservation reserve(String runId, ModelKind model) {
+    return reserve(runId, model, null);
+  }
+
+  /**
+   * 派发前预留可计价上界；BYOK 连接按 {@code "user_connection:" + connectionId} 取冻结价格。
+   *
+   * <p>{@code connectionId} 来自节点最终生效的模型覆盖（节点覆盖 &gt; 私有 Agent 固定模型 &gt; 任务级连接），
+   * 因此同一运行内的多个 BYOK 连接各自预留、各自结算，互不覆盖。
+   */
+  public Reservation reserve(String runId, ModelKind model, String connectionId) {
     return tx.execute(
         ignored -> {
           RunCostLimitEntity limit = limits.lockByRunId(runId).orElse(null);
           if (limit == null) return Reservation.NONE;
-          ProviderPriceVersionEntity price = boundPrice(limit, model);
+          ProviderPriceVersionEntity price = boundPrice(limit, model, connectionId);
           var base = prices.findById(limit.getPriceVersionId()).orElse(null);
           if (base != null && !base.getCurrency().equals(price.getCurrency()))
             throw new StopExecution(
@@ -410,7 +680,10 @@ public class CostService
                     + " 不一致，已停止派发。");
           long estimate = price.upperBoundMicros();
           long committed = Math.addExact(limit.getReservedMicros(), limit.getSettledMicros());
-          if (Math.addExact(committed, estimate) > limit.getMaxCostMicros())
+          // 显式拦截零余额/零上界：极小单价整数除法可能把 estimate 归零，不能让已耗尽账本继续放行。
+          if (limit.getMaxCostMicros() <= 0
+              || committed >= limit.getMaxCostMicros()
+              || Math.addExact(committed, estimate) > limit.getMaxCostMicros())
             throw new StopExecution(
                 StopCause.COST_LIMIT,
                 "费用硬预算不足：已预留 "

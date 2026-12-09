@@ -20,11 +20,22 @@ public interface CostLimitPort {
   /**
    * 在落库前一次性解析要继承的预算：剩余额度、父预算币种与目标模型价格绑定全部冻结。
    *
-   * <p>父运行没有预算记录、或子运行使用自带 Key（BYOK 不继承平台预算）时返回空。
+   * <p>父运行没有预算记录时返回空。BYOK 子运行在有父预算时同样要继承：同连接沿用父冻结单价，
+   * 换连接则在落库前冻结新连接参考单价并校验币种，缺价/跨币种直接拒绝而不是静默置空账本。
    */
   default java.util.Optional<PreparedInheritedLimit> prepareInheritedLimit(
       String parentRunId, ModelMode childMode) {
-    return java.util.Optional.empty();
+    return prepareInheritedLimit(parentRunId, childMode, null);
+  }
+
+  /**
+   * 带子运行目标连接的预算继承解析；默认委托两参方法保持接口向后兼容。
+   *
+   * @param childConnectionId 子运行实际生效的 BYOK 连接；非 USER 模式忽略
+   */
+  default java.util.Optional<PreparedInheritedLimit> prepareInheritedLimit(
+      String parentRunId, ModelMode childMode, String childConnectionId) {
+    return prepareInheritedLimit(parentRunId, childMode);
   }
 
   /** 用已冻结的快照写子运行预算账本；不得二次查价。 */

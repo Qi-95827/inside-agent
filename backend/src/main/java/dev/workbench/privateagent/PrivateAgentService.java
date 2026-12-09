@@ -236,6 +236,11 @@ public class PrivateAgentService {
     return drafts.draftFromIdea(idea, mode);
   }
 
+  /** 模型草稿显式携带 BYOK 连接；LOCAL 模式忽略该参数（0 外呼）。 */
+  public Draft draftFromIdea(String idea, String mode, String modelConnectionId) {
+    return drafts.draftFromIdea(idea, mode, modelConnectionId);
+  }
+
   private AgentView agentView(PrivateAgentEntity row) {
     String definitionRef = "pa-" + row.getId();
     String specSha =

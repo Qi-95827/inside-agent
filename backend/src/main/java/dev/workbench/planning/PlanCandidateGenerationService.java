@@ -40,6 +40,7 @@ class PlanCandidateGenerationService {
   private final dev.workbench.ownership.OwnershipService ownership;
   private final dev.workbench.privateagent.PrivateAgentCatalog privateAgents;
   private final dev.workbench.modelconnection.ModelConnectionService connections;
+  private final dev.workbench.modelconnection.ModelPolicyService modelPolicies;
   private final ObjectMapper json;
   private final TransactionTemplate tx;
   private final ExecutorService executor;
@@ -56,6 +57,7 @@ class PlanCandidateGenerationService {
       dev.workbench.ownership.OwnershipService ownership,
       dev.workbench.privateagent.PrivateAgentCatalog privateAgents,
       dev.workbench.modelconnection.ModelConnectionService connections,
+      dev.workbench.modelconnection.ModelPolicyService modelPolicies,
       ObjectMapper json,
       TransactionTemplate tx,
       ExecutorService executor) {
@@ -67,6 +69,7 @@ class PlanCandidateGenerationService {
     this.ownership = ownership;
     this.privateAgents = privateAgents;
     this.connections = connections;
+    this.modelPolicies = modelPolicies;
     this.json = json;
     this.tx = tx;
     this.executor = executor;
@@ -140,6 +143,9 @@ class PlanCandidateGenerationService {
     return switch (mode) {
       case "MOCK", "LOCAL" -> {
         if (connectionId != null) throw new IllegalArgumentException("本地规则规划不能同时指定模型连接。");
+        // MOCK 属于内置模拟模式：生产默认关闭，只放行纯本地规则 LOCAL。
+        if ("MOCK".equals(mode) && modelPolicies != null)
+          modelPolicies.requireMockAllowed("候选计划生成");
         yield new PlanningRoute(mode, null);
       }
       case "USER" -> {
@@ -149,6 +155,7 @@ class PlanCandidateGenerationService {
       }
       case "DEEPSEEK" -> {
         if (connectionId != null) throw new IllegalArgumentException("宿主机内置模型不能同时指定自带 Key 连接。");
+        if (modelPolicies != null) modelPolicies.requireHostLegacyAllowed("候选计划生成");
         if (connections != null && model.usesHostLegacyKey()) connections.requireLegacyKeyAccess();
         yield new PlanningRoute(mode, null);
       }

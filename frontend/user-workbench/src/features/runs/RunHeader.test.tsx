@@ -56,6 +56,34 @@ describe('RunHeader 三档视角与动作收敛', () => {
   beforeEach(() => setModuleLocale('zh-CN'));
   afterEach(() => vi.restoreAllMocks());
 
+  it('阶段条模式：单灵动岛 + 视图溢出菜单 + 唯一场景主动作', async () => {
+    const user = userEvent.setup();
+    const { props } = renderHeader({
+      stageBar: true,
+      mode: 'debug',
+      visibleTabs: ['flow', 'replay', 'timeline', 'compare', 'output', 'list']
+    });
+
+    expect(screen.getByTestId('dynamic-island-header')).toBeInTheDocument();
+    expect(screen.queryAllByRole('tab')).toHaveLength(0);
+    // 唯一场景主动作：RESUME 在岛内，CANCEL 只能从溢出菜单进入。
+    expect(screen.getByRole('button', { name: /继续运行/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /取消运行/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '交付' }));
+    expect(props.onTab).toHaveBeenCalledWith('output');
+    await user.click(screen.getByRole('button', { name: '时间轨' }));
+    expect(props.onTab).toHaveBeenCalledWith('timeline');
+
+    await user.click(screen.getByRole('button', { name: '运行视图切换' }));
+    const menu = await screen.findByRole('menu');
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map(item => item.textContent)
+    ).toEqual(['逐步回放', '分支对照', '列表视图']);
+  });
+
   it('三档切换器反映当前档位并回调 onModeChange', async () => {
     const user = userEvent.setup();
     const { props } = renderHeader();

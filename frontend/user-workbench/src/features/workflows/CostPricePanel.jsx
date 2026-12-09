@@ -4,7 +4,7 @@ import { costApi } from '../../api/evaluations';
 
 const empty = {
   provider: 'default',
-  model: 'mock',
+  model: '',
   currency: 'CNY',
   inputMicrosPerMillion: 0,
   outputMicrosPerMillion: 0,
@@ -71,6 +71,7 @@ export default function CostPricePanel() {
           size="small"
           label="模型"
           value={form.model}
+          placeholder="deepseek-chat"
           onChange={event => update('model', event.target.value)}
           sx={{ width: 120 }}
         />

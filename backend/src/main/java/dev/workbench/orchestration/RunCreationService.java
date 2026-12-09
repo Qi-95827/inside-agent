@@ -24,6 +24,7 @@ final class RunCreationService {
   private final WorkflowScheduler workflows;
   private final RunDispatchService dispatcher;
   private final dev.workbench.modelconnection.ModelConnectionService connections;
+  private final dev.workbench.modelconnection.ModelPolicyService modelPolicies;
 
   RunCreationService(
       TaskCreationService taskCreations,
@@ -35,7 +36,8 @@ final class RunCreationService {
       WorkspaceAuthorizationService workspaceAuthorization,
       WorkflowScheduler workflows,
       RunDispatchService dispatcher,
-      dev.workbench.modelconnection.ModelConnectionService connections) {
+      dev.workbench.modelconnection.ModelConnectionService connections,
+      dev.workbench.modelconnection.ModelPolicyService modelPolicies) {
     this.taskCreations = taskCreations;
     this.workspaces = workspaces;
     this.bugs = bugs;
@@ -46,6 +48,7 @@ final class RunCreationService {
     this.workflows = workflows;
     this.dispatcher = dispatcher;
     this.connections = connections;
+    this.modelPolicies = modelPolicies;
   }
 
   /** 创建一个个人示例任务并排队；不触发真实代码工具。 */
@@ -83,23 +86,59 @@ final class RunCreationService {
       draft.mode = ModelMode.fromCode(requested == null ? "mock" : requested);
       return;
     }
-    if (connectionId != null && !connectionId.isEmpty()) {
-      draft.modelConnectionId = connections.requireEnabledOwned(connectionId);
-      draft.mode = ModelMode.USER;
-    } else if (requested == null) {
-      // 兼容旧客户端：未指定模型时优先使用当前用户的默认自带 Key 连接，否则回到 mock。
-      var fallback = connections.defaultConnectionId();
-      if (fallback.isPresent()) {
-        draft.modelConnectionId = fallback.get();
+    // 生产默认关闭 MOCK 与宿主机旧密钥；只有测试兼容开关打开时才允许旧客户端「缺省回退」。
+    boolean legacyFallback = modelPolicies == null || modelPolicies.legacyFallbackAllowed();
+    if (requested == null) {
+      // 生产严格模式下，客户端只带连接、不带模式仍然一律拒绝：绝不允许连接反向推断调用者的模型意图。
+      if (!legacyFallback)
+        throw new dev.workbench.framework.api.CodedClientException(
+            dev.workbench.modelconnection.ModelPolicyService.MODEL_CONNECTION_REQUIRED,
+            "创建运行必须显式声明 modelMode 并选择已启用的自有模型连接（BYOK/Ollama）；"
+                + "内置模拟模型在生产环境已关闭。");
+      // 兼容旧客户端：仅在完全缺省模式时，优先使用默认自带 Key 连接，否则回到 mock。
+      if (connectionId != null && !connectionId.isEmpty()) {
+        draft.modelConnectionId = connections.requireEnabledOwned(connectionId);
         draft.mode = ModelMode.USER;
-      } else draft.mode = ModelMode.MOCK;
+      } else {
+        var fallback = connections.defaultConnectionId();
+        if (fallback.isPresent()) {
+          draft.modelConnectionId = fallback.get();
+          draft.mode = ModelMode.USER;
+        } else draft.mode = ModelMode.MOCK;
+      }
     } else {
-      draft.mode = ModelMode.fromCode(requested);
+      ModelMode requestedMode = ModelMode.fromCode(requested);
+      draft.mode = requestedMode;
+      if (requestedMode == ModelMode.USER) {
+        if (connectionId != null && !connectionId.isEmpty()) {
+          draft.modelConnectionId = connections.requireEnabledOwned(connectionId);
+        } else if (!legacyFallback) {
+          throw new dev.workbench.framework.api.CodedClientException(
+              dev.workbench.modelconnection.ModelPolicyService.MODEL_CONNECTION_REQUIRED,
+              "使用自带 Key 运行必须显式提供 modelConnectionId（不再静默回退默认连接）。");
+        } else {
+          draft.modelConnectionId =
+              connections
+                  .defaultConnectionId()
+                  .orElseThrow(
+                      () ->
+                          new IllegalArgumentException(
+                              "请先在「设置 → 模型与 API Key」配置并启用模型连接。"));
+        }
+      } else {
+        // 显式 MOCK/DEEPSEEK 优先于任何连接：不得被 modelConnectionId 静默改写成 USER。
+        if (modelPolicies != null) {
+          if (requestedMode == ModelMode.MOCK) modelPolicies.requireMockAllowed("创建运行");
+          if (requestedMode == ModelMode.DEEPSEEK) modelPolicies.requireHostLegacyAllowed("创建运行");
+        }
+      }
+    }
+    // 所有分支的统一收口：MOCK 与宿主机旧密钥必须在策略层显式放行（严格模式已在上面先行拒绝）。
+    if (modelPolicies != null) {
+      if (draft.mode == ModelMode.MOCK) modelPolicies.requireMockAllowed("创建运行");
+      if (draft.mode == ModelMode.DEEPSEEK) modelPolicies.requireHostLegacyAllowed("创建运行");
       if (draft.mode == ModelMode.USER)
-        draft.modelConnectionId =
-            connections
-                .defaultConnectionId()
-                .orElseThrow(() -> new IllegalArgumentException("请先在「设置 → 模型与 API Key」配置并启用模型连接。"));
+        modelPolicies.requireUserConnection(draft.modelConnectionId, "创建运行");
     }
     // 使用宿主机全局 DeepSeek 密钥属于特权动作：多用户模式下普通用户必须走自己的连接。
     if (draft.mode == ModelMode.DEEPSEEK) connections.requireLegacyKeyAccess();
@@ -128,8 +167,7 @@ final class RunCreationService {
         request.directoryScopes() == null ? List.of() : request.directoryScopes();
     draft.excludedPaths = request.excludedPaths() == null ? List.of() : request.excludedPaths();
     draft.maxCostMicros = request.maxCostMicros();
-    if (draft.mode == ModelMode.USER && draft.maxCostMicros != null)
-      throw new IllegalArgumentException("自带 Key 模型使用你自己的额度，平台费用硬预算仅适用于内置模型。");
+    // M1 解除历史禁令：BYOK 同样可以使用参考单价的费用硬预算（冻结/取价按连接键校验）。
     if (!draft.directoryScopes.isEmpty() && draft.workspaceId == null)
       throw new IllegalArgumentException("目录授权必须选择工作区。");
     if (!draft.excludedPaths.isEmpty() && draft.directoryScopes.isEmpty())

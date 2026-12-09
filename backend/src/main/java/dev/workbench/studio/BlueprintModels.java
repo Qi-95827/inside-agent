@@ -102,7 +102,7 @@ public final class BlueprintModels {
   /** 条件更新请求：{@code expectedDraftSha256} 不匹配返回 409。 */
   public record UpdateRequest(String expectedDraftSha256, Draft draft) {}
 
-  /** 启动请求：工作区、模型与幂等键。 */
+  /** 启动请求：工作区、模型与幂等键；费用硬预算可选，留空表示不启用。 */
   public record LaunchRequest(
       String workspaceId,
       String goal,
@@ -110,7 +110,28 @@ public final class BlueprintModels {
       String modelConnectionId,
       String clientRequestId,
       List<String> constraints,
-      List<String> acceptanceCriteria) {
+      List<String> acceptanceCriteria,
+      Long maxCostMicros) {
+    /** 兼容既有 7 参调用方：不启用费用硬预算。 */
+    public LaunchRequest(
+        String workspaceId,
+        String goal,
+        String modelMode,
+        String modelConnectionId,
+        String clientRequestId,
+        List<String> constraints,
+        List<String> acceptanceCriteria) {
+      this(
+          workspaceId,
+          goal,
+          modelMode,
+          modelConnectionId,
+          clientRequestId,
+          constraints,
+          acceptanceCriteria,
+          null);
+    }
+
     public LaunchRequest {
       constraints = constraints == null ? List.of() : List.copyOf(constraints);
       acceptanceCriteria =

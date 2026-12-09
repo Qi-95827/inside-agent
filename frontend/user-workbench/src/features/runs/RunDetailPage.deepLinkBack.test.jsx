@@ -123,7 +123,8 @@ function makeView(runId) {
   return {
     runId,
     taskId: `task-${runId}`,
-    runStatus: 'COMPLETED',
+    // 本文件验证深链/时间轴/焦点恢复；用进行中状态保持首次定焦在「空间」，终态定焦由 M2 专项测试覆盖。
+    runStatus: 'RUNNING',
     lastEventSeq: 10,
     nodes: [
       {
@@ -252,7 +253,7 @@ describe('RunDetailPage + 真实 NodeInspector + 真实 ExecutionTimelinePanel �
     );
 
     // 切到真实执行时间轴。
-    fireEvent.click(screen.getByRole('tab', { name: '执行时间轴' }));
+    fireEvent.click(screen.getByRole('button', { name: '时间轨' }));
     await screen.findByTestId('execution-timeline');
 
     // 1. 缩放区间（放大一次）并记录缩放边界。
@@ -328,7 +329,7 @@ describe('RunDetailPage + 真实 NodeInspector + 真实 ExecutionTimelinePanel �
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     // 2. 从时间轴选定 Span 进深链，先手动点关闭再后退：仍恢复时间轴与原选中 Span。
-    fireEvent.click(screen.getByRole('tab', { name: '执行时间轴' }));
+    fireEvent.click(screen.getByRole('button', { name: '时间轨' }));
     await screen.findByTestId('execution-timeline');
     fireEvent.click(screen.getByTestId('timeline-span-COMPACTION'));
     expect(screen.getByTestId('timeline-selected')).toHaveTextContent('r1:compaction:c1');
@@ -350,7 +351,7 @@ describe('RunDetailPage + 真实 NodeInspector + 真实 ExecutionTimelinePanel �
     fireEvent.click(screen.getByTestId('jump-other-run'));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
-    fireEvent.click(await screen.findByRole('tab', { name: '执行时间轴' }));
+    fireEvent.click(await screen.findByRole('button', { name: '时间轨' }));
     await screen.findByTestId('execution-timeline');
     expect(screen.queryByTestId('timeline-selected')).toBeNull();
   });

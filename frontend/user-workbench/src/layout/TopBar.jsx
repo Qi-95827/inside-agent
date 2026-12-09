@@ -288,28 +288,7 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
 
       {page?.status && <StatusChip value={page.status} />}
 
-      {page?.model?.label && (
-        <Tooltip title={page.model.readOnly ? t('topbar.modelReadonly') : t('topbar.modelHint')}>
-          <Box
-            sx={{
-              height: 32,
-              px: 1.5,
-              borderRadius: 8,
-              border: `1px solid ${googleTokens.outlineStrong}`,
-              display: { xs: 'none', sm: 'inline-flex' },
-              alignItems: 'center',
-              color: 'var(--wb-text-secondary)',
-              fontSize: 12.5,
-              whiteSpace: 'nowrap',
-              maxWidth: 190,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis'
-            }}
-          >
-            {page.model.label}
-          </Box>
-        </Tooltip>
-      )}
+      {/* M1：删除冗余只读模型胶囊；模型类别由首页/运行页就地展示，顶栏只保留状态、外观与双区通知。 */}
 
       {/*
         三态外观切换（浅色 / 深色 / 跟随系统）：单键循环，图标与文案同步当前模式，

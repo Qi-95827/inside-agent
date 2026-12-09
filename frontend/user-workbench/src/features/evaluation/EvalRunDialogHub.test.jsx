@@ -14,7 +14,13 @@ vi.mock('../../api/evalLab', () => ({
 }));
 
 vi.mock('../../hooks/useModelConnections', () => ({
-  useModelConnections: () => ({ data: { connections: [] } })
+  useModelConnections: () => ({
+    data: {
+      connections: [
+        { id: 'c1', displayName: '我的连接', modelName: 'deepseek-chat', enabled: true }
+      ]
+    }
+  })
 }));
 
 vi.mock('../../hooks/useEvalLab', () => {
@@ -90,10 +96,8 @@ describe('评测发起弹窗 · 公开集多选', () => {
     expect(screen.getByLabelText('启用已配置 MCP 工具')).toBeInTheDocument();
     expect(screen.getByText(/需独立 Docker 环境/)).toBeInTheDocument();
 
-    await userEvent.click(screen.getAllByRole('combobox')[1]);
-    await userEvent.click(
-      await screen.findByRole('option', { name: '模拟模型（免 Key，验证流程）' })
-    );
+    await userEvent.click(screen.getByLabelText('BYOK 模型连接'));
+    await userEvent.click(await screen.findByRole('option', { name: /我的连接/ }));
     await userEvent.click(screen.getByRole('button', { name: '开始评测' }));
 
     await waitFor(() => expect(startMock).toHaveBeenCalledTimes(1));

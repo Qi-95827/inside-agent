@@ -183,7 +183,9 @@ class RunForkServiceTest {
     var prepared =
         new dev.workbench.planning.CostLimitPort.PreparedInheritedLimit(
             1_000_000L, "price-1", "{\"mock\":\"price-1\"}");
-    when(costs.prepareInheritedLimit(sourceId.toString(), ModelMode.MOCK))
+    when(
+            costs.prepareInheritedLimit(
+                sourceId.toString(), ModelMode.MOCK, (String) null))
         .thenReturn(java.util.Optional.of(prepared));
 
     var forked =
@@ -196,7 +198,7 @@ class RunForkServiceTest {
     assertTrue(forkTask.memoryEnabled(), "记忆开关必须继承，不能被默认关掉");
     assertEquals(richTask(ModelMode.MOCK, true).roleBudgets(), forkTask.roleBudgets(), "角色预算不得被清空");
     assertEquals(richTask(ModelMode.MOCK, true).toolBudgets(), forkTask.toolBudgets(), "工具预算不得被清空");
-    verify(costs).prepareInheritedLimit(sourceId.toString(), ModelMode.MOCK);
+    verify(costs).prepareInheritedLimit(sourceId.toString(), ModelMode.MOCK, null);
     verify(costs).applyPreparedLimit(forked.runId(), prepared);
   }
 
@@ -217,8 +219,8 @@ class RunForkServiceTest {
     // 未显式覆盖时必须沿用源连接且复验启用归属，而不是悄悄换成当前默认连接或放行已禁用连接。
     assertEquals("conn-src", captor.getValue().modelConnectionId());
     verify(connections).requireEnabledOwned("conn-src");
-    // BYOK 走用户自己的额度，不继承平台费用上限，也不触发预算解析。
-    verify(costs, never()).prepareInheritedLimit(anyString(), any());
+    // BYOK 同样进入预算继承解析：有父账本时按目标连接冻结，无父账本时返回空且不写子账本。
+    verify(costs).prepareInheritedLimit(sourceId.toString(), ModelMode.USER, "conn-src");
     verify(costs, never()).applyPreparedLimit(anyString(), any());
 
     // 用户显式覆盖：只改变连接这一个变量。
@@ -232,7 +234,7 @@ class RunForkServiceTest {
     var overrideTask = overrideCaptor.getAllValues().get(1);
     assertEquals("conn-new", overrideTask.modelConnectionId());
     assertEquals(captor.getValue().roleBudgets(), overrideTask.roleBudgets());
-    verify(costs, never()).prepareInheritedLimit(anyString(), any());
+    verify(costs).prepareInheritedLimit(sourceId.toString(), ModelMode.USER, "conn-new");
   }
 
   @Test
@@ -293,7 +295,7 @@ class RunForkServiceTest {
     when(records.taskDefinition(taskId.toString())).thenReturn(richTask(ModelMode.MOCK, true));
     org.mockito.Mockito.doThrow(new IllegalStateException("平台未配置模型 deepseek-chat 的生效价格版本"))
         .when(costs)
-        .prepareInheritedLimit(sourceId.toString(), ModelMode.DEEPSEEK);
+        .prepareInheritedLimit(sourceId.toString(), ModelMode.DEEPSEEK, null);
 
     var error =
         assertThrows(

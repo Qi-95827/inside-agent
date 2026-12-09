@@ -3,6 +3,7 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Box, Button, Typography } from '@mui/material';
 import WorkbenchShell from './layout/WorkbenchShell';
 import AuthGate from './features/auth/AuthGate';
+import RequireAdmin from './features/auth/RequireAdmin';
 import MotionProvider from './components/MotionProvider';
 import { ToastProvider } from './components/ToastProvider';
 import { useThemeMode } from './theme/ThemeModeProvider';
@@ -66,8 +67,22 @@ export default function App() {
                 <Route path="studio" element={<StudioPage />} />
                 <Route path="agents" element={<AgentsPage />} />
                 <Route path="workspaces" element={<WorkspacesPage />} />
-                <Route path="evaluations" element={<EvaluationsPage />} />
-                <Route path="monitoring" element={<MonitoringPage />} />
+                <Route
+                  path="evaluations"
+                  element={
+                    <RequireAdmin>
+                      <EvaluationsPage />
+                    </RequireAdmin>
+                  }
+                />
+                <Route
+                  path="monitoring"
+                  element={
+                    <RequireAdmin>
+                      <MonitoringPage />
+                    </RequireAdmin>
+                  }
+                />
                 <Route path="architecture" element={<ArchitecturePage />} />
                 <Route path="settings" element={<SettingsPage />} />
                 <Route path="docs" element={<DocsPage />} />

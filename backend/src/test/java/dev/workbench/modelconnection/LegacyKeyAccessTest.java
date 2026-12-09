@@ -45,7 +45,7 @@ class LegacyKeyAccessTest {
     lenient().when(user.getId()).thenReturn("u1");
     lenient().when(user.getRole()).thenReturn(role);
     lenient().when(user.isLegacyClaimed()).thenReturn(legacyClaimed);
-    when(auth.initialized()).thenReturn(true);
+    lenient().when(auth.initialized()).thenReturn(true);
     lenient().when(auth.current()).thenReturn(Optional.of(user));
   }
 
@@ -87,7 +87,7 @@ class LegacyKeyAccessTest {
 
   @Test
   void backgroundThreadWithoutSessionCannotUseHostKey() {
-    when(auth.initialized()).thenReturn(true);
+    lenient().when(auth.initialized()).thenReturn(true);
     when(auth.current()).thenReturn(Optional.empty());
 
     assertFalse(service.legacyKeyAllowed());
@@ -95,7 +95,7 @@ class LegacyKeyAccessTest {
   }
 
   @Test
-  void listHidesLegacyEntryFromOrdinaryUsers() {
+  void listNeverExposesBuiltInMockOrLegacyEntry() {
     byte[] key = new byte[32];
     new SecureRandom(new byte[] {4, 2, 6}).nextBytes(key);
     var withLegacyKeyFile =
@@ -106,15 +106,12 @@ class LegacyKeyAccessTest {
 
     var view = withLegacyKeyFile.list();
 
-    assertTrue(
-        view.builtIns().stream().noneMatch(item -> "legacy-deepseek".equals(item.id())),
-        "即使宿主机存在旧密钥文件，普通用户也不应看到宿主机全局密钥条目");
-    assertTrue(view.builtIns().stream().anyMatch(item -> "mock".equals(item.id())));
-    verify(auth).initialized();
+    // M1 收口：纯 BYOK/Ollama 模式下不再下发 mock / legacy-deepseek 任何内置条目。
+    assertTrue(view.builtIns().isEmpty(), "不再下发内置模拟模型与宿主机旧密钥条目");
   }
 
   @Test
-  void listShowsLegacyEntryToAdminWhenKeyFileExists() {
+  void administratorAlsoSeesNoBuiltInLegacyEntryAfterM1() {
     byte[] key = new byte[32];
     new SecureRandom(new byte[] {4, 2, 6}).nextBytes(key);
     var withLegacyKeyFile =
@@ -125,13 +122,11 @@ class LegacyKeyAccessTest {
 
     var view = withLegacyKeyFile.list();
 
-    assertTrue(
-        view.builtIns().stream().anyMatch(item -> "legacy-deepseek".equals(item.id())),
-        "宿主机存在旧密钥文件时，管理员应能看到遗留兜底条目");
+    assertTrue(view.builtIns().isEmpty(), "即使存在旧密钥文件，也不再下发只读兜底条目");
   }
 
   @Test
-  void listOmitsLegacyEntryWhenKeyFileAbsentEvenForAdmin() {
+  void listStaysEmptyWhenKeyFileIsAbsent() {
     byte[] key = new byte[32];
     new SecureRandom(new byte[] {4, 2, 6}).nextBytes(key);
     var withoutLegacyKeyFile =
@@ -149,9 +144,6 @@ class LegacyKeyAccessTest {
 
     var view = withoutLegacyKeyFile.list();
 
-    assertTrue(
-        view.builtIns().stream().noneMatch(item -> "legacy-deepseek".equals(item.id())),
-        "宿主机未放置旧密钥文件时，任何角色都不应看到遗留兜底条目");
-    assertTrue(view.builtIns().stream().anyMatch(item -> "mock".equals(item.id())));
+    assertTrue(view.builtIns().isEmpty(), "宿主机未放置旧密钥文件时同样不下发内置条目");
   }
 }

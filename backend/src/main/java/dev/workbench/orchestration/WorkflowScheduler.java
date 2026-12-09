@@ -690,7 +690,8 @@ class WorkflowScheduler {
                     publisher,
                     node.id().toString(),
                     attributions,
-                    handoffTexts),
+                    handoffTexts)
+                    .withModelConnection(effectiveConnectionId),
                 node.definitionRef(),
                 node.definitionSha256(),
                 writeFiles)

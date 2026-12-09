@@ -3,6 +3,7 @@ import { Box, Drawer } from '@mui/material';
 import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
+import FloatingDock from './FloatingDock';
 import RouteFallback from './RouteFallback';
 import ErrorBoundary from '../components/ErrorBoundary';
 import CommandPalette from '../components/CommandPalette';
@@ -11,14 +12,15 @@ import { googleTokens } from '../theme/googleTheme';
 import { readSidebarCollapsed, writeSidebarCollapsed } from './navPreferences';
 
 /**
- * 极简双栏应用壳：左侧导航（240px，可折叠为 64px）+ 56px 扁平顶栏。
+ * InsideAgent 液态玻璃应用壳：左侧 56px 悬浮 Dock（>=760px）/ 底部 54px 五标签栏（<=759px）+ 极轻顶栏。
  *
  * <p>路由内容外面套了「错误边界 → Suspense」：单个页面渲染失败或懒加载 chunk 报错时，
  * 只有主区域降级，导航与顶栏仍然可用；边界以 `location.key` 复位，切换即可重试。
+ * 桌面端 Dock 悬浮在内容之上，主区域保留 80px 安全区，避免遮挡正文与焦点环。
  */
 export default function WorkbenchShell() {
   const [navOpen, setNavOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState(() => readSidebarCollapsed());
+  const [, setCollapsed] = useState(() => readSidebarCollapsed());
   // 命令面板由壳层持有开关：顶栏按钮与全局 Ctrl/⌘+K 共用同一份状态。
   const [paletteOpen, setPaletteOpen] = useState(false);
   const location = useLocation();
@@ -41,20 +43,19 @@ export default function WorkbenchShell() {
           bgcolor: googleTokens.canvas
         }}
       >
+        <FloatingDock />
+
         <Box
-          component="aside"
           sx={{
-            width: { md: collapsed ? 64 : 240 },
-            flexShrink: 0,
-            display: { xs: 'none', md: 'block' },
-            bgcolor: googleTokens.sidebar,
-            transition: 'width 150ms ease'
+            flex: 1,
+            minWidth: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            // 桌面 Dock 悬浮在最左侧：给正文留出安全区，窄屏留出底栏高度。
+            pl: { md: '80px' },
+            pb: { xs: '64px', md: 0 }
           }}
         >
-          <Sidebar collapsed={collapsed} onToggleCollapsed={handleToggleCollapsed} />
-        </Box>
-
-        <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
           <TopBar
             onOpenNav={() => setNavOpen(true)}
             onOpenCommandPalette={() => setPaletteOpen(true)}

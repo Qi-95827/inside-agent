@@ -1,6 +1,6 @@
-# 前端工程与视觉设计红线（V9 · Phase 0 基线）
+# 前端工程与视觉设计红线（V9 · Phase 0 基线 + InsideAgent M1 演进）
 
-> **文档定位**：`frontend/user-workbench` 的工程与视觉红线，是 [V9 概要设计](../docs/概要设计/V9_前端现代化体验重构与开源组件升级_概要设计.md) §1.4、§2.3 ~ §2.5、§3.2、§5.1 的可执行落地版本。
+> **文档定位**：`frontend/user-workbench` 的工程与视觉红线，是 [V9 概要设计](../docs/概要设计/V9_前端现代化体验重构与开源组件升级_概要设计.md) §1.4、§2.3 ~ §2.5、§3.2、§5.1 的可执行落地版本，并按 InsideAgent M1 封板结果增量演进（见第 8 章）。
 > **强制力**：Phase 1 ~ Phase 4 的任何 AI 或人工改动都必须先满足本文；与本文冲突的实现方案一律不进入主干。
 > **自动化**：本文第 4、5 章的核心红线由 [`src/test/frontendGuardrails.test.js`](user-workbench/src/test/frontendGuardrails.test.js) 静态守卫与五门禁强制校验，不依赖人工自觉。
 
@@ -157,3 +157,17 @@ npm run build
 - **Phase 0**：只落地本文档、静态守卫、TS/TSX Lint 覆盖与色值基线；**零后端改动、零数据库迁移、零 UI/布局/路由/业务逻辑改动**，不提前安装 Phase 2/3 业务依赖，不建空壳占位组件。
 - **Phase 1 ~ Phase 3**：在本文约束内实施；引入任何第 3.2 节组件时必须先落封装层再改业务页。
 - **Phase 3A 之后**：`src/theme/**` 之外的硬编码色值基线必须收缩为 0。
+
+---
+
+## 8. InsideAgent M1 液态玻璃演进（覆盖 §2、§1 的明确例外）
+
+本节按 InsideAgent M1 封板结论**有条件覆盖**第 2 章的部分旧禁令；未列出的条款继续有效。
+
+1. **允许的材料**：仅允许在**悬浮 Dock、灵动岛、右侧浮空检视片、轻浮层**四类容器上使用克制的 Apple Liquid Glass。**严禁**用于高频 SSE 流式正文区（该区域 `backdrop-filter` 恒为 `none`），严禁霓虹渐变、彩色光晕与粒子背景。
+2. **唯一声明位置**：全部玻璃表面、高光、描边与模糊半径只能定义在 `src/theme/palettes.ts`（语义值）与 `src/theme/workbenchTheme.ts`（`.ia-glass` / `.ia-glass-subtle` 类）。业务组件**只允许**消费 `var(--ia-*)` / `var(--wb-*)`，不得内联 `rgba(...)`、`backdrop-filter` 数值或十六进制色值；`frontendGuardrails.test.js` 的「零硬编码色 + 零近白 `rgba`」守卫 100% 保留。
+3. **双轨令牌**：`tokenDeclarations(mode)` 同时输出 `--wb-*` 与 `--ia-*`（Porcelain Light / Obsidian Dark），两套变量同源同值。新组件统一消费 `--ia-*`；旧页面继续消费 `--wb-*`，零破坏换肤。
+4. **可访问性降级**：`MuiCssBaseline` 内必须声明 `@media (prefers-reduced-transparency: reduce)`，自动把玻璃底切为 `var(--ia-surface-glass-solid)` 并设置 `backdrop-filter: none`；同时尊重 `prefers-reduced-motion`。
+5. **圆角层级**：灵动岛 `22px`、卡片 `16px`、晶片 `12px`、输入/次按钮 `10px`；仅筛选胶囊与 Dock 端点允许 `9999px`。
+6. **响应式断点**：`>=760px` 左侧 `56px` 悬浮玻璃 Dock；`<=759px` 底部 `54px` 五标签玻璃栏；右侧检视片在桌面端恒定位、永不掉底。
+7. **对比度**：正文 `>= 4.5:1`、图形/边框 `>= 3:1`，由 `src/theme/palettes.contrast.test.ts` 对双主题逐对断言，并新增 CTA/降级不透明底的 AA 断言。

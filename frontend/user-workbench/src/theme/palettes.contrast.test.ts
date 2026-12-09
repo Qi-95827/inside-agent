@@ -17,10 +17,12 @@ import {
   getDiagramPalette,
   getResolvedTokens,
   getTimelinePalette,
+  iaVarName,
   lightSyntax,
   lightTokens,
   parseHexColor,
   relativeLuminance,
+  tokenDeclarations,
   type WorkbenchTokens
 } from './palettes';
 
@@ -54,6 +56,18 @@ describe('色板基础能力', () => {
 
   it('Light / Dark 令牌键集合完全一致', () => {
     expect(Object.keys(darkTokens).sort()).toEqual(Object.keys(lightTokens).sort());
+  });
+
+  it('双轨令牌声明：--wb-* 与 --ia-* 同源输出且数量一致', () => {
+    const light = tokenDeclarations('light');
+    const dark = tokenDeclarations('dark');
+    expect(Object.keys(lightTokens).length).toBeGreaterThan(100);
+    expect(Object.keys(light).length).toBe(Object.keys(lightTokens).length * 2);
+    expect(light['--wb-surface-glass']).toBe(lightTokens.surfaceGlass);
+    expect(light['--ia-surface-glass']).toBe(lightTokens.surfaceGlass);
+    expect(light[iaVarName('ctaBg')]).toBe(lightTokens.ctaBg);
+    expect(dark['--ia-surface-glass']).toBe(darkTokens.surfaceGlass);
+    expect(dark[iaVarName('glassBlurLg')]).toBe(darkTokens.glassBlurLg);
   });
 });
 
@@ -102,6 +116,17 @@ describe.each(CASES)('$mode 模式可读性', ({ mode, tokens }) => {
 
   it('浮层（Tooltip）文字与其底色达到 AA', () => {
     expect(ratio(tokens.tooltipFg, tokens.tooltipBg)).toBeGreaterThanOrEqual(AA_TEXT);
+  });
+
+  it('液态玻璃令牌：CTA 与降级不透明底达到 AA，模糊半径可注入', () => {
+    expect(ratio(tokens.ctaFg, tokens.ctaBg)).toBeGreaterThanOrEqual(AA_TEXT);
+    // reduced-transparency 降级后必须仍然可读：正文与强调色都落在不透明底上。
+    expect(ratio(tokens.text, tokens.surfaceGlassSolid)).toBeGreaterThanOrEqual(7);
+    expect(ratio(tokens.accentMain, tokens.surfaceGlassSolid)).toBeGreaterThanOrEqual(AA_TEXT);
+    expect(ratio(tokens.textSecondary, tokens.surfaceGlassSolid)).toBeGreaterThanOrEqual(AA_TEXT);
+    expect(parseHexColor(tokens.surfaceGlassSolid), '降级底必须是不透明真实色值').not.toBeNull();
+    expect(tokens.glassBlurSm).toMatch(/^\d+px$/);
+    expect(tokens.glassBlurLg).toMatch(/^\d+px$/);
   });
 
   it('图表色板全部为可交给 Canvas 的真实十六进制色值', () => {

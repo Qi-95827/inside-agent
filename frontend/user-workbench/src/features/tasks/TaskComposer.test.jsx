@@ -42,6 +42,14 @@ describe('TaskComposer', () => {
           });
         }
         if (url === '/api/auth/csrf') return json(200, { token: 'csrf-token' });
+        if (url === '/api/model-connections')
+          return json(200, {
+            connections: [
+              { id: 'conn-1', displayName: '我的模型', modelName: 'deepseek-chat', enabled: true }
+            ],
+            builtIns: [],
+            presets: []
+          });
         if (url === '/api/tasks' && options?.method === 'POST') {
           created.push(JSON.parse(options.body));
           return json(200, { runId: 'run-1' });
@@ -71,6 +79,11 @@ describe('TaskComposer', () => {
     await user.click(await screen.findByRole('menuitem', { name: /agent\/work-1/ }));
   }
 
+  async function chooseModel(user) {
+    await user.click(await screen.findByRole('button', { name: /未选择模型连接/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /我的模型/ }));
+  }
+
   async function fillGoal(user) {
     await user.type(
       screen.getByPlaceholderText(/描述你想构建的功能/),
@@ -81,6 +94,7 @@ describe('TaskComposer', () => {
   it('默认收起高级配置，点击后展开', async () => {
     const user = userEvent.setup({ delay: null });
     setup();
+    await chooseModel(user);
 
     const summary = await screen.findByRole('button', { name: /高级运行配置/ });
     expect(summary).toHaveAttribute('aria-expanded', 'false');
@@ -91,6 +105,7 @@ describe('TaskComposer', () => {
   it('切换入口类型后主操作从“生成计划”变为“开始运行”', async () => {
     const user = userEvent.setup({ delay: null });
     setup();
+    await chooseModel(user);
 
     expect(await screen.findByRole('button', { name: '生成计划' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '通用目标' }));
@@ -101,6 +116,7 @@ describe('TaskComposer', () => {
     workspaces = [workspace];
     const user = userEvent.setup({ delay: null });
     setup();
+    await chooseModel(user);
 
     await chooseWorkspace(user);
     const bar = await screen.findByRole('group', { name: '工作区授权范围' });
@@ -127,6 +143,7 @@ describe('TaskComposer', () => {
     workspaces = [workspace];
     const user = userEvent.setup({ delay: null });
     setup();
+    await chooseModel(user);
 
     await chooseWorkspace(user);
     await user.click(screen.getByRole('button', { name: '测试' }));
@@ -146,6 +163,7 @@ describe('TaskComposer', () => {
     workspaces = [workspace];
     const user = userEvent.setup({ delay: null });
     setup();
+    await chooseModel(user);
 
     await chooseWorkspace(user);
     await user.click(screen.getByRole('button', { name: '指定子目录' }));
@@ -167,6 +185,7 @@ describe('TaskComposer', () => {
     workspaces = [workspace];
     const user = userEvent.setup({ delay: null });
     setup();
+    await chooseModel(user);
 
     await chooseWorkspace(user);
     await user.click(screen.getByRole('button', { name: '指定子目录' }));
@@ -181,6 +200,7 @@ describe('TaskComposer', () => {
     workspaces = [workspace];
     const user = userEvent.setup({ delay: null });
     setup();
+    await chooseModel(user);
 
     await chooseWorkspace(user);
     await user.click(screen.getByRole('button', { name: '指定文件' }));
@@ -203,6 +223,7 @@ describe('TaskComposer', () => {
   it('低频预算区默认折叠', async () => {
     const user = userEvent.setup({ delay: null });
     setup();
+    await chooseModel(user);
 
     await user.click(await screen.findByRole('button', { name: /高级运行配置/ }));
     const budget = screen.getByRole('button', { name: /高级预算调优/ });
@@ -216,6 +237,7 @@ describe('TaskComposer', () => {
     workspaces = [workspace];
     const user = userEvent.setup({ delay: null });
     setup();
+    await chooseModel(user);
 
     await chooseWorkspace(user);
     const summary = await screen.findByTestId('workspace-scope-summary');
@@ -247,6 +269,7 @@ describe('TaskComposer', () => {
     workspaces = [workspace];
     const user = userEvent.setup({ delay: null });
     setup();
+    await chooseModel(user);
 
     await chooseWorkspace(user);
     await user.click(screen.getByRole('button', { name: /高级运行配置/ }));
@@ -277,6 +300,7 @@ describe('TaskComposer', () => {
     workspaces = [workspace];
     const user = userEvent.setup({ delay: null });
     setup();
+    await chooseModel(user);
 
     await chooseWorkspace(user);
     await user.click(screen.getByRole('button', { name: '指定子目录' }));
@@ -293,6 +317,7 @@ describe('TaskComposer', () => {
     workspaces = [workspace];
     const user = userEvent.setup({ delay: null });
     setup();
+    await chooseModel(user);
 
     await chooseWorkspace(user);
     await user.click(screen.getByRole('button', { name: '指定文件' }));

@@ -39,13 +39,20 @@ public class ApiExceptionHandler {
     return Map.of("message", error.getMessage());
   }
 
+  /**
+   * 带稳定错误码的受控客户端错误（模型策略、参考单价、出站回环等）。
+   *
+   * <p>前端按 {@code errorCode} 决定补连接、补单价或提示本机回环开关，而不是解析本地化文案。
+   */
+  @ExceptionHandler(dev.workbench.framework.api.CodedClientException.class)
+  @ResponseStatus(HttpStatus.BAD_REQUEST)
+  public Map<String, String> coded(dev.workbench.framework.api.CodedClientException error) {
+    return Map.of("errorCode", error.errorCode(), "message", error.getMessage());
+  }
+
   @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
   @ResponseStatus(HttpStatus.BAD_REQUEST)
   public Map<String, String> invalid(RuntimeException error) {
-    return Map.of(
-        "message",
-        error.getMessage() == null
-            ? dev.workbench.framework.i18n.LocalizedMessages.get("operation.failed")
-            : error.getMessage());
+    return dev.workbench.framework.api.ApiErrorBodies.body(error);
   }
 }

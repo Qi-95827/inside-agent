@@ -220,7 +220,8 @@ const detail = {
 const view = {
   runId: 'r1',
   taskId: 'task-1',
-  runStatus: 'FAILED',
+  // 本文件聚焦三档视角/检查器交互：用进行中状态保持首次定焦在「空间」，避免与 M2 终态定焦语义耦合。
+  runStatus: 'RUNNING',
   reason: '写节点缺少授权文件',
   nodes: [
     { id: 'write', label: '修改', role: 'CODER', status: 'FAILED', kind: 'AGENT' },
@@ -465,7 +466,8 @@ describe('RunDetailPage 三档视角状态机', () => {
     });
 
     await waitFor(() => expect(screen.getByTestId('header-mode')).toHaveTextContent('simple'));
-    expect(screen.getByTestId('header-tab')).toHaveTextContent('flow');
+    // M2：COMPLETED 是终态，首次定焦必须落在交付视图；本断言同步新语义。
+    expect(screen.getByTestId('header-tab')).toHaveTextContent('output');
     expect(screen.getByTestId('header-diagnose')).toHaveTextContent('false');
     await waitFor(() => expect(screen.queryByText('运行 r1 工具权限受阻')).not.toBeInTheDocument());
     expect(diagSpy).not.toHaveBeenCalledWith('r2');
@@ -693,5 +695,51 @@ describe('RunDetailPage 深链后退状态机', () => {
     fireEvent.click(screen.getByTestId('nav-back'));
     await waitFor(() => expect(screen.getByTestId('header-mode')).toHaveTextContent('simple'));
     expect(screen.queryByTestId('node-inspector')).toBeNull();
+  });
+
+  it('M2：COMPLETED 首次定焦交付视图', async () => {
+    useRunExecution.mockReturnValue(executionState({ view: { ...view, runStatus: 'COMPLETED' } }));
+    renderPage('/runs/r1');
+    await waitFor(() => expect(screen.getByTestId('header-tab')).toHaveTextContent('output'));
+  });
+
+  it('M2：BLOCKED 首次定焦空间并在画布看到拦截节点', async () => {
+    useRunExecution.mockReturnValue(executionState({ view: { ...view, runStatus: 'BLOCKED' } }));
+    renderPage('/runs/r1');
+    await waitFor(() => expect(screen.getByTestId('header-tab')).toHaveTextContent('flow'));
+    expect(await screen.findByTestId('run-flow-graph')).toBeInTheDocument();
+  });
+
+  it('M2：RUNNING 首次定焦空间', async () => {
+    useRunExecution.mockReturnValue(executionState());
+    renderPage('/runs/r1');
+    await waitFor(() => expect(screen.getByTestId('header-tab')).toHaveTextContent('flow'));
+  });
+
+  it('M2：带深链进入 COMPLETED 时深链优先，绝不被终态定焦改写成交付', async () => {
+    useRunExecution.mockReturnValue(executionState({ view: { ...view, runStatus: 'COMPLETED' } }));
+    renderPage('/runs/r1?nodeId=review&glassbox=result');
+    await waitFor(() =>
+      expect(screen.getByTestId('node-inspector')).toHaveAttribute(
+        'data-glassbox',
+        expect.stringMatching(/^review:result:/)
+      )
+    );
+    expect(screen.getByTestId('header-tab')).toHaveTextContent('flow');
+  });
+
+  it('M2：用户手动切到时间轨后，SSE 刷新不得夺回首次定焦', async () => {
+    const { rerenderSame } = renderPage('/runs/r1');
+    await waitFor(() => expect(screen.getByTestId('header-tab')).toHaveTextContent('flow'));
+    fireEvent.click(screen.getByTestId('tab-timeline'));
+    await waitFor(() => expect(screen.getByTestId('header-tab')).toHaveTextContent('timeline'));
+
+    useRunExecution.mockReturnValue(
+      executionState({
+        view: { ...view, nodes: [...view.nodes], generatedAt: '2026-01-01T00:00:09Z' }
+      })
+    );
+    rerenderSame();
+    await waitFor(() => expect(screen.getByTestId('header-tab')).toHaveTextContent('timeline'));
   });
 });

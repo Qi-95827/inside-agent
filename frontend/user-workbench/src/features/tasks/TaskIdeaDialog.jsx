@@ -32,7 +32,7 @@ const entries = ['GENERAL', 'REQUIREMENT', 'DESIGN', 'CODE', 'TEST'];
 export default function TaskIdeaDialog({
   open,
   initialIdea = '',
-  initialModelMode = 'mock',
+  initialModelMode = '',
   initialModelConnectionId = null,
   onClose,
   onCreated,
@@ -44,11 +44,8 @@ export default function TaskIdeaDialog({
   const [idea, setIdea] = useState('');
   const [mode, setMode] = useState('LOCAL');
   const [form, setForm] = useState(null);
-  const [modelValue, setModelValue] = useState('mock');
+  const [modelValue, setModelValue] = useState('');
   const connectionList = connections.data?.connections ?? [];
-  const legacyDeepSeek = (connections.data?.builtIns ?? []).some(
-    item => item.id === 'legacy-deepseek'
-  );
   const [reviewPlan, setReviewPlan] = useState(true);
   const [draftStatus, setDraftStatus] = useState({ phase: null, error: '' });
   const [draftMeta, setDraftMeta] = useState({ prepared: null, idea: null });
@@ -88,15 +85,16 @@ export default function TaskIdeaDialog({
       const selected = overrideMode ?? mode;
       if (!targetIdea) return;
       const seq = ++draftSeqRef.current;
-      const targetMode = selected === 'LOCAL' ? 'LOCAL' : 'DEEPSEEK';
-      const selectedConnection = parseModelValue(selected);
+      const selection = parseModelValue(selected);
+      // 只有显式选择了自有连接才外呼；其余（含空值）一律走 0 外呼本地规则。
+      const targetMode = selection.modelConnectionId ? 'USER' : 'LOCAL';
       setPhase('draft');
       setError('');
       try {
         const draft = await tasksApi.draftIdea({
           idea: targetIdea,
           mode: targetMode,
-          modelConnectionId: selectedConnection.modelConnectionId,
+          modelConnectionId: selection.modelConnectionId,
           locale
         });
         // 迟到响应：弹窗已关闭、文本已改或已重新发起整理时，不得覆盖当前草稿与状态。
@@ -142,11 +140,7 @@ export default function TaskIdeaDialog({
       draftSeqRef.current += 1;
       return;
     }
-    const value = initialModelConnectionId
-      ? `user:${initialModelConnectionId}`
-      : initialModelMode === 'deepseek'
-        ? 'deepseek'
-        : 'mock';
+    const value = initialModelConnectionId ? `user:${initialModelConnectionId}` : '';
     if (!openedRef.current) {
       openedRef.current = true;
       // 父级执行连接只初始化执行模型；整理方式每次新开一律回到本地规则（零外呼），
@@ -178,6 +172,7 @@ export default function TaskIdeaDialog({
       throw new Error('约束（含交付物）及验收条件各最多 10 条，每条最多 300 字。');
     }
     const selection = parseModelValue(modelValue);
+    if (!selection.modelConnectionId) throw new Error(t('composer.connectionRequired'));
     return {
       goal: form.goal.trim(),
       entryKind: form.entryKind,
@@ -276,9 +271,7 @@ export default function TaskIdeaDialog({
             disabled={busy}
             sx={{ minWidth: 220 }}
           >
-            <ListSubheader>{t('idea.builtInNoKey')}</ListSubheader>
             <MenuItem value="LOCAL">{t('idea.localRules')}</MenuItem>
-            {legacyDeepSeek && <MenuItem value="deepseek">{t('idea.deepseekFile')}</MenuItem>}
             <ListSubheader>{t('composer.myModels')}</ListSubheader>
             {connectionList.map(connection => (
               <MenuItem key={connection.id} value={`user:${connection.id}`}>
@@ -303,7 +296,7 @@ export default function TaskIdeaDialog({
             {form ? t('idea.fillForm') : t('idea.manual')}
           </Button>
         </Stack>
-        {mode !== 'LOCAL' && (
+        {mode.startsWith('user:') && (
           <Typography variant="caption" color="text.secondary">
             {t('idea.sendNote', { model: modelSelectionLabel(connections.data, mode) })}
           </Typography>
@@ -348,10 +341,12 @@ export default function TaskIdeaDialog({
                   setModelValue(event.target.value);
                 }}
               >
-                <ListSubheader>{t('idea.builtInModels')}</ListSubheader>
-                <MenuItem value="mock">{t('composer.mockModel')}</MenuItem>
-                {legacyDeepSeek && <MenuItem value="deepseek">{t('idea.deepseekFile')}</MenuItem>}
                 <ListSubheader>{t('composer.myModels')}</ListSubheader>
+                {connectionList.length === 0 && (
+                  <MenuItem value="" disabled>
+                    {t('composer.noConnection')}
+                  </MenuItem>
+                )}
                 {connectionList.map(connection => (
                   <MenuItem key={connection.id} value={`user:${connection.id}`}>
                     {connection.displayName} · {connection.modelName}

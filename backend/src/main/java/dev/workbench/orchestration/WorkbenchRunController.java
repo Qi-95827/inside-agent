@@ -164,6 +164,6 @@ public class WorkbenchRunController {
   @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
   @ResponseStatus(HttpStatus.BAD_REQUEST)
   Object invalid(RuntimeException e) {
-    return Map.of("message", e.getMessage());
+    return dev.workbench.framework.api.ApiErrorBodies.body(e);
   }
 }

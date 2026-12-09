@@ -15,13 +15,14 @@ import OpenInNewRounded from '@mui/icons-material/OpenInNewRounded';
 import ArchiveOutlined from '@mui/icons-material/ArchiveOutlined';
 import UnarchiveOutlined from '@mui/icons-material/UnarchiveOutlined';
 import { useNavigate } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import StatusChip from '../../components/StatusChip';
 import EmptyState from '../../components/EmptyState';
 import { useTasks } from '../../hooks/useTasks';
 import { usePageChrome } from '../../layout/pageChrome';
 import { useToast } from '../../components/ToastProvider';
 import { tasksApi } from '../../api/tasks';
+import { samplesApi } from '../../api/samples';
 import { entryKindLabel, modelLabel, statusLabel } from '../../constants/labels';
 import { dateTime, oneLine, shortId } from '../../utils/format';
 import { googleTokens } from '../../theme/googleTheme';
@@ -48,6 +49,14 @@ export default function RunHistoryPage() {
   const [archived, setArchived] = useState(false);
   const [status, setStatus] = useState('ALL');
   const [keyword, setKeyword] = useState('');
+  // 只读标本来源筛选：`sample` 时改用服务端录制目录，绝不伪造任务行。
+  const [source, setSource] = useState('all');
+  const samples = useQuery({
+    queryKey: ['samples'],
+    queryFn: samplesApi.list,
+    staleTime: 60_000,
+    enabled: source === 'sample'
+  });
 
   usePageChrome({ trail: [{ label: t('nav.workspace') }, { label: t('nav.runs') }] });
 
@@ -138,6 +147,17 @@ export default function RunHistoryPage() {
               </MenuItem>
             ))}
           </TextField>
+          <TextField
+            select
+            size="small"
+            label={t('history.allSources')}
+            value={source}
+            onChange={event => setSource(event.target.value)}
+            sx={{ minWidth: 160 }}
+          >
+            <MenuItem value="all">{t('history.allSources')}</MenuItem>
+            <MenuItem value="sample">{t('history.samplesOnly')}</MenuItem>
+          </TextField>
           <FormControlLabel
             control={
               <Switch
@@ -157,84 +177,149 @@ export default function RunHistoryPage() {
           </Typography>
         )}
 
-        <Stack spacing={1.2}>
-          {rows.map(task => (
-            <Box
-              key={task.id}
-              sx={{
-                bgcolor: 'var(--wb-surface)',
-                border: `1px solid ${googleTokens.outline}`,
-                borderRadius: 4,
-                px: { xs: 1.75, sm: 2.25 },
-                py: 1.6,
-                display: 'flex',
-                gap: 1.5,
-                alignItems: { sm: 'center' },
-                flexDirection: { xs: 'column', sm: 'row' }
-              }}
-            >
-              <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Stack
-                  direction="row"
-                  spacing={0.9}
-                  sx={{ alignItems: 'center', flexWrap: 'wrap' }}
-                >
-                  <StatusChip value={task.taskStatus || task.status} />
-                  <Typography sx={{ fontSize: 14, fontWeight: 500 }}>
-                    {oneLine(task.goal, 90) || t('common.unnamedTask')}
-                  </Typography>
-                </Stack>
-                <Stack direction="row" spacing={1.2} sx={{ mt: 0.6, flexWrap: 'wrap' }}>
-                  <Typography
-                    variant="caption"
-                    sx={{ fontFamily: googleTokens.mono }}
-                    color="text.secondary"
+        {source === 'sample' && (
+          <Stack spacing={1.2}>
+            {(samples.data ?? []).map(item => (
+              <Box
+                key={item.sampleId}
+                sx={{
+                  bgcolor: 'var(--wb-surface)',
+                  border: `1px solid ${googleTokens.outline}`,
+                  borderRadius: 4,
+                  px: { xs: 1.75, sm: 2.25 },
+                  py: 1.6,
+                  display: 'flex',
+                  gap: 1.5,
+                  alignItems: { sm: 'center' },
+                  flexDirection: { xs: 'column', sm: 'row' }
+                }}
+              >
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Stack
+                    direction="row"
+                    spacing={0.9}
+                    sx={{ alignItems: 'center', flexWrap: 'wrap' }}
                   >
-                    #{shortId(task.runId)}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    {t('home.agentStatus', { status: statusLabel(task.status, locale) })}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    {entryKindLabel(task.entryKind, locale)}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    {modelLabel(task.modelMode, undefined, locale)}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    {dateTime(task.createdAt, locale)}
-                  </Typography>
-                  {task.archived && (
                     <Chip
                       size="small"
-                      label={t('labels.status.ARCHIVED')}
-                      sx={{ height: 20, bgcolor: 'var(--wb-neutral-bg)' }}
+                      label={t('samples.readOnly')}
+                      sx={{
+                        height: 20,
+                        bgcolor: 'var(--ia-accent-soft)',
+                        color: 'var(--ia-accent-main)'
+                      }}
                     />
-                  )}
-                </Stack>
-              </Box>
-              <Stack direction="row" spacing={0.75} sx={{ flexShrink: 0 }}>
+                    <Typography sx={{ fontSize: 14, fontWeight: 500 }}>
+                      {item.title || item.sampleId}
+                    </Typography>
+                  </Stack>
+                  <Typography variant="caption" color="text.secondary">
+                    {item.summary}
+                  </Typography>
+                </Box>
                 <Button
                   size="small"
                   startIcon={<OpenInNewRounded />}
-                  onClick={() => navigate(`/runs/${task.runId}`)}
+                  onClick={() => navigate(`/runs/${item.sampleId}`)}
                 >
                   {t('history.openRun')}
                 </Button>
-                <Button
-                  size="small"
-                  color="inherit"
-                  startIcon={task.archived ? <UnarchiveOutlined /> : <ArchiveOutlined />}
-                  onClick={() => archive(task)}
-                >
-                  {task.archived ? t('history.unarchive') : t('history.archive')}
-                </Button>
-              </Stack>
-            </Box>
-          ))}
-        </Stack>
+              </Box>
+            ))}
+          </Stack>
+        )}
 
-        {!tasks.isLoading && rows.length === 0 && (
+        {source !== 'sample' && (
+          <Stack spacing={1.2}>
+            {rows.map(task => (
+              <Box
+                key={task.id}
+                sx={{
+                  bgcolor: 'var(--wb-surface)',
+                  border: `1px solid ${googleTokens.outline}`,
+                  borderRadius: 4,
+                  px: { xs: 1.75, sm: 2.25 },
+                  py: 1.6,
+                  display: 'flex',
+                  gap: 1.5,
+                  alignItems: { sm: 'center' },
+                  flexDirection: { xs: 'column', sm: 'row' }
+                }}
+              >
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Stack
+                    direction="row"
+                    spacing={0.9}
+                    sx={{ alignItems: 'center', flexWrap: 'wrap' }}
+                  >
+                    <StatusChip value={task.taskStatus || task.status} />
+                    <Typography sx={{ fontSize: 14, fontWeight: 500 }}>
+                      {oneLine(task.goal, 90) || t('common.unnamedTask')}
+                    </Typography>
+                  </Stack>
+                  <Stack direction="row" spacing={1.2} sx={{ mt: 0.6, flexWrap: 'wrap' }}>
+                    <Typography
+                      variant="caption"
+                      sx={{ fontFamily: googleTokens.mono }}
+                      color="text.secondary"
+                    >
+                      #{shortId(task.runId)}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {t('home.agentStatus', { status: statusLabel(task.status, locale) })}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {entryKindLabel(task.entryKind, locale)}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {modelLabel(task.modelMode, undefined, locale)}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {dateTime(task.createdAt, locale)}
+                    </Typography>
+                    {task.modelMode === 'mock' && (
+                      <Chip
+                        size="small"
+                        label={t('run.historyMock')}
+                        sx={{
+                          height: 20,
+                          bgcolor: 'var(--wb-neutral-bg)',
+                          color: 'var(--wb-text-secondary)'
+                        }}
+                      />
+                    )}
+                    {task.archived && (
+                      <Chip
+                        size="small"
+                        label={t('labels.status.ARCHIVED')}
+                        sx={{ height: 20, bgcolor: 'var(--wb-neutral-bg)' }}
+                      />
+                    )}
+                  </Stack>
+                </Box>
+                <Stack direction="row" spacing={0.75} sx={{ flexShrink: 0 }}>
+                  <Button
+                    size="small"
+                    startIcon={<OpenInNewRounded />}
+                    onClick={() => navigate(`/runs/${task.runId}`)}
+                  >
+                    {t('history.openRun')}
+                  </Button>
+                  <Button
+                    size="small"
+                    color="inherit"
+                    startIcon={task.archived ? <UnarchiveOutlined /> : <ArchiveOutlined />}
+                    onClick={() => archive(task)}
+                  >
+                    {task.archived ? t('history.unarchive') : t('history.archive')}
+                  </Button>
+                </Stack>
+              </Box>
+            ))}
+          </Stack>
+        )}
+
+        {source !== 'sample' && !tasks.isLoading && rows.length === 0 && (
           <Box
             sx={{
               bgcolor: 'var(--wb-surface)',

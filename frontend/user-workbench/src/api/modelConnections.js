@@ -13,16 +13,15 @@ export const modelConnectionsApi = {
   estimateRun: runId => get(`/model-connections/runs/${runId}/estimate`)
 };
 
-/** 模型选择值：mock 或 user:<connectionId>；解析后直接对应后端字段。 */
+/** 模型选择值：user:<connectionId>；空串表示尚未选择，绝不回退内置模型。 */
 export function connectionValue(connection) {
-  return connection ? `user:${connection.id}` : 'mock';
+  return connection ? `user:${connection.id}` : '';
 }
 
 export function parseModelValue(value) {
   const text = String(value ?? '');
-  if (text.startsWith('user:'))
-    return { modelMode: 'user', modelConnectionId: text.slice(5) || null };
-  return { modelMode: text === 'deepseek' ? 'deepseek' : 'mock', modelConnectionId: null };
+  if (!text.startsWith('user:')) return { modelMode: '', modelConnectionId: null };
+  return { modelMode: 'user', modelConnectionId: text.slice(5) || null };
 }
 
 export function selectedConnection(list, value) {
@@ -37,8 +36,5 @@ export function modelSelectionLabel(list, value, locale = getCurrentLocale()) {
   const english = String(locale || '')
     .toLowerCase()
     .startsWith('en');
-  if (value === 'deepseek') {
-    return english ? 'DeepSeek Flash (local key file)' : 'DeepSeek Flash（本机密钥文件）';
-  }
-  return english ? 'Simulated model (no key)' : '模拟模型（免 Key）';
+  return english ? 'Select model connection' : '选择模型连接';
 }

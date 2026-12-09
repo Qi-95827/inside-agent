@@ -314,6 +314,11 @@ export default function StudioInspector({
       ? (agents.find(agent => agent.id === current.definitionId) ?? null)
       : null;
   const overrideValue = modelOverrideValue(current);
+  // 历史从内置模式（mock/deepseek）保存的覆盖只做只读提示；选择器本身只保留「继承」与自有连接。
+  const legacyOverride =
+    current.modelOverride && current.modelOverride.mode !== 'user'
+      ? current.modelOverride.mode
+      : null;
 
   return (
     <Box
@@ -474,7 +479,7 @@ export default function StudioInspector({
         <TextField
           select
           size="small"
-          value={overrideValue}
+          value={legacyOverride ? 'inherit' : overrideValue}
           onChange={event =>
             onChangeNode(current.key, {
               modelOverride: modelOverrideFromValue(event.target.value)
@@ -483,14 +488,17 @@ export default function StudioInspector({
           helperText={t('studio.inspector.modelOverrideHint')}
         >
           <MenuItem value="inherit">{t('studio.inspector.modelInherit')}</MenuItem>
-          <MenuItem value="mock">{t('studio.inspector.modelMock')}</MenuItem>
-          <MenuItem value="deepseek">{t('studio.inspector.modelDeepseek')}</MenuItem>
           {connections.map(connection => (
             <MenuItem key={connection.id} value={`user:${connection.id}`}>
               {connection.displayName || connection.modelName || connection.id}
             </MenuItem>
           ))}
         </TextField>
+        {legacyOverride && (
+          <Typography sx={{ fontSize: 11, color: googleTokens.textSecondary }}>
+            {t('studio.inspector.modelLegacyOverride', { mode: legacyOverride })}
+          </Typography>
+        )}
 
         <Divider />
         <SectionLabel>{t('studio.inspector.breakpoint')}</SectionLabel>

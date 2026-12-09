@@ -124,8 +124,39 @@ public class RunForkService {
   private final PlanEdgeContractStore contractsStore;
   private final dev.workbench.store.RunIterationRecordService iterations;
   private final org.springframework.transaction.support.TransactionTemplate tx;
+  private final dev.workbench.modelconnection.ModelPolicyService modelPolicies;
   private static final com.fasterxml.jackson.databind.ObjectMapper JSON =
       new com.fasterxml.jackson.databind.ObjectMapper();
+
+  /** 兼容旧装配（不注入统一模型策略）；生产装配使用带策略的十三参构造器。 */
+  public RunForkService(
+      PlanningRunReader records,
+      PlanService plans,
+      WorkspaceAuthorizationService workspaceAuthorization,
+      CandidateRunPersister taskCreations,
+      CandidateRunDispatcher runs,
+      ModelConnectionService connections,
+      RunEvidenceRecordService evidence,
+      RunForkRepository forks,
+      CostLimitPort costs,
+      dev.workbench.store.RunIterationRecordService iterations,
+      PlanEdgeContractStore contractsStore,
+      org.springframework.transaction.support.TransactionTemplate tx) {
+    this(
+        records,
+        plans,
+        workspaceAuthorization,
+        taskCreations,
+        runs,
+        connections,
+        evidence,
+        forks,
+        costs,
+        iterations,
+        contractsStore,
+        tx,
+        null);
+  }
 
   @org.springframework.beans.factory.annotation.Autowired
   public RunForkService(
@@ -140,7 +171,8 @@ public class RunForkService {
       CostLimitPort costs,
       dev.workbench.store.RunIterationRecordService iterations,
       PlanEdgeContractStore contractsStore,
-      org.springframework.transaction.support.TransactionTemplate tx) {
+      org.springframework.transaction.support.TransactionTemplate tx,
+      dev.workbench.modelconnection.ModelPolicyService modelPolicies) {
     this.records = records;
     this.plans = plans;
     this.contractsStore = contractsStore;
@@ -153,6 +185,7 @@ public class RunForkService {
     this.costs = costs;
     this.iterations = iterations;
     this.tx = tx;
+    this.modelPolicies = modelPolicies;
   }
 
   /** 兼容不含边契约存储的完整装配（既有测试与旧调用点）。 */
@@ -252,11 +285,10 @@ public class RunForkService {
     var prepared = prepare(task);
     ModelMode mode = mode(task, request2);
     String connectionId = connection(task, mode, request2.modelConnectionId());
-    // 跨平台切换模型前一次性冻结预算与价格绑定：缺价格/币种冲突在落库前拒绝，且不再二次查价。
-    var preparedLimit =
-        mode == ModelMode.USER
-            ? java.util.Optional.<CostLimitPort.PreparedInheritedLimit>empty()
-            : costs.prepareInheritedLimit(sourceRunId, mode);
+    // 跨平台/跨连接切换模型前一次性冻结预算与价格绑定：缺价格/币种冲突在落库前拒绝，且不再二次查价。
+    // BYOK 有父硬预算时同样必须继承：同连接沿用父冻结价，换连接按目标连接冻结参考单价并校验币种，
+    // 绝不静默丢弃父费用上限。
+    var preparedLimit = costs.prepareInheritedLimit(sourceRunId, mode, connectionId);
     String nodeKey = nodeKey(sourceRunId, request2.sourceNodeKey());
     var plan = plan(sourceRunId, nodeKey, addendum);
 
@@ -704,15 +736,20 @@ public class RunForkService {
   }
 
   private ModelMode mode(TaskDefinition task, Request request) {
-    if (request.modelMode() == null || request.modelMode().isBlank()) return task.modelMode();
-    return ModelMode.fromCode(request.modelMode().strip());
+    ModelMode mode =
+        request.modelMode() == null || request.modelMode().isBlank()
+            ? task.modelMode()
+            : ModelMode.fromCode(request.modelMode().strip());
+    // 历史 MOCK/DEEPSEEK 运行仍可完整回看，但生产策略下禁止据此继续假跑。
+    if (modelPolicies != null) modelPolicies.requireMode(mode, "分叉运行");
+    return mode;
   }
 
   /**
    * 模型覆盖的权限校验。
    *
    * <p>两种模式的特权完全不同：宿主机全局 DeepSeek 密钥是平台特权，只有 {@code DEEPSEEK} 才需要；自带 Key
-   * 走的是用户自己的额度与已启用连接，普通用户即可，不能误加平台特权校验。
+   * 走的是用户自己的额度与已启用连接，普通用户即可，不能误加平台特权校验。生产策略下不再静默回退默认连接。
    */
   private String connection(TaskDefinition source, ModelMode mode, String requested) {
     if (mode == ModelMode.DEEPSEEK) {
@@ -726,6 +763,11 @@ public class RunForkService {
         && source.modelConnectionId() != null
         && !source.modelConnectionId().isBlank())
       return connections.requireEnabledOwned(source.modelConnectionId());
+    boolean legacyFallback = modelPolicies == null || modelPolicies.legacyFallbackAllowed();
+    if (!legacyFallback)
+      throw new dev.workbench.framework.api.CodedClientException(
+          dev.workbench.modelconnection.ModelPolicyService.MODEL_CONNECTION_REQUIRED,
+          "源运行没有可继承的自有模型连接；分叉前请显式选择已启用的 BYOK/Ollama 连接。");
     return connections
         .defaultConnectionId()
         .orElseThrow(

@@ -116,6 +116,25 @@ export interface WorkbenchTokens {
   tooltipFg: string;
   chartAxis: string;
   chartSplit: string;
+  // InsideAgent 液态玻璃（M1）：双主题语义字段，同时输出 --wb-* 与 --ia-*
+  /** 半透明玻璃表面（Porcelain Light / Obsidian Dark）。 */
+  surfaceGlass: string;
+  /** reduced-transparency 降级后的不透明表面。 */
+  surfaceGlassSolid: string;
+  /** 玻璃描边（向内收的 1px 高光边界）。 */
+  glassBorder: string;
+  /** 顶部高光（1px 内阴影）。 */
+  glassHighlight: string;
+  /** 轻浮层模糊半径。 */
+  glassBlurSm: string;
+  /** 悬浮 Dock / 灵动岛模糊半径。 */
+  glassBlurLg: string;
+  /** 唯一主行动（CTA）底色与前景。 */
+  ctaBg: string;
+  ctaFg: string;
+  /** InsideAgent 强调色（正文/图标）与其柔底。 */
+  accentMain: string;
+  accentSoft: string;
   /** 半透明阴影基色（RGB 三元组，供 `rgba(var(--wb-shadow-rgb), α)` 使用）。 */
   shadowRgb: string;
   /** 主色基色（RGB 三元组，供半透明渐变与聚焦光晕使用）。 */
@@ -234,6 +253,17 @@ export const lightTokens: WorkbenchTokens = {
   tooltipFg: '#FFFFFF',
   chartAxis: '#5F6368',
   chartSplit: '#E0E3E7',
+  // Porcelain Light 液态玻璃：白瓷半透明表面 + 内收高光，不使用霓虹与重投影。
+  surfaceGlass: 'rgba(255, 255, 255, 0.72)',
+  surfaceGlassSolid: '#F4F5F8',
+  glassBorder: 'rgba(255, 255, 255, 0.78)',
+  glassHighlight: 'rgba(255, 255, 255, 0.92)',
+  glassBlurSm: '10px',
+  glassBlurLg: '22px',
+  ctaBg: '#1765CC',
+  ctaFg: '#FFFFFF',
+  accentMain: '#1967D2',
+  accentSoft: '#E8F0FE',
   shadowRgb: '60, 64, 67',
   primaryRgb: '25, 103, 210',
   errorRgb: '197, 34, 31',
@@ -350,6 +380,17 @@ export const darkTokens: WorkbenchTokens = {
   tooltipFg: '#E8EAED',
   chartAxis: '#A8B0B9',
   chartSplit: '#333A42',
+  // Obsidian Dark 液态玻璃：深墨半透明表面，靠 1px 高光描边分层，不靠发光。
+  surfaceGlass: 'rgba(18, 22, 31, 0.72)',
+  surfaceGlassSolid: '#131722',
+  glassBorder: 'rgba(255, 255, 255, 0.10)',
+  glassHighlight: 'rgba(255, 255, 255, 0.14)',
+  glassBlurSm: '10px',
+  glassBlurLg: '22px',
+  ctaBg: '#4C8DF6',
+  ctaFg: '#0B1B33',
+  accentMain: '#8AB4F8',
+  accentSoft: '#1F2B3A',
   shadowRgb: '0, 0, 0',
   primaryRgb: '138, 180, 248',
   errorRgb: '242, 139, 130',
@@ -707,12 +748,22 @@ export function cssVarName(key: string): string {
   return `--wb-${key.replace(/[A-Z]/g, match => `-${match.toLowerCase()}`)}`;
 }
 
-/** 令牌对象 → `--wb-*` 声明表，供主题注入 `:root` 与 `[data-wb-theme="dark"]`。 */
+/** InsideAgent 令牌前缀：同一份语义值双轨输出，旧页面消费 `--wb-*`，新组件消费 `--ia-*`。 */
+export function iaVarName(key: string): string {
+  return `--ia-${key.replace(/[A-Z]/g, match => `-${match.toLowerCase()}`)}`;
+}
+
+/**
+ * 令牌对象 → `--wb-*` + `--ia-*` 双轨声明表，供主题注入 `:root` 与 `[data-wb-theme="dark"]`。
+ *
+ * <p>双轨同源保证 Light / Dark 切换时两套变量永不漂移；新组件只消费 `var(--ia-*)`，无需感知旧命名。
+ */
 export function tokenDeclarations(mode: ThemeMode): Record<string, string> {
   const tokens = getResolvedTokens(mode) as unknown as Record<string, string>;
   const declarations: Record<string, string> = {};
   for (const [key, value] of Object.entries(tokens)) {
     declarations[cssVarName(key)] = value;
+    declarations[iaVarName(key)] = value;
   }
   return declarations;
 }

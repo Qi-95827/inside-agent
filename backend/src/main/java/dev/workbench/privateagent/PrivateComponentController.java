@@ -125,9 +125,18 @@ public class PrivateComponentController {
   }
 
   public record DraftRequest(
-      String idea, String mode, String currentDraft, String refinementFeedback) {
+      String idea,
+      String mode,
+      String currentDraft,
+      String refinementFeedback,
+      String modelConnectionId) {
+    /** 兼容不含 BYOK 连接的旧调用。 */
+    public DraftRequest(String idea, String mode, String currentDraft, String refinementFeedback) {
+      this(idea, mode, currentDraft, refinementFeedback, null);
+    }
+
     public DraftRequest(String idea, String mode) {
-      this(idea, mode, null, null);
+      this(idea, mode, null, null, null);
     }
   }
 
@@ -139,7 +148,8 @@ public class PrivateComponentController {
             : (request.currentDraft() == null ? "" : request.currentDraft() + "\n\n")
                 + "新一轮修订要求："
                 + request.refinementFeedback(),
-        request.mode());
+        request.mode(),
+        request.modelConnectionId());
   }
 
   /** 同源权限漏斗预览：直接复用运行期授予解析，不写库、不注册工具。 */

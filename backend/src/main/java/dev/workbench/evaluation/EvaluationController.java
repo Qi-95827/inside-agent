@@ -18,6 +18,7 @@ public class EvaluationController {
   private final EvaluationComparisonService comparisons;
   private final BugEvidenceAssessmentService bugAssessments;
   private final EvaluationSuiteService suites;
+  private final dev.workbench.ownership.OwnershipService ownership;
 
   public record Detail(EvaluationBatch batch, List<EvaluationCase> cases) {}
 
@@ -30,12 +31,14 @@ public class EvaluationController {
       EvaluationRepository repository,
       EvaluationComparisonService comparisons,
       BugEvidenceAssessmentService bugAssessments,
-      EvaluationSuiteService suites) {
+      EvaluationSuiteService suites,
+      dev.workbench.ownership.OwnershipService ownership) {
     this.service = service;
     this.repository = repository;
     this.comparisons = comparisons;
     this.bugAssessments = bugAssessments;
     this.suites = suites;
+    this.ownership = ownership;
   }
 
   @PostMapping
@@ -77,9 +80,16 @@ public class EvaluationController {
     return new Detail(repository.get(id), repository.cases(id));
   }
 
-  /** 只评估已有记录，不会启动测试或修改工作区。 */
+  /**
+   * 只评估已有记录，不会启动测试或修改工作区。
+   *
+   * <p>该端点是管理员前缀下唯一的普通用户例外（精确 {@code GET} 路径）；归属校验必须在这里完成：
+   * 运行不存在 → {@code 404}，属于他人 → {@code 403}，与全站 {@code OwnershipService} +
+   * {@code ApiExceptionHandler} 的映射语义保持一致。
+   */
   @GetMapping("/bug-evidence")
   public BugEvidenceAssessment assessBugEvidence(@RequestParam String runId) {
+    ownership.requireRun(runId);
     return bugAssessments.assess(runId);
   }
 

@@ -45,6 +45,7 @@ public class PlanCandidateService {
       dev.workbench.ownership.OwnershipService ownership,
       dev.workbench.privateagent.PrivateAgentCatalog privateAgents,
       dev.workbench.modelconnection.ModelConnectionService modelConnections,
+      dev.workbench.modelconnection.ModelPolicyService modelPolicies,
       CandidateBudgetValidator budgetValidator,
       @org.springframework.beans.factory.annotation.Qualifier("planningExecutor")
           ExecutorService executor) {
@@ -62,6 +63,7 @@ public class PlanCandidateService {
             ownership,
             privateAgents,
             modelConnections,
+            modelPolicies,
             json,
             tx,
             executor);
@@ -75,6 +77,7 @@ public class PlanCandidateService {
             runs,
             records,
             modelConnections,
+            modelPolicies,
             budgetValidator,
             tx);
     this.revision = new PlanCandidateRevisionService(candidates, validator, scopes, tx);
@@ -112,6 +115,7 @@ public class PlanCandidateService {
         tx,
         ownership,
         privateAgents,
+        null,
         null,
         budgetValidator,
         executor);
@@ -166,7 +170,26 @@ public class PlanCandidateService {
       int expectedInputVersion,
       String modelMode,
       Long maxCostMicros,
-      String modelConnectionId) {
+      String modelConnectionId,
+      Long maxReportedTokens) {
+    /** 兼容不含 Token 上限的六参调用。 */
+    public ConfirmRequest(
+        String expectedCandidateSha256,
+        String expectedInputSha256,
+        int expectedInputVersion,
+        String modelMode,
+        Long maxCostMicros,
+        String modelConnectionId) {
+      this(
+          expectedCandidateSha256,
+          expectedInputSha256,
+          expectedInputVersion,
+          modelMode,
+          maxCostMicros,
+          modelConnectionId,
+          null);
+    }
+
     /** 兼容未使用自带 Key 的旧调用。 */
     public ConfirmRequest(
         String expectedCandidateSha256,
@@ -180,6 +203,7 @@ public class PlanCandidateService {
           expectedInputVersion,
           modelMode,
           maxCostMicros,
+          null,
           null);
     }
   }

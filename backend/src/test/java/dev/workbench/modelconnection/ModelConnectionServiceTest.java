@@ -191,7 +191,7 @@ class ModelConnectionServiceTest {
 
     var view = service.list();
     assertTrue(view.connections().isEmpty());
-    assertTrue(view.builtIns().stream().anyMatch(item -> item.id().equals("mock")));
+    assertTrue(view.builtIns().isEmpty(), "纯 BYOK/Ollama 模式不再下发内置 mock 条目");
     assertTrue(view.presets().stream().anyMatch(item -> item.providerType().equals("DEEPSEEK")));
   }
 }

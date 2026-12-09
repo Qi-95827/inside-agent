@@ -44,6 +44,7 @@ class PlanCandidateConfirmationService {
   private final PlanningRunReader records;
   private final CandidateBudgetValidator budgetValidator;
   private final dev.workbench.modelconnection.ModelConnectionService connections;
+  private final dev.workbench.modelconnection.ModelPolicyService modelPolicies;
   private final TransactionTemplate tx;
 
   PlanCandidateConfirmationService(
@@ -55,6 +56,7 @@ class PlanCandidateConfirmationService {
       CandidateRunDispatcher runs,
       PlanningRunReader records,
       dev.workbench.modelconnection.ModelConnectionService connections,
+      dev.workbench.modelconnection.ModelPolicyService modelPolicies,
       CandidateBudgetValidator budgetValidator,
       TransactionTemplate tx) {
     this.store = store;
@@ -65,6 +67,7 @@ class PlanCandidateConfirmationService {
     this.runs = runs;
     this.records = records;
     this.connections = connections;
+    this.modelPolicies = modelPolicies;
     this.budgetValidator = budgetValidator;
     this.tx = tx;
   }
@@ -80,29 +83,47 @@ class PlanCandidateConfirmationService {
     PlanCandidateDraft draft = store.read(row.getCandidateJson(), PlanCandidateDraft.class);
     workspaces.requireCurrent(row, input);
     var validated = requireCurrentPlan(draft, input, row);
-    ModelMode requestedMode =
-        ModelMode.fromCode(request.modelMode() == null ? "mock" : request.modelMode().strip());
-    String connectionId =
-        request.modelConnectionId() == null || request.modelConnectionId().isBlank()
+    boolean legacyFallback = modelPolicies == null || modelPolicies.legacyFallbackAllowed();
+    String requestedText =
+        request.modelMode() == null || request.modelMode().isBlank()
             ? null
-            : connections.requireEnabledOwned(request.modelConnectionId());
-    if (requestedMode == ModelMode.USER && connectionId == null)
+            : request.modelMode().strip();
+    if (requestedText == null && !legacyFallback)
+      throw new dev.workbench.framework.api.CodedClientException(
+          dev.workbench.modelconnection.ModelPolicyService.MODEL_CONNECTION_REQUIRED,
+          "确认运行必须显式声明 modelMode 并选择已启用的自有模型连接（BYOK/Ollama）；"
+              + "连接标识本身不能反向推断模型意图。");
+    ModelMode requestedMode = ModelMode.fromCode(requestedText == null ? "mock" : requestedText);
+    // 先裁决模式，再决定是否解析连接：非 USER 模式绝不触碰 modelConnectionId，避免把显式 MOCK/DEEPSEEK
+    // 或缺失模式静默改写成 BYOK。
+    String connectionId = null;
+    if (requestedMode == ModelMode.USER) {
       connectionId =
-          connections
-              .defaultConnectionId()
-              .orElseThrow(() -> new IllegalArgumentException("请先在「设置 → 模型与 API Key」配置并启用模型连接。"));
-    if (requestedMode != ModelMode.USER) connectionId = null;
+          request.modelConnectionId() == null || request.modelConnectionId().isBlank()
+              ? null
+              : connections.requireEnabledOwned(request.modelConnectionId());
+      if (connectionId == null) {
+        if (!legacyFallback)
+          throw new dev.workbench.framework.api.CodedClientException(
+              dev.workbench.modelconnection.ModelPolicyService.MODEL_CONNECTION_REQUIRED,
+              "确认 BYOK 运行必须显式提供 modelConnectionId（不再静默回退默认连接）。");
+        connectionId =
+            connections
+                .defaultConnectionId()
+                .orElseThrow(() -> new IllegalArgumentException("请先在「设置 → 模型与 API Key」配置并启用模型连接。"));
+      }
+    } else if (modelPolicies != null) {
+      if (requestedMode == ModelMode.MOCK) modelPolicies.requireMockAllowed("候选确认");
+      if (requestedMode == ModelMode.DEEPSEEK) modelPolicies.requireHostLegacyAllowed("候选确认");
+    }
     var actualModes = actualModes(validated.nodes(), requestedMode);
-    var actualModels = actualModels(actualModes, requestedMode);
-    // 任一节点将使用宿主机全局 DeepSeek 密钥时，都要求当前账号具备该特权。
-    if (connections != null && actualModes.contains(ModelMode.DEEPSEEK))
-      connections.requireLegacyKeyAccess();
-    if (request.maxCostMicros() != null && actualModels.contains(ModelKind.USER_CONNECTION))
-      throw new IllegalArgumentException("自带 Key 模型使用你自己的额度，平台费用硬预算仅适用于内置模型。");
+    requireAllowedNodeModes(validated.nodes(), requestedMode, connectionId, legacyFallback);
     BudgetPricing pricing =
         request.maxCostMicros() == null
             ? null
-            : budgetValidator.requireBudgetPricing(actualModels, request.maxCostMicros());
+            : budgetValidator.requireBudgetPricingFor(
+                priceRequests(validated.nodes(), requestedMode, connectionId),
+                request.maxCostMicros());
     ModelMode mode = actualModes.size() == 1 ? actualModes.iterator().next() : requestedMode;
     String workspaceId = workspaces.prepare(row, input);
     var prepared = workspaces.prepareScope(workspaceId, input);
@@ -114,7 +135,7 @@ class PlanCandidateConfirmationService {
     var task =
         taskDefinition(
             taskId, input, mode, workspaceId, mode == ModelMode.USER ? connectionId : null);
-    var limits = defaultRunLimits();
+    var limits = limits(request.maxReportedTokens());
     var alreadyCreated = new AtomicReference<String>();
     tx.executeWithoutResult(
         status ->
@@ -187,6 +208,9 @@ class PlanCandidateConfirmationService {
     if (request.maxCostMicros() != null
         && (request.maxCostMicros() < 1 || request.maxCostMicros() > 1_000_000_000L))
       throw new IllegalArgumentException("费用硬预算超出允许范围。");
+    if (request.maxReportedTokens() != null
+        && (request.maxReportedTokens() < 1 || request.maxReportedTokens() > 1_000_000))
+      throw new IllegalArgumentException("已报告 Token 上限须在 1 至 1000000 之间。");
   }
 
   /** 客户端回传的候选摘要、输入摘要和版本必须与保存值一致。 */
@@ -228,13 +252,116 @@ class PlanCandidateConfirmationService {
     return actualModes;
   }
 
-  private static LinkedHashSet<ModelKind> actualModels(
-      LinkedHashSet<ModelMode> actualModes, ModelMode requestedMode) {
-    var actualModels = new LinkedHashSet<ModelKind>();
-    for (ModelMode actualMode : actualModes) actualModels.add(ModelKind.forMode(actualMode));
-    // 只有实际节点模型需要价格；用户选择的运行模型在全部节点固定时不会执行。
-    if (actualModels.isEmpty()) actualModels.add(ModelKind.forMode(requestedMode));
-    return actualModels;
+  /**
+   * 逐节点核对 FIXED 覆写：生产策略下禁止把节点固定为 MOCK/DEEPSEEK，USER 必须有可用连接。
+   *
+   * <p>拒绝信息带上节点标题，前端可直接定位到具体节点而不是笼统提示「模型不可用」。
+   */
+  private void requireAllowedNodeModes(
+      List<PlanCandidateValidator.ResolvedNode> nodes,
+      ModelMode requestedMode,
+      String connectionId,
+      boolean legacyFallback) {
+    var policy = modelPolicies;
+    for (var resolved : nodes) {
+      var binding = resolved.binding();
+      if (binding == null || !"FIXED".equals(binding.modelStrategy())) continue;
+      String label = resolved.node().title() == null ? resolved.node().key() : resolved.node().title();
+      ModelMode nodeMode;
+      try {
+        nodeMode = ModelMode.fromCode(binding.modelMode());
+      } catch (RuntimeException invalid) {
+        throw new IllegalArgumentException("节点「" + label + "」的固定模型模式无效：" + binding.modelMode());
+      }
+      if (policy == null) {
+        // 仅存在于不注入策略的极旧单元测试装配；生产装配始终注入策略。
+        if (nodeMode == ModelMode.USER && connectionId == null)
+          throw new IllegalArgumentException("节点「" + label + "」固定为自带 Key，但本次确认未提供可用连接。");
+        continue;
+      }
+      switch (nodeMode) {
+        case MOCK ->
+            throwPolicy(
+                dev.workbench.modelconnection.ModelPolicyService.MODEL_CONNECTION_REQUIRED,
+                "节点「" + label + "」被固定为内置模拟模型；生产环境已关闭 MOCK，请改为 BYOK/Ollama 连接。",
+                legacyFallback,
+                () -> policy.requireMockAllowed("节点「" + label + "」"));
+        case DEEPSEEK ->
+            throwPolicy(
+                dev.workbench.modelconnection.ModelPolicyService.HOST_LEGACY_KEY_DISABLED,
+                "节点「" + label + "」被固定为宿主机旧 DeepSeek 密钥；生产环境已关闭该回退。",
+                legacyFallback,
+                () -> policy.requireHostLegacyAllowed("节点「" + label + "」"));
+        case USER -> {
+          if (connectionId == null)
+            throw new dev.workbench.framework.api.CodedClientException(
+                dev.workbench.modelconnection.ModelPolicyService.MODEL_CONNECTION_REQUIRED,
+                "节点「" + label + "」固定为自带 Key 模型，但本次确认未提供可用连接。");
+        }
+      }
+    }
+    // 任务级模式也必须经过同一策略（例如全部节点固定时任务级模式仍被记录与派发）。
+    if (policy == null) return;
+    if (requestedMode == ModelMode.MOCK) policy.requireMockAllowed("候选确认");
+    if (requestedMode == ModelMode.DEEPSEEK) policy.requireHostLegacyAllowed("候选确认");
+    if (requestedMode == ModelMode.USER) policy.requireUserConnection(connectionId, "候选确认");
+    if (requestedMode == ModelMode.DEEPSEEK && connections != null)
+      connections.requireLegacyKeyAccess();
+  }
+
+  /** 生产严格模式直接抛稳定错误码；兼容模式仍走策略（由开关决定是否放行）。 */
+  private static void throwPolicy(
+      String errorCode, String message, boolean legacyFallback, Runnable policyCheck) {
+    if (!legacyFallback)
+      throw new dev.workbench.framework.api.CodedClientException(errorCode, message);
+    policyCheck.run();
+  }
+
+  /**
+   * 本次运行实际涉及的价格条目：任务级模式 + 每个 FIXED 节点；BYOK 条目绑定任务级连接。
+   *
+   * <p>节点级固定为 USER 时沿用本次确认的 BYOK 连接（候选绑定当前只冻结模型模式，不冻结连接），
+   * 因此同一候选里的 BYOK 节点共享同一连接；多连接并存由 Studio 蓝图入口支持。
+   */
+  private static List<dev.workbench.planning.CandidateBudgetValidator.PriceRequest> priceRequests(
+      List<PlanCandidateValidator.ResolvedNode> nodes,
+      ModelMode requestedMode,
+      String connectionId) {
+    var requests =
+        new java.util.ArrayList<dev.workbench.planning.CandidateBudgetValidator.PriceRequest>();
+    var seen = new java.util.LinkedHashSet<String>();
+    for (var resolved : nodes) {
+      var binding = resolved.binding();
+      ModelMode mode =
+          binding != null && "FIXED".equals(binding.modelStrategy())
+              ? ModelMode.fromCode(binding.modelMode())
+              : requestedMode;
+      ModelKind kind = ModelKind.forMode(mode);
+      String key = kind == ModelKind.USER_CONNECTION ? "user:" + connectionId : kind.code();
+      if (seen.add(key)) requests.add(new dev.workbench.planning.CandidateBudgetValidator.PriceRequest(kind, kind == ModelKind.USER_CONNECTION ? connectionId : null));
+    }
+    if (requests.isEmpty()) {
+      ModelKind kind = ModelKind.forMode(requestedMode);
+      requests.add(
+          new dev.workbench.planning.CandidateBudgetValidator.PriceRequest(
+              kind, kind == ModelKind.USER_CONNECTION ? connectionId : null));
+    }
+    return requests;
+  }
+
+  /** 候选确认的 Token 上限：显式传入时覆盖默认预算，为空即不设 Token 封顶。 */
+  static RunLimits limits(Long maxReportedTokens) {
+    RunLimits base = defaultRunLimits();
+    if (maxReportedTokens == null) return base;
+    return new RunLimits(
+        base.maxRounds(),
+        base.maxTools(),
+        base.maxPerTool(),
+        maxReportedTokens,
+        base.maxIdenticalTools(),
+        base.maxSeconds(),
+        base.maxAgentRounds(),
+        base.maxAgentTools());
   }
 
   private static TaskDefinition taskDefinition(

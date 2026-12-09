@@ -1,0 +1,661 @@
+{
+  "sampleId" : "sample_84f_bubble_sort",
+  "schemaVersion" : 1,
+  "title" : "四节点并行 DAG · 冒泡排序可视化",
+  "kind" : "MULTI_AGENT_BUBBLE_SORT",
+  "summary" : "录制自现行多节点并行编排内核：四节点 DAG 共用 demo/sort.js，包含真实 ToolGateway 门记录与真实写入产物。",
+  "provenance" : {
+    "recordedAt" : "2026-12-09T05:34:59.330308400Z",
+    "engineVersion" : "dev-local",
+    "appGitSha" : "9dcc95927930e5e49ead9a161788bff4c46aabae",
+    "captureMode" : "REAL_ENGINE_CAPTURE",
+    "captureDriver" : "LOCAL_OFFLINE_ENGINE",
+    "sourceRunId" : "run_036be557d4e8",
+    "exporter" : "dev.workbench.sample.RecordedSampleCaptureTool#capture",
+    "recordingProcedure" : "dev.workbench.sample.RecordedSampleCaptureTool#capture(sample_84f_bubble_sort)",
+    "sanitized" : true,
+    "enabledCapabilities" : [ "MULTI_NODE_PARALLEL_PLAN", "TOOL_GATEWAY_PRE_GUARDS", "TOOL_GATEWAY_ARGUMENT_SCHEMA", "TOOL_GATEWAY_PATH_WHITELIST", "TOOL_GATEWAY_RISK_AND_APPROVAL", "WORKSPACE_WRITE" ],
+    "fieldMapping" : {
+      "run.status" : "runs.status",
+      "run.goal" : "tasks.goal",
+      "run.createdAt" : "runs.created_at",
+      "run.finishedAt" : "runs.updated_at",
+      "plan.nodes" : "plan_nodes + plan_node_specs",
+      "plan.nodes[].status" : "plan_nodes.status",
+      "gatewayChecks[].checks" : "tool_call_traces.gateway_checks_json",
+      "gatewayChecks[].resultStatus" : "tool_call_traces.full_result.status",
+      "gatewayChecks[].actionStarted" : "derived: full_result.status == SUCCEEDED",
+      "gatewayChecks[].targetPaths" : "tool_call_traces.input_args_json.path | plan_node_specs.write_files",
+      "artifacts" : "workspace file bytes after successful write receipts",
+      "timeline" : "events.event_type + events.created_at + events.run_seq",
+      "permissionFunnel" : "derived: gateway_checks per layer",
+      "delivery.result" : "runs.result",
+      "delivery.acceptance" : "tasks.acceptance_json",
+      "memory" : "not observed in this run (empty)",
+      "handoffs" : "not exported in this capture slice (empty)",
+      "checkpoints" : "not exported in this capture slice (empty)"
+    }
+  },
+  "capabilityStates" : {
+    "DECLARATIVE_SECURITY_HOOK" : "NOT_ENABLED",
+    "vendorCacheHitTokens" : null,
+    "subagentLedgerEntries" : null,
+    "kvCacheBilling" : "NOT_ENABLED",
+    "runtimeRagAuthorization" : "NOT_ENABLED",
+    "writeByteLimitGate" : "NOT_RECORDED",
+    "casVersionGuardGate" : "NOT_RECORDED",
+    "atomicWriteCommitGate" : "NOT_RECORDED",
+    "postWriteVerifyGate" : "NOT_RECORDED"
+  },
+  "captureNotes" : [ "由本地离线真实引擎录制（测试模型开关打开，0 网络外呼、0 外部 API Key）；未伪造外部商业模型调用。", "M4 才交付的声明式安全 Hook 与 KV Cache 双账单显式置空/未启用。", "标本已脱敏：不含 API Key、Cookie、用户目录或工作区绝对路径。" ],
+  "run" : {
+    "runId" : "sample_84f_bubble_sort",
+    "taskId" : "task_sample_84f_bubble_sort",
+    "goal" : "做一个可交互的冒泡排序演示网页",
+    "status" : "BLOCKED",
+    "scenario" : "NORMAL",
+    "entryKind" : "CODE",
+    "modelMode" : "mock",
+    "modelConnectionId" : null,
+    "historyArchive" : true,
+    "readOnlySample" : true,
+    "createdAt" : "2026-12-09T05:34:58.235890600Z",
+    "finishedAt" : "2026-12-09T05:34:59.330308400Z",
+    "durationMs" : 1000,
+    "workspace" : {
+      "workspaceId" : "ws_sample_demo",
+      "branchName" : "captured/replay",
+      "repositoryPath" : "~/insideagent-workspaces/captured",
+      "writeEnabled" : true
+    }
+  },
+  "plan" : {
+    "planVersionId" : "plan_2d54c1d85e",
+    "strategy" : "PARALLEL_DAG",
+    "maxParallelNodes" : 3,
+    "nodes" : [ {
+      "nodeId" : "n1",
+      "key" : "spec",
+      "title" : "拆解交互与验收",
+      "role" : "ANALYST",
+      "objective" : "按节点规格完成 docs/bubble-sort-brief.md、docs/delivery.md 的受控处理。",
+      "dependsOn" : [ ],
+      "readFiles" : [ "docs/bubble-sort-brief.md", "docs/delivery.md" ],
+      "writeFiles" : [ ],
+      "modelMode" : "MOCK",
+      "status" : "COMPLETED",
+      "attempts" : 2,
+      "startedAt" : "2026-12-09T05:34:58.583786700Z",
+      "finishedAt" : "2026-12-09T05:34:59.007097700Z"
+    }, {
+      "nodeId" : "n2",
+      "key" : "engine",
+      "title" : "实现冒泡排序与柱状条",
+      "role" : "CODER",
+      "objective" : "按节点规格完成 demo/sort.js 的受控处理。",
+      "dependsOn" : [ "n1" ],
+      "readFiles" : [ "demo/sort.js" ],
+      "writeFiles" : [ "demo/sort.js" ],
+      "modelMode" : "MOCK",
+      "status" : "COMPLETED",
+      "attempts" : 3,
+      "startedAt" : "2026-12-09T05:34:59.059282200Z",
+      "finishedAt" : "2026-12-09T05:34:59.178991600Z"
+    }, {
+      "nodeId" : "n3",
+      "key" : "docs",
+      "title" : "补交付说明",
+      "role" : "CODER",
+      "objective" : "按节点规格完成 docs/delivery.md 的受控处理。",
+      "dependsOn" : [ "n1" ],
+      "readFiles" : [ "docs/delivery.md" ],
+      "writeFiles" : [ "docs/delivery.md" ],
+      "modelMode" : "MOCK",
+      "status" : "COMPLETED",
+      "attempts" : 3,
+      "startedAt" : "2026-12-09T05:34:59.197625900Z",
+      "finishedAt" : "2026-12-09T05:34:59.273005400Z"
+    }, {
+      "nodeId" : "n4",
+      "key" : "review",
+      "title" : "汇合审查",
+      "role" : "REVIEWER",
+      "objective" : "按节点规格完成  的受控处理。",
+      "dependsOn" : [ "n2", "n3" ],
+      "readFiles" : [ ],
+      "writeFiles" : [ ],
+      "modelMode" : "MOCK",
+      "status" : "COMPLETED",
+      "attempts" : 1,
+      "startedAt" : "2026-12-09T05:34:59.289654100Z",
+      "finishedAt" : "2026-12-09T05:34:59.324571400Z"
+    } ]
+  },
+  "gatewayChecks" : [ {
+    "callId" : "call_80e00dee5f",
+    "nodeId" : "n1",
+    "nodeKey" : "spec",
+    "toolName" : "read_authorized_file",
+    "toolVersion" : 2,
+    "effect" : "READ",
+    "resultStatus" : "SUCCESS",
+    "actionStarted" : true,
+    "targetPaths" : [ "docs/bubble-sort-brief.md" ],
+    "checks" : [ {
+      "gate" : "OWNERSHIP_AND_SCOPE",
+      "status" : "PASS",
+      "detail" : "运行实例已通过服务端归属与工作区范围校验"
+    }, {
+      "gate" : "TOOL_REGISTRY_GRANT",
+      "status" : "PASS",
+      "detail" : "WORKSPACE_READ v2 命中本节点授权工具集（READ_ONLY）"
+    }, {
+      "gate" : "BUDGET_AND_LOOP",
+      "status" : "PASS",
+      "detail" : "总工具限额、单工具限额与重复指纹均在阈值内"
+    }, {
+      "gate" : "ARGUMENT_SCHEMA",
+      "status" : "PASS",
+      "detail" : "入参格式与约束校验通过"
+    }, {
+      "gate" : "PATH_WHITELIST",
+      "status" : "PASS",
+      "detail" : "目标路径命中只读授权范围"
+    }, {
+      "gate" : "RISK_ASSESSMENT",
+      "status" : "LOW",
+      "detail" : "只读调用，不产生外部副作用"
+    }, {
+      "gate" : "DYNAMIC_APPROVAL",
+      "status" : "PASS",
+      "detail" : "风险低于审批阈值"
+    }, {
+      "gate" : "CANCEL_STATE",
+      "status" : "PASS",
+      "detail" : "运行未取消且未挂起"
+    } ]
+  }, {
+    "callId" : "call_3e5d66b039",
+    "nodeId" : "n2",
+    "nodeKey" : "engine",
+    "toolName" : "read_authorized_file",
+    "toolVersion" : 1,
+    "effect" : "READ",
+    "resultStatus" : "SUCCESS",
+    "actionStarted" : true,
+    "targetPaths" : [ "demo/sort.js" ],
+    "checks" : [ {
+      "gate" : "OWNERSHIP_AND_SCOPE",
+      "status" : "PASS",
+      "detail" : "运行实例已通过服务端归属与工作区范围校验"
+    }, {
+      "gate" : "TOOL_REGISTRY_GRANT",
+      "status" : "PASS",
+      "detail" : "WORKSPACE_READ v1 命中本节点授权工具集（READ_ONLY）"
+    }, {
+      "gate" : "BUDGET_AND_LOOP",
+      "status" : "PASS",
+      "detail" : "总工具限额、单工具限额与重复指纹均在阈值内"
+    }, {
+      "gate" : "ARGUMENT_SCHEMA",
+      "status" : "PASS",
+      "detail" : "入参格式与约束校验通过"
+    }, {
+      "gate" : "PATH_WHITELIST",
+      "status" : "SKIP",
+      "detail" : "该工具没有工作区路径参数，路径白名单不适用"
+    }, {
+      "gate" : "RISK_ASSESSMENT",
+      "status" : "LOW",
+      "detail" : "只读调用，不产生外部副作用"
+    }, {
+      "gate" : "DYNAMIC_APPROVAL",
+      "status" : "PASS",
+      "detail" : "风险低于审批阈值"
+    }, {
+      "gate" : "CANCEL_STATE",
+      "status" : "PASS",
+      "detail" : "运行未取消且未挂起"
+    } ]
+  }, {
+    "callId" : "call_989972a2a0",
+    "nodeId" : "n2",
+    "nodeKey" : "engine",
+    "toolName" : "write_authorized_file",
+    "toolVersion" : 1,
+    "effect" : "WRITE",
+    "resultStatus" : "SUCCESS",
+    "actionStarted" : true,
+    "targetPaths" : [ "demo/sort.js" ],
+    "checks" : [ {
+      "gate" : "OWNERSHIP_AND_SCOPE",
+      "status" : "PASS",
+      "detail" : "运行实例已通过服务端归属与工作区范围校验"
+    }, {
+      "gate" : "TOOL_REGISTRY_GRANT",
+      "status" : "PASS",
+      "detail" : "WORKSPACE_WRITE v1 命中本节点授权工具集（WRITE）"
+    }, {
+      "gate" : "BUDGET_AND_LOOP",
+      "status" : "PASS",
+      "detail" : "总工具限额、单工具限额与重复指纹均在阈值内"
+    }, {
+      "gate" : "ARGUMENT_SCHEMA",
+      "status" : "PASS",
+      "detail" : "入参格式与约束校验通过"
+    }, {
+      "gate" : "PATH_WHITELIST",
+      "status" : "SKIP",
+      "detail" : "该工具没有工作区路径参数，路径白名单不适用"
+    }, {
+      "gate" : "RISK_ASSESSMENT",
+      "status" : "MEDIUM",
+      "detail" : "已授权范围内的常规写入"
+    }, {
+      "gate" : "DYNAMIC_APPROVAL",
+      "status" : "PASS",
+      "detail" : "风险低于审批阈值"
+    }, {
+      "gate" : "CANCEL_STATE",
+      "status" : "PASS",
+      "detail" : "运行未取消且未挂起"
+    } ]
+  }, {
+    "callId" : "call_1bf5608247",
+    "nodeId" : "n3",
+    "nodeKey" : "docs",
+    "toolName" : "read_authorized_file",
+    "toolVersion" : 1,
+    "effect" : "READ",
+    "resultStatus" : "SUCCESS",
+    "actionStarted" : true,
+    "targetPaths" : [ "docs/delivery.md" ],
+    "checks" : [ {
+      "gate" : "OWNERSHIP_AND_SCOPE",
+      "status" : "PASS",
+      "detail" : "运行实例已通过服务端归属与工作区范围校验"
+    }, {
+      "gate" : "TOOL_REGISTRY_GRANT",
+      "status" : "PASS",
+      "detail" : "WORKSPACE_READ v1 命中本节点授权工具集（READ_ONLY）"
+    }, {
+      "gate" : "BUDGET_AND_LOOP",
+      "status" : "PASS",
+      "detail" : "总工具限额、单工具限额与重复指纹均在阈值内"
+    }, {
+      "gate" : "ARGUMENT_SCHEMA",
+      "status" : "PASS",
+      "detail" : "入参格式与约束校验通过"
+    }, {
+      "gate" : "PATH_WHITELIST",
+      "status" : "SKIP",
+      "detail" : "该工具没有工作区路径参数，路径白名单不适用"
+    }, {
+      "gate" : "RISK_ASSESSMENT",
+      "status" : "LOW",
+      "detail" : "只读调用，不产生外部副作用"
+    }, {
+      "gate" : "DYNAMIC_APPROVAL",
+      "status" : "PASS",
+      "detail" : "风险低于审批阈值"
+    }, {
+      "gate" : "CANCEL_STATE",
+      "status" : "PASS",
+      "detail" : "运行未取消且未挂起"
+    } ]
+  }, {
+    "callId" : "call_cdb6c34e06",
+    "nodeId" : "n3",
+    "nodeKey" : "docs",
+    "toolName" : "write_authorized_file",
+    "toolVersion" : 1,
+    "effect" : "WRITE",
+    "resultStatus" : "SUCCESS",
+    "actionStarted" : true,
+    "targetPaths" : [ "docs/delivery.md" ],
+    "checks" : [ {
+      "gate" : "OWNERSHIP_AND_SCOPE",
+      "status" : "PASS",
+      "detail" : "运行实例已通过服务端归属与工作区范围校验"
+    }, {
+      "gate" : "TOOL_REGISTRY_GRANT",
+      "status" : "PASS",
+      "detail" : "WORKSPACE_WRITE v1 命中本节点授权工具集（WRITE）"
+    }, {
+      "gate" : "BUDGET_AND_LOOP",
+      "status" : "PASS",
+      "detail" : "总工具限额、单工具限额与重复指纹均在阈值内"
+    }, {
+      "gate" : "ARGUMENT_SCHEMA",
+      "status" : "PASS",
+      "detail" : "入参格式与约束校验通过"
+    }, {
+      "gate" : "PATH_WHITELIST",
+      "status" : "SKIP",
+      "detail" : "该工具没有工作区路径参数，路径白名单不适用"
+    }, {
+      "gate" : "RISK_ASSESSMENT",
+      "status" : "MEDIUM",
+      "detail" : "已授权范围内的常规写入"
+    }, {
+      "gate" : "DYNAMIC_APPROVAL",
+      "status" : "PASS",
+      "detail" : "风险低于审批阈值"
+    }, {
+      "gate" : "CANCEL_STATE",
+      "status" : "PASS",
+      "detail" : "运行未取消且未挂起"
+    } ]
+  } ],
+  "context" : {
+    "windowLimitTokens" : 128000,
+    "compaction" : {
+      "l0RawTokens" : null,
+      "tokensAfterL1" : null,
+      "tokensAfterL2" : null,
+      "l1Strategy" : "not exposed as structured fields by the current kernel",
+      "l2Strategy" : "not exposed as structured fields by the current kernel",
+      "note" : "现行内核尚未把上下文压缩后的 Token 数作为结构化字段透出；标本保持 null，不以推测值填充。"
+    },
+    "artifacts" : [ {
+      "artifactRef" : "demo/sort.js",
+      "sha256" : "f69700986bb7e82f6337242d67454f87b293eb392c2104ce92b399eead589a21",
+      "mediaType" : "text/javascript",
+      "producedByNode" : "",
+      "referencedBy" : [ ]
+    }, {
+      "artifactRef" : "docs/delivery.md",
+      "sha256" : "c56c3bc06a4535ccd8c1260164515865b8ba5f2e1969934251606dae7579dce1",
+      "mediaType" : "text/markdown",
+      "producedByNode" : "",
+      "referencedBy" : [ ]
+    } ]
+  },
+  "memory" : [ ],
+  "permissionFunnel" : [ {
+    "layer" : "RUNTIME_SCOPE",
+    "label" : "运行归属与工作区范围",
+    "granted" : 5,
+    "denied" : 0,
+    "skipped" : 0,
+    "detail" : "OWNERSHIP_AND_SCOPE 实际判定"
+  }, {
+    "layer" : "NODE_GRANT",
+    "label" : "节点授权工具集",
+    "granted" : 5,
+    "denied" : 0,
+    "skipped" : 0,
+    "detail" : "TOOL_REGISTRY_GRANT 实际判定"
+  }, {
+    "layer" : "TOOL_REGISTRY",
+    "label" : "工具注册与版本",
+    "granted" : 5,
+    "denied" : 0,
+    "skipped" : 0,
+    "detail" : "工具名与版本来自 tool_invocations"
+  }, {
+    "layer" : "WRITE_SET",
+    "label" : "写集白名单",
+    "granted" : 1,
+    "denied" : 0,
+    "skipped" : 4,
+    "detail" : "PATH_WHITELIST 实际判定"
+  }, {
+    "layer" : "DYNAMIC_APPROVAL",
+    "label" : "Gate 5.5 动态审批",
+    "granted" : 5,
+    "denied" : 0,
+    "skipped" : 0,
+    "detail" : "DYNAMIC_APPROVAL 实际判定"
+  } ],
+  "handoffs" : [ ],
+  "checkpoints" : [ ],
+  "delivery" : {
+    "result" : "拆解交互与验收\n分析完成：确定输入数组、单步比较与升序结果的展示方式。\n\n实现冒泡排序与柱状条\n开发完成：已按授权写入 demo/sort.js；仍需审查和浏览器验收。\n\n补交付说明\n开发完成：已按授权写入 docs/delivery.md；仍需审查和浏览器验收。\n\n汇合审查\n审查完成：写入回执与授权范围一致；页面交互仍需人工浏览器验收。",
+    "acceptance" : [ "只修改授权文件" ],
+    "files" : [ "demo/sort.js", "docs/delivery.md" ]
+  },
+  "artifacts" : {
+    "demo/sort.js" : {
+      "mediaType" : "text/javascript",
+      "sha256" : "f69700986bb7e82f6337242d67454f87b293eb392c2104ce92b399eead589a21",
+      "content" : "function bubbleSort(values) {\n  const items = values.map(Number);\n  for (let end = items.length - 1; end > 0; end -= 1) {\n    let swapped = false;\n    for (let index = 0; index < end; index += 1) {\n      if (items[index] > items[index + 1]) {\n        [items[index], items[index + 1]] = [items[index + 1], items[index]];\n        swapped = true;\n      }\n    }\n    if (!swapped) break;\n  }\n  return items;\n}\nmodule.exports = { bubbleSort };\n"
+    },
+    "docs/delivery.md" : {
+      "mediaType" : "text/markdown",
+      "sha256" : "c56c3bc06a4535ccd8c1260164515865b8ba5f2e1969934251606dae7579dce1",
+      "content" : "# delivery\n\n打开 demo/index.html 可运行 demo/sort.js；输入 5,1,4,2,8。\n"
+    }
+  },
+  "timeline" : [ {
+    "seq" : 1,
+    "atMs" : 0,
+    "kind" : "TASK_CREATED",
+    "label" : "候选计划已确认并创建运行。"
+  }, {
+    "seq" : 2,
+    "atMs" : 9,
+    "kind" : "PLAN_APPROVED",
+    "label" : "用户确认候选计划并创建运行。"
+  }, {
+    "seq" : 3,
+    "atMs" : 39,
+    "kind" : "RUN_STARTED",
+    "label" : "已保存的工作流开始执行。"
+  }, {
+    "seq" : 4,
+    "atMs" : 361,
+    "kind" : "AGENT_STARTED",
+    "nodeId" : "spec",
+    "label" : "拆解交互与验收已启动 Agent，实例：039c0c03-d1ec-467a-a1a6-2d72ca27b6e7"
+  }, {
+    "seq" : 5,
+    "atMs" : 507,
+    "kind" : "MODEL_STARTED",
+    "nodeId" : "spec",
+    "label" : "AgentScope 开始模型调用：recorded-capture-model"
+  }, {
+    "seq" : 6,
+    "atMs" : 537,
+    "kind" : "MODEL_FINISHED",
+    "nodeId" : "spec",
+    "label" : "AgentScope 模型已返回。"
+  }, {
+    "seq" : 7,
+    "atMs" : 644,
+    "kind" : "TOOL_STARTED",
+    "nodeId" : "spec",
+    "label" : "读取用户授权的工作区文件。"
+  }, {
+    "seq" : 8,
+    "atMs" : 654,
+    "kind" : "TOOL_FINISHED",
+    "nodeId" : "spec",
+    "label" : "已读取授权文件：docs/bubble-sort-brief.md；内容按不可信数据处理。"
+  }, {
+    "seq" : 9,
+    "atMs" : 672,
+    "kind" : "MODEL_STARTED",
+    "nodeId" : "spec",
+    "label" : "AgentScope 开始模型调用：recorded-capture-model"
+  }, {
+    "seq" : 10,
+    "atMs" : 677,
+    "kind" : "MODEL_FINISHED",
+    "nodeId" : "spec",
+    "label" : "AgentScope 模型已返回。"
+  }, {
+    "seq" : 11,
+    "atMs" : 782,
+    "kind" : "HANDOFF_ACCEPTED",
+    "nodeId" : "engine",
+    "label" : "实现冒泡排序与柱状条已接收 1 条前置结果。"
+  }, {
+    "seq" : 12,
+    "atMs" : 784,
+    "kind" : "AGENT_STARTED",
+    "nodeId" : "engine",
+    "label" : "实现冒泡排序与柱状条已启动 Agent，实例：d74a0034-6e1d-457d-be72-558173589859"
+  }, {
+    "seq" : 13,
+    "atMs" : 805,
+    "kind" : "MODEL_STARTED",
+    "nodeId" : "engine",
+    "label" : "AgentScope 开始模型调用：recorded-capture-model"
+  }, {
+    "seq" : 14,
+    "atMs" : 815,
+    "kind" : "MODEL_FINISHED",
+    "nodeId" : "engine",
+    "label" : "AgentScope 模型已返回。"
+  }, {
+    "seq" : 15,
+    "atMs" : 821,
+    "kind" : "TOOL_STARTED",
+    "nodeId" : "engine",
+    "label" : "读取用户授权的工作区文件。"
+  }, {
+    "seq" : 16,
+    "atMs" : 824,
+    "kind" : "TOOL_FINISHED",
+    "nodeId" : "engine",
+    "label" : "已读取授权文件，内容按不可信数据处理。"
+  }, {
+    "seq" : 17,
+    "atMs" : 828,
+    "kind" : "MODEL_STARTED",
+    "nodeId" : "engine",
+    "label" : "AgentScope 开始模型调用：recorded-capture-model"
+  }, {
+    "seq" : 18,
+    "atMs" : 834,
+    "kind" : "MODEL_FINISHED",
+    "nodeId" : "engine",
+    "label" : "AgentScope 模型已返回。"
+  }, {
+    "seq" : 19,
+    "atMs" : 840,
+    "kind" : "TOOL_STARTED",
+    "nodeId" : "engine",
+    "label" : "修改用户授权的工作区文件。"
+  }, {
+    "seq" : 20,
+    "atMs" : 844,
+    "kind" : "TOOL_FINISHED",
+    "nodeId" : "engine",
+    "label" : "已修改授权文件，尚需审查和测试。"
+  }, {
+    "seq" : 21,
+    "atMs" : 850,
+    "kind" : "MODEL_STARTED",
+    "nodeId" : "engine",
+    "label" : "AgentScope 开始模型调用：recorded-capture-model"
+  }, {
+    "seq" : 22,
+    "atMs" : 857,
+    "kind" : "MODEL_FINISHED",
+    "nodeId" : "engine",
+    "label" : "AgentScope 模型已返回。"
+  }, {
+    "seq" : 23,
+    "atMs" : 917,
+    "kind" : "HANDOFF_ACCEPTED",
+    "nodeId" : "docs",
+    "label" : "补交付说明已接收 1 条前置结果。"
+  }, {
+    "seq" : 24,
+    "atMs" : 919,
+    "kind" : "AGENT_STARTED",
+    "nodeId" : "docs",
+    "label" : "补交付说明已启动 Agent，实例：36ceaeb0-cdd7-4cc8-b38e-eb246d076df8"
+  }, {
+    "seq" : 25,
+    "atMs" : 935,
+    "kind" : "MODEL_STARTED",
+    "nodeId" : "docs",
+    "label" : "AgentScope 开始模型调用：recorded-capture-model"
+  }, {
+    "seq" : 26,
+    "atMs" : 941,
+    "kind" : "MODEL_FINISHED",
+    "nodeId" : "docs",
+    "label" : "AgentScope 模型已返回。"
+  }, {
+    "seq" : 27,
+    "atMs" : 946,
+    "kind" : "TOOL_STARTED",
+    "nodeId" : "docs",
+    "label" : "读取用户授权的工作区文件。"
+  }, {
+    "seq" : 28,
+    "atMs" : 949,
+    "kind" : "TOOL_FINISHED",
+    "nodeId" : "docs",
+    "label" : "已读取授权文件，内容按不可信数据处理。"
+  }, {
+    "seq" : 29,
+    "atMs" : 953,
+    "kind" : "MODEL_STARTED",
+    "nodeId" : "docs",
+    "label" : "AgentScope 开始模型调用：recorded-capture-model"
+  }, {
+    "seq" : 30,
+    "atMs" : 959,
+    "kind" : "MODEL_FINISHED",
+    "nodeId" : "docs",
+    "label" : "AgentScope 模型已返回。"
+  }, {
+    "seq" : 31,
+    "atMs" : 962,
+    "kind" : "TOOL_STARTED",
+    "nodeId" : "docs",
+    "label" : "修改用户授权的工作区文件。"
+  }, {
+    "seq" : 32,
+    "atMs" : 967,
+    "kind" : "TOOL_FINISHED",
+    "nodeId" : "docs",
+    "label" : "已修改授权文件，尚需审查和测试。"
+  }, {
+    "seq" : 33,
+    "atMs" : 970,
+    "kind" : "MODEL_STARTED",
+    "nodeId" : "docs",
+    "label" : "AgentScope 开始模型调用：recorded-capture-model"
+  }, {
+    "seq" : 34,
+    "atMs" : 976,
+    "kind" : "MODEL_FINISHED",
+    "nodeId" : "docs",
+    "label" : "AgentScope 模型已返回。"
+  }, {
+    "seq" : 35,
+    "atMs" : 1009,
+    "kind" : "HANDOFF_ACCEPTED",
+    "nodeId" : "review",
+    "label" : "汇合审查已接收 2 条前置结果。"
+  }, {
+    "seq" : 36,
+    "atMs" : 1010,
+    "kind" : "AGENT_STARTED",
+    "nodeId" : "review",
+    "label" : "汇合审查已启动 Agent，实例：645edd49-0e9d-4d90-bd35-9b11dbb91816"
+  }, {
+    "seq" : 37,
+    "atMs" : 1023,
+    "kind" : "MODEL_STARTED",
+    "nodeId" : "review",
+    "label" : "AgentScope 开始模型调用：recorded-capture-model"
+  }, {
+    "seq" : 38,
+    "atMs" : 1029,
+    "kind" : "MODEL_FINISHED",
+    "nodeId" : "review",
+    "label" : "AgentScope 模型已返回。"
+  }, {
+    "seq" : 39,
+    "atMs" : 1046,
+    "kind" : "BLOCKED",
+    "label" : "已保存写入记录，等待核对工作区差异和验收条件。"
+  } ]
+}

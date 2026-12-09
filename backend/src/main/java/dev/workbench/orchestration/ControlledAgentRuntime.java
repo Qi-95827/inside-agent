@@ -47,6 +47,13 @@ final class ControlledAgentRuntime implements AgentRuntime {
   private final java.util.Map<String, String> handoffTexts;
   private AgentAssemblySnapshot.Components assembly;
   private CostService.Reservation costReservation = CostService.Reservation.NONE;
+  /**
+   * 本次节点最终生效的 BYOK 连接标识（节点覆盖 &gt; 私有 Agent 固定模型 &gt; 任务级连接）。
+   *
+   * <p>只有 {@code USER} 模式的冻结价格按 {@code "user_connection:" + connectionId} 取价，因此必须在预留前
+   * 明确到连接；为 {@code null} 时沿用历史账本键兼容读取。
+   */
+  private String modelConnectionId;
   /** 正文与思考链各持独立的有状态脱敏器：跨帧敏感串不会从两帧缝隙里漏出去。 */
   private dev.workbench.framework.trace.StreamingMasker contentMasker =
       new dev.workbench.framework.trace.StreamingMasker();
@@ -301,6 +308,12 @@ final class ControlledAgentRuntime implements AgentRuntime {
     this.handoffTexts = handoffTexts == null ? java.util.Map.of() : java.util.Map.copyOf(handoffTexts);
   }
 
+  /** 绑定节点最终生效的 BYOK 连接，供费用台账按 {@code "user_connection:" + connectionId} 取价。 */
+  ControlledAgentRuntime withModelConnection(String connectionId) {
+    this.modelConnectionId = connectionId == null || connectionId.isBlank() ? null : connectionId;
+    return this;
+  }
+
   /** 首次模型调用后按消息边界补写交接归因；没有归因存储或首调已绑定时静默跳过。 */
   private void bindHandoffAttribution(String modelCallId, List<GlassboxModels.PromptMessage> messages) {
     if (attributions == null || modelCallId == null) return;
@@ -344,7 +357,7 @@ final class ControlledAgentRuntime implements AgentRuntime {
     lastFinishReason = null;
     if (assembly == null || ModelKind.forMode(assembly.model().mode()) != model)
       throw new IllegalStateException("模型来源与本次 Agent 装配记录不一致。");
-    if (costs != null) costReservation = costs.reserve(runId, model);
+    if (costs != null) costReservation = costs.reserve(runId, model, modelConnectionId);
     try {
       control.beginModel(agentId, model, nodePolicy);
     } catch (RuntimeException rejected) {
@@ -416,7 +429,7 @@ final class ControlledAgentRuntime implements AgentRuntime {
   @Override
   public void auxiliaryModelUsage(Integer input, Integer output) {
     if (costs == null) return;
-    var reservation = costs.reserve(runId, auxiliaryModelKind());
+    var reservation = costs.reserve(runId, auxiliaryModelKind(), modelConnectionId);
     if (reservation == null || reservation.id() == null) return;
     var settlement = costs.settle(reservation, input, output);
     if (settlement.overBudgetMicros() > 0)

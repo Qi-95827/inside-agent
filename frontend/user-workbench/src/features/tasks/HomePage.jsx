@@ -1,15 +1,17 @@
-import { Box, Button, ButtonBase, Stack, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, Menu, MenuItem, Stack, Typography } from '@mui/material';
 import ChevronRightRounded from '@mui/icons-material/ChevronRightRounded';
 import PlayCircleOutlineRounded from '@mui/icons-material/PlayCircleOutlineRounded';
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { samplesApi } from '../../api/samples';
 import { useTasks } from '../../hooks/useTasks';
 import { usePageChrome } from '../../layout/pageChrome';
 import StatusChip from '../../components/StatusChip';
 import EmptyState from '../../components/EmptyState';
 import TaskComposer from './TaskComposer';
 import TeachingPlaybooks from './TeachingPlaybooks';
-import { entryKindLabel, modelLabel, statusLabel } from '../../constants/labels';
+import { entryKindLabel, statusLabel } from '../../constants/labels';
 import { googleTokens } from '../../theme/googleTheme';
 import { oneLine, timeAgo } from '../../utils/format';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -70,17 +72,54 @@ function RunRow({ task, t, locale }) {
   );
 }
 
-/** 工作台首页：渐进式披露的任务编写区 + 最近运行概览。 */
+/** 热态右上角「标本」菜单：只读标本始终可达，不因为已有运行而消失。 */
+function SampleMenu() {
+  const { t } = useI18n();
+  const navigate = useNavigate();
+  const [anchor, setAnchor] = useState(null);
+  const samples = useQuery({ queryKey: ['samples'], queryFn: samplesApi.list, staleTime: 60_000 });
+  const items = samples.data ?? [];
+  if (items.length === 0) return null;
+  return (
+    <>
+      <Button size="small" onClick={event => setAnchor(event.currentTarget)}>
+        {t('samples.menu')}
+      </Button>
+      <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
+        {items.map(item => (
+          <MenuItem
+            key={item.sampleId}
+            onClick={() => {
+              setAnchor(null);
+              navigate(`/runs/${item.sampleId}`);
+            }}
+            sx={{ maxWidth: 360 }}
+          >
+            <Stack sx={{ minWidth: 0 }}>
+              <Typography sx={{ fontSize: 13 }} noWrap>
+                {item.title || item.sampleId}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" noWrap>
+                {t('samples.readOnly')}
+              </Typography>
+            </Stack>
+          </MenuItem>
+        ))}
+      </Menu>
+    </>
+  );
+}
+
+/** 工作台首页：渐进式披露的任务编写区 + 冷态标本起步 / 热态最近 3 条运行。 */
 export default function HomePage() {
   const navigate = useNavigate();
   const { t, locale } = useI18n();
   const tasks = useTasks();
-  const recent = (tasks.data ?? []).filter(task => !task.archived).slice(0, 5);
-  const [model, setModel] = useState('mock');
+  const recent = (tasks.data ?? []).filter(task => !task.archived).slice(0, 3);
+  const cold = !tasks.isLoading && recent.length === 0;
 
   usePageChrome({
-    trail: [{ label: t('nav.workspace') }, { label: t('nav.home') }],
-    model: { label: modelLabel(model, undefined, locale), value: model, readOnly: false }
+    trail: [{ label: t('nav.workspace') }, { label: t('nav.home') }]
   });
 
   return (
@@ -104,47 +143,68 @@ export default function HomePage() {
           </Typography>
         </Stack>
 
-        <TaskComposer onModelChange={setModel} />
+        <TaskComposer />
 
-        <TeachingPlaybooks />
-
-        <Stack
-          direction="row"
-          sx={{ mt: 4.5, mb: 1, alignItems: 'center', justifyContent: 'space-between' }}
-        >
-          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-            <PlayCircleOutlineRounded sx={{ fontSize: 19, color: googleTokens.textSecondary }} />
-            <Typography sx={{ fontSize: 15, fontWeight: 500 }}>{t('home.recentRuns')}</Typography>
-          </Stack>
-          <Button size="small" endIcon={<ChevronRightRounded />} onClick={() => navigate('/runs')}>
-            {t('common.viewAll')}
-          </Button>
-        </Stack>
-
-        <Box
-          sx={{
-            bgcolor: 'var(--wb-surface)',
-            border: `1px solid ${googleTokens.outline}`,
-            borderRadius: 4,
-            overflow: 'hidden'
-          }}
-        >
-          {tasks.isLoading && (
-            <Typography variant="body2" color="text.secondary" sx={{ p: 3 }}>
-              {t('home.loadingRuns')}
+        {cold ? (
+          <Stack spacing={1} sx={{ mt: 4 }}>
+            <Typography sx={{ fontSize: 15, fontWeight: 500 }}>{t('home.coldTitle')}</Typography>
+            <Typography variant="body2" color="text.secondary">
+              {t('home.coldDescription')}
             </Typography>
-          )}
-          {!tasks.isLoading && recent.length === 0 && (
-            <EmptyState
-              compact
-              title={t('home.emptyTitle')}
-              description={t('home.emptyDescription')}
-            />
-          )}
-          {recent.map(task => (
-            <RunRow key={task.id} task={task} t={t} locale={locale} />
-          ))}
-        </Box>
+            <TeachingPlaybooks />
+          </Stack>
+        ) : (
+          <>
+            <Stack
+              direction="row"
+              sx={{ mt: 4.5, mb: 1, alignItems: 'center', justifyContent: 'space-between' }}
+            >
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                <PlayCircleOutlineRounded
+                  sx={{ fontSize: 19, color: googleTokens.textSecondary }}
+                />
+                <Typography sx={{ fontSize: 15, fontWeight: 500 }}>
+                  {t('home.recentThree')}
+                </Typography>
+              </Stack>
+              <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+                <SampleMenu />
+                <Button
+                  size="small"
+                  endIcon={<ChevronRightRounded />}
+                  onClick={() => navigate('/runs')}
+                >
+                  {t('common.viewAll')}
+                </Button>
+              </Stack>
+            </Stack>
+
+            <Box
+              sx={{
+                bgcolor: 'var(--wb-surface)',
+                border: `1px solid ${googleTokens.outline}`,
+                borderRadius: 4,
+                overflow: 'hidden'
+              }}
+            >
+              {tasks.isLoading && (
+                <Typography variant="body2" color="text.secondary" sx={{ p: 3 }}>
+                  {t('home.loadingRuns')}
+                </Typography>
+              )}
+              {!tasks.isLoading && recent.length === 0 && (
+                <EmptyState
+                  compact
+                  title={t('home.emptyTitle')}
+                  description={t('home.emptyDescription')}
+                />
+              )}
+              {recent.map(task => (
+                <RunRow key={task.id} task={task} t={t} locale={locale} />
+              ))}
+            </Box>
+          </>
+        )}
 
         <Typography
           variant="caption"

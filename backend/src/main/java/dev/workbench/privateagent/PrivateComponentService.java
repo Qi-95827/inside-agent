@@ -121,6 +121,10 @@ public class PrivateComponentService {
     return agents.draftFromIdea(idea, mode);
   }
 
+  public Draft draftFromIdea(String idea, String mode, String modelConnectionId) {
+    return agents.draftFromIdea(idea, mode, modelConnectionId);
+  }
+
   /** 同源权限漏斗预览：与运行装配共享同一份授予解析。 */
   public PreviewView previewFunnel(PreviewRequest request) {
     return studio.preview(scopes.current().ownerScopeKey(), request);

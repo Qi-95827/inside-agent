@@ -339,9 +339,14 @@ class BlueprintLaunchServiceTest {
             List.of(
                 new dev.workbench.planning.BudgetPricing.ModelPrice(
                     dev.workbench.domain.ModelKind.USER_CONNECTION, "price-1", "USD")));
-    when(costs.requireBudgetPricing(any(), anyLong())).thenReturn(pricing);
+    when(costs.requireBudgetPricingFor(any(), anyLong())).thenReturn(pricing);
     var captured = org.mockito.ArgumentCaptor.forClass(BlueprintRunLauncher.Launch.class);
-    service.launch("bp-1", 1, request("req-price", "目标"));
+    // M4B：只有显式填写 maxCostMicros 才冻结价格；不再强加平台默认预算。
+    service.launch(
+        "bp-1",
+        1,
+        new LaunchRequest(
+            null, "目标", "mock", null, "req-price", List.of(), List.of(), 1_000_000L));
     verify(launcher).launch(captured.capture());
     assertEquals(pricing, captured.getValue().pricing(), "冻结定价必须传给物化端口");
     assertEquals(

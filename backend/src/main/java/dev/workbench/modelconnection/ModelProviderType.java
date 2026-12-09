@@ -30,6 +30,11 @@ public enum ModelProviderType {
       "https://api.siliconflow.cn/v1",
       List.of("deepseek-ai/DeepSeek-V3", "Qwen/Qwen2.5-72B-Instruct"),
       "https://docs.siliconflow.cn/"),
+  OLLAMA(
+      "Ollama（本地免费）",
+      "http://127.0.0.1:11434/v1",
+      List.of("qwen2.5-coder:14b", "qwen2.5:7b", "llama3.1:8b"),
+      "https://ollama.com/library"),
   CUSTOM_OPENAI(
       "自定义 OpenAI 兼容",
       "",
@@ -47,6 +52,16 @@ public enum ModelProviderType {
     this.defaultBaseUrl = defaultBaseUrl;
     this.models = List.copyOf(models);
     this.docsUrl = docsUrl;
+  }
+
+  /**
+   * 该服务商是否必须提供 API Key。
+   *
+   * <p>只有本机 Ollama 允许免密（且仍须落在本机回环地址）；其余云端服务商一律要求有效 Key，避免以
+   * 「免密预设」为名绕过公网出站校验。
+   */
+  public boolean requiresApiKey() {
+    return this != OLLAMA;
   }
 
   public String label() {

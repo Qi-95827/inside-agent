@@ -120,6 +120,31 @@ export const workbenchTheme: Theme = createTheme({
       styleOverrides: {
         ...themeVariableOverrides,
         ...syntaxClassOverrides,
+        // 液态玻璃唯一消费入口：业务组件只加类名，绝不内联 rgba / blur 数值。
+        '.ia-glass': {
+          backgroundColor: 'var(--ia-surface-glass)',
+          border: '1px solid var(--ia-glass-border)',
+          boxShadow: 'inset 0 1px 0 var(--ia-glass-highlight)',
+          backdropFilter: 'blur(var(--ia-glass-blur-lg))',
+          WebkitBackdropFilter: 'blur(var(--ia-glass-blur-lg))',
+          backgroundImage: 'none'
+        },
+        '.ia-glass-subtle': {
+          backgroundColor: 'var(--ia-surface-glass)',
+          border: '1px solid var(--ia-glass-border)',
+          boxShadow: 'inset 0 1px 0 var(--ia-glass-highlight)',
+          backdropFilter: 'blur(var(--ia-glass-blur-sm))',
+          WebkitBackdropFilter: 'blur(var(--ia-glass-blur-sm))',
+          backgroundImage: 'none'
+        },
+        // 系统级「降低透明度」偏好：自动降级为不透明底并彻底关闭模糊，避免可读性受损。
+        '@media (prefers-reduced-transparency: reduce)': {
+          '.ia-glass, .ia-glass-subtle, [data-ia-glass]': {
+            backgroundColor: 'var(--ia-surface-glass-solid)',
+            backdropFilter: 'none',
+            WebkitBackdropFilter: 'none'
+          }
+        },
         body: {
           backgroundColor: 'var(--wb-canvas)',
           color: 'var(--wb-text)',

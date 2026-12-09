@@ -145,6 +145,8 @@ export interface BlueprintLaunchPayload {
   clientRequestId?: string | null;
   constraints: string[];
   acceptanceCriteria: string[];
+  /** 可选费用硬预算（微单位）；null/undefined 表示不启用，绝不强加平台默认预算。 */
+  maxCostMicros?: number | null;
 }
 
 /** 启动结果；`replayed` 为 true 表示同一幂等键命中已有运行。 */

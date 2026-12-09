@@ -45,7 +45,7 @@ const empty = {
     permissionRole: 'ANALYST',
     recommendable: true,
     modelStrategy: 'INHERIT_TASK',
-    modelMode: 'mock',
+    modelMode: '',
     skillIds: [],
     toolIds: [],
     skillPins: {},
@@ -115,7 +115,7 @@ export function buildInitialForm(type, initial) {
       permissionRole: source.permissionRole || 'ANALYST',
       recommendable: source.recommendable ?? true,
       modelStrategy: source.modelStrategy || 'INHERIT_TASK',
-      modelMode: source.modelMode || 'mock',
+      modelMode: asString(source.modelMode),
       skillIds: asList(source.skillIds ?? (source.skills ?? []).map(item => item.id)),
       toolIds: asList(source.toolIds ?? (source.tools ?? []).map(item => item.id)),
       skillPins: { ...skillPins, ...asPins(source.skillPins) },
@@ -394,20 +394,19 @@ export default function ComponentDialog({
                 sx={{ flex: 1 }}
               >
                 <MenuItem value="INHERIT_TASK">继承任务模型</MenuItem>
-                <MenuItem value="FIXED">固定模型</MenuItem>
+                <MenuItem value="FIXED" disabled={form.modelStrategy !== 'FIXED'}>
+                  固定模型
+                </MenuItem>
               </TextField>
               {form.modelStrategy === 'FIXED' && (
+                // 历史固定模型只读回看：M1 起不再允许新建 mock / DeepSeek 固定模型。
                 <TextField
-                  select
                   size="small"
                   label="模型"
                   value={form.modelMode}
-                  onChange={event => update('modelMode', event.target.value)}
+                  disabled
                   sx={{ flex: 1 }}
-                >
-                  <MenuItem value="mock">模拟模型</MenuItem>
-                  <MenuItem value="deepseek">DeepSeek Flash</MenuItem>
-                </TextField>
+                />
               )}
             </Stack>
             <FormControlLabel

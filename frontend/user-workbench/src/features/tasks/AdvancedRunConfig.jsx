@@ -17,6 +17,7 @@ import ExpandMoreRounded from '@mui/icons-material/ExpandMoreRounded';
 import SavingsOutlined from '@mui/icons-material/SavingsOutlined';
 import TuneRounded from '@mui/icons-material/TuneRounded';
 import { AnimatePresence, m } from 'motion/react';
+import { useEffect, useRef } from 'react';
 import {
   baseTransition,
   collapseMotion,
@@ -66,6 +67,12 @@ const limits = [
  * @param {boolean} [props.expanded] 受控展开状态，默认收起。
  * @param {(expanded: boolean) => void} [props.onExpandedChange] 展开状态变化回调。
  * @param {number} [props.customizedCount] 已调整字段数，>0 时在标题旁显示徽标。
+ * @param {string} [props.error] 提交失败后按归因展示的内联错误。
+ * @param {string|null} [props.errorField] 需要标红的字段键（maxCost/tokenLimit/rounds/tools）。
+ * @param {import('react').RefObject<HTMLElement|null>} [props.errorRef] 错误提示焦点锚点。
+ * @param {number} [props.errorSeq] 每次失败递增的序号，确保连续同一字段错误也能重新聚焦。
+ * @param {boolean} [props.budgetExpanded] 内层预算折叠区受控展开状态。
+ * @param {(expanded: boolean) => void} [props.onBudgetExpandedChange] 内层预算折叠区切换回调。
  */
 export default function AdvancedRunConfig({
   draft,
@@ -75,9 +82,22 @@ export default function AdvancedRunConfig({
   onOpenPlan,
   expanded = false,
   onExpandedChange,
-  customizedCount = 0
+  customizedCount = 0,
+  error = '',
+  errorField = null,
+  errorRef,
+  errorSeq = 0,
+  budgetExpanded = false,
+  onBudgetExpandedChange
 }) {
   const { t } = useI18n();
+  const fieldRefs = useRef({});
+
+  useEffect(() => {
+    if (!errorField) return;
+    const target = fieldRefs.current[errorField];
+    if (target && typeof target.focus === 'function') target.focus();
+  }, [errorSeq, errorField, expanded, budgetExpanded]);
   const directories = splitLines(draft.directories);
   const fileScopes = splitLines(draft.fileScopes);
   const acceptance = splitLines(draft.acceptance);
@@ -169,6 +189,17 @@ export default function AdvancedRunConfig({
             style={collapseWrapperStyle}
           >
             <Stack spacing={1.75} sx={{ px: 1, pb: 1 }}>
+              {error && (
+                <Alert
+                  severity="error"
+                  ref={errorRef}
+                  tabIndex={-1}
+                  data-testid="advanced-error"
+                  sx={{ '&:focus': { outline: 'none' } }}
+                >
+                  {error}
+                </Alert>
+              )}
               <Box
                 sx={{
                   display: 'grid',
@@ -219,6 +250,10 @@ export default function AdvancedRunConfig({
                   value={draft.maxCost}
                   onChange={event => patch({ maxCost: event.target.value })}
                   placeholder={t('advanced.noLimit')}
+                  error={errorField === 'maxCost'}
+                  inputRef={el => {
+                    fieldRefs.current.maxCost = el;
+                  }}
                 />
               </Box>
 
@@ -270,6 +305,8 @@ export default function AdvancedRunConfig({
               )}
 
               <Accordion
+                expanded={budgetExpanded}
+                onChange={(_, value) => onBudgetExpandedChange?.(value)}
                 disableGutters
                 sx={{
                   border: '1px solid',
@@ -323,6 +360,10 @@ export default function AdvancedRunConfig({
                           label={t(`advanced.limit.${key}`)}
                           value={draft[key]}
                           onChange={event => patch({ [key]: event.target.value })}
+                          error={errorField === key}
+                          inputRef={el => {
+                            fieldRefs.current[key] = el;
+                          }}
                           placeholder={
                             ['rounds', 'tools'].includes(key) ? t('advanced.noLimit') : undefined
                           }

@@ -103,7 +103,8 @@ public class RunService
       @org.springframework.beans.factory.annotation.Qualifier("workflowRunExecutor")
           ExecutorService executor,
       dev.workbench.tool.ToolApprovalService approvals,
-      org.springframework.context.ApplicationEventPublisher publisher) {
+      org.springframework.context.ApplicationEventPublisher publisher,
+      dev.workbench.modelconnection.ModelPolicyService modelPolicies) {
     this.runs = runs;
     this.workflows = workflows;
     this.executor = executor;
@@ -125,7 +126,8 @@ public class RunService
             workspaceAuthorization,
             workflows,
             dispatch,
-            modelConnections);
+            modelConnections,
+            modelPolicies);
   }
 
   /** 兼容只构造队列控制边界的单元测试；入口路由、目录授权和费用在完整上下文中由 Spring 注入。 */
@@ -173,6 +175,7 @@ public class RunService
         null,
         null,
         executor,
+        null,
         null,
         null);
   }

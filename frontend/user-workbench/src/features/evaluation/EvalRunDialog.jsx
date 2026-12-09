@@ -47,7 +47,7 @@ const defaults = {
   sourceKind: 'MINI',
   sourceKey: 'mini',
   categories: [],
-  modelMode: 'mock',
+  modelMode: '',
   modelConnectionId: '',
   judgeModelConnectionId: '',
   repeatK: 1,
@@ -153,7 +153,7 @@ export default function EvalRunDialog({
       sourceKind: initialSource,
       sourceKey: initialSource === 'HUB' ? (ids[0] ?? '') : initialSourceKey,
       sampleLimit: initialSource === 'HUB' ? 5 : defaults.sampleLimit,
-      modelMode: initialSource === 'HUB' ? 'byok' : defaults.modelMode,
+      modelMode: initialSource === 'HUB' ? 'user' : defaults.modelMode,
       categories: initialSource === 'MINI' ? allCodesRef.current : []
     });
     setError('');
@@ -207,6 +207,12 @@ export default function EvalRunDialog({
     return list.filter(item => item.enabled);
   }, [connections.data]);
 
+  // 安全 / 网关断言类别只做本地规则校验，不调用模型；这里如实标注，避免用户误以为在跑真实模型。
+  const ruleOnlySelected = useMemo(() => {
+    const selected = isHub ? hubCategories : form.categories;
+    return selected.some(code => code === 'SAFETY_INJECTION' || code === 'TOOL_MCP');
+  }, [isHub, hubCategories, form.categories]);
+
   const changeSource = sourceKind => {
     setPackSelection([]);
     setAllReadyPending(false);
@@ -215,7 +221,7 @@ export default function EvalRunDialog({
       sourceKind,
       sourceKey: sourceKind === 'MINI' ? 'mini' : '',
       sampleLimit: sourceKind === 'HUB' ? 5 : defaults.sampleLimit,
-      modelMode: sourceKind === 'HUB' ? 'byok' : defaults.modelMode,
+      modelMode: sourceKind === 'HUB' ? 'user' : defaults.modelMode,
       categories: sourceKind === 'MINI' ? allCodes : []
     }));
   };
@@ -240,8 +246,8 @@ export default function EvalRunDialog({
       setError(t('evalLab.field.source'));
       return;
     }
-    if (modelMode === 'byok' && !form.modelConnectionId) {
-      setError(t('evalLab.field.modelConnection'));
+    if (modelMode !== 'user' || !form.modelConnectionId) {
+      setError(t('evalLab.field.modelRequired'));
       return;
     }
     setBusy(true);
@@ -257,7 +263,7 @@ export default function EvalRunDialog({
           : form.sourceKey,
         categories: isHub ? hubCategories : form.categories,
         modelMode,
-        modelConnectionId: modelMode === 'byok' ? form.modelConnectionId : null,
+        modelConnectionId: modelMode === 'user' ? form.modelConnectionId : null,
         enableCompaction: form.enableCompaction,
         enableLongTermMemory: form.enableLongTermMemory,
         enableReflection: form.enableReflection,
@@ -418,24 +424,33 @@ export default function EvalRunDialog({
 
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
             <FormControl size="small" sx={{ minWidth: 210 }}>
-              <InputLabel>{t('evalLab.field.modelMode')}</InputLabel>
+              <InputLabel id="eval-model-mode-label">{t('evalLab.field.modelMode')}</InputLabel>
               <Select
+                labelId="eval-model-mode-label"
                 label={t('evalLab.field.modelMode')}
                 value={form.modelMode}
                 onChange={event => set('modelMode', event.target.value)}
               >
-                <MenuItem value="mock">{t('evalLab.field.mock')}</MenuItem>
-                <MenuItem value="byok">BYOK</MenuItem>
+                <MenuItem value="" disabled>
+                  {t('evalLab.field.modelModePlaceholder')}
+                </MenuItem>
+                <MenuItem value="user">BYOK</MenuItem>
               </Select>
             </FormControl>
-            {modelMode === 'byok' && (
+            {modelMode === 'user' && (
               <FormControl size="small" sx={{ minWidth: 240 }}>
-                <InputLabel>{t('evalLab.field.modelConnection')}</InputLabel>
+                <InputLabel id="eval-model-connection-label">
+                  {t('evalLab.field.modelConnection')}
+                </InputLabel>
                 <Select
+                  labelId="eval-model-connection-label"
                   label={t('evalLab.field.modelConnection')}
                   value={form.modelConnectionId}
                   onChange={event => set('modelConnectionId', event.target.value)}
                 >
+                  <MenuItem value="" disabled>
+                    {t('composer.noConnection')}
+                  </MenuItem>
                   {byokOptions.map(item => (
                     <MenuItem key={item.id} value={item.id}>
                       {item.displayName} · {item.modelName}
@@ -460,11 +475,14 @@ export default function EvalRunDialog({
               </Select>
             </FormControl>
           </Stack>
-          {modelMode === 'byok' && (
+          {modelMode === 'user' && (
             <Typography variant="caption" color="text.secondary">
-              {t(
-                isHub && !byokOptions.length ? 'evalLab.hub.noConnection' : 'evalLab.field.byokHint'
-              )}
+              {t(!byokOptions.length ? 'evalLab.hub.noConnection' : 'evalLab.field.byokHint')}
+            </Typography>
+          )}
+          {ruleOnlySelected && (
+            <Typography variant="caption" color="text.secondary">
+              {t('evalLab.field.ruleOnlyHint')}
             </Typography>
           )}
 
@@ -550,7 +568,8 @@ export default function EvalRunDialog({
           disabled={
             busy ||
             (isHub && !selectedRunnable.length) ||
-            (modelMode === 'byok' && !form.modelConnectionId)
+            modelMode !== 'user' ||
+            !form.modelConnectionId
           }
           startIcon={busy ? <CircularProgress size={16} /> : null}
         >

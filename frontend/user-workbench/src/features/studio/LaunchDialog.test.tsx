@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '../../app/queryClient';
@@ -68,6 +68,8 @@ describe('启动对话框', () => {
 
   it('提交时把幂等键、模型与两类清单一起带上，并回传 runId', async () => {
     const { onLaunched } = renderDialog();
+    await userEvent.click(screen.getByLabelText('模型'));
+    await userEvent.click(await screen.findByRole('option', { name: '我的连接' }));
     const requestId = screen.getByLabelText('幂等键（clientRequestId）');
     await userEvent.clear(requestId);
     await userEvent.type(requestId, 'idem-42');
@@ -84,8 +86,8 @@ describe('启动对话框', () => {
     expect(payload).toMatchObject({
       workspaceId: null,
       goal: '修好登录',
-      modelMode: 'mock',
-      modelConnectionId: null,
+      modelMode: 'user',
+      modelConnectionId: 'c1',
       clientRequestId: 'idem-42',
       constraints: ['不联网', '少依赖'],
       acceptanceCriteria: ['测试通过']
@@ -95,6 +97,8 @@ describe('启动对话框', () => {
 
   it('幂等键被清空时提交 null，不伪造幂等语义', async () => {
     renderDialog();
+    await userEvent.click(screen.getByLabelText('模型'));
+    await userEvent.click(await screen.findByRole('option', { name: '我的连接' }));
     await userEvent.clear(screen.getByLabelText('幂等键（clientRequestId）'));
     expect(screen.getByText('未启用幂等键：重复提交会新建运行')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: '启动运行' }));
@@ -104,6 +108,8 @@ describe('启动对话框', () => {
 
   it('写入蓝图未选工作区时直接拦下，不发请求', async () => {
     renderDialog({ requiredScope: 'WORKSPACE_WRITE_AUTHORIZED' });
+    await userEvent.click(screen.getByLabelText('模型'));
+    await userEvent.click(await screen.findByRole('option', { name: '我的连接' }));
     await userEvent.click(screen.getByRole('button', { name: '启动运行' }));
     expect(launchMock).not.toHaveBeenCalled();
     expect(screen.getByText('写入蓝图必须先选择工作区。')).toBeInTheDocument();
@@ -119,6 +125,36 @@ describe('启动对话框', () => {
       modelMode: 'user',
       modelConnectionId: 'c1'
     });
+  });
+
+  it('费用硬预算留空时提交 null，填写正整数时透传微单位', async () => {
+    renderDialog();
+    await userEvent.click(screen.getByLabelText('模型'));
+    await userEvent.click(await screen.findByRole('option', { name: '我的连接' }));
+    await userEvent.click(screen.getByRole('button', { name: '启动运行' }));
+    await waitFor(() => expect(launchMock).toHaveBeenCalledTimes(1));
+    expect(launchMock.mock.calls[0][2].maxCostMicros).toBeNull();
+
+    cleanup();
+    launchMock.mockReset();
+    launchMock.mockResolvedValue({ runId: 'run-2', taskId: 'task-2', replayed: false });
+    renderDialog();
+    await userEvent.click(screen.getByLabelText('模型'));
+    await userEvent.click(await screen.findByRole('option', { name: '我的连接' }));
+    await userEvent.type(screen.getByLabelText('费用硬预算（微单位，留空表示不启用）'), '5000000');
+    await userEvent.click(screen.getByRole('button', { name: '启动运行' }));
+    await waitFor(() => expect(launchMock).toHaveBeenCalledTimes(1));
+    expect(launchMock.mock.calls[0][2].maxCostMicros).toBe(5000000);
+  });
+
+  it('非法费用预算就地拦截，不发请求', async () => {
+    renderDialog();
+    await userEvent.click(screen.getByLabelText('模型'));
+    await userEvent.click(await screen.findByRole('option', { name: '我的连接' }));
+    await userEvent.type(screen.getByLabelText('费用硬预算（微单位，留空表示不启用）'), '0');
+    await userEvent.click(screen.getByRole('button', { name: '启动运行' }));
+    expect(launchMock).not.toHaveBeenCalled();
+    expect(screen.getByText(/费用硬预算必须是 1 到 1000000000/)).toBeInTheDocument();
   });
 
   it('未发布蓝图不能提交', () => {

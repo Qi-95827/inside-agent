@@ -22,18 +22,37 @@ public class TaskIdeaService {
   private final TaskIdeaModel model;
   private final ObjectMapper json;
   private final dev.workbench.modelconnection.ModelConnectionService connections;
+  private final dev.workbench.modelconnection.ModelPolicyService modelPolicies;
 
+  /** 兼容只注入三项依赖的旧装配；生产统一走带策略的五参构造器。 */
   public TaskIdeaService(
       TaskIdeaModel model,
       ObjectMapper json,
       dev.workbench.modelconnection.ModelConnectionService connections) {
+    this(model, json, connections, null);
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public TaskIdeaService(
+      TaskIdeaModel model,
+      ObjectMapper json,
+      dev.workbench.modelconnection.ModelConnectionService connections,
+      dev.workbench.modelconnection.ModelPolicyService modelPolicies) {
     this.model = model;
     this.json = json;
     this.connections = connections;
+    this.modelPolicies = modelPolicies;
   }
 
+  /**
+   * 想法整理的模式。
+   *
+   * <p>{@link #LOCAL} 为纯本地规则（0 外呼）；{@link #USER} 使用账号自己的 BYOK/Ollama 连接；
+   * {@link #DEEPSEEK} 属于宿主机旧密钥回退，生产默认关闭。
+   */
   public enum DraftMode {
     LOCAL,
+    USER,
     DEEPSEEK
   }
 
@@ -62,14 +81,33 @@ public class TaskIdeaService {
     String input = idea.strip();
     boolean english = dev.workbench.framework.prompt.PromptResourceLoader.isEnglish(locale);
     if (mode == null || mode == DraftMode.LOCAL) return local(input, english);
+    boolean legacyFallback = modelPolicies == null || modelPolicies.legacyFallbackAllowed();
     String connectionId = null;
-    if (connections != null) {
-      if (modelConnectionId != null && !modelConnectionId.isBlank())
+    if (mode == DraftMode.USER) {
+      if (connections == null)
+        throw new IllegalStateException("模型连接服务不可用，无法使用自带 Key 整理想法。");
+      if (modelConnectionId != null && !modelConnectionId.isBlank()) {
         connectionId = connections.requireEnabledOwned(modelConnectionId);
-      // 未显式选择时优先使用当前用户的默认自带 Key 连接；没有才回退本机密钥文件。
-      else connectionId = connections.defaultConnectionId().orElse(null);
-      // 回退到宿主机全局密钥属于特权动作：多用户模式下普通用户必须使用自己的连接。
-      if (connectionId == null) connections.requireLegacyKeyAccess();
+      } else if (!legacyFallback) {
+        throw new dev.workbench.framework.api.CodedClientException(
+            dev.workbench.modelconnection.ModelPolicyService.MODEL_CONNECTION_REQUIRED,
+            "使用自带 Key 整理想法必须显式选择模型连接（不再静默回退默认连接）。");
+      } else {
+        connectionId =
+            connections
+                .defaultConnectionId()
+                .orElseThrow(() -> new IllegalArgumentException("请先在「设置 → 模型与 API Key」配置并启用模型连接。"));
+      }
+    } else {
+      // DEEPSEEK：宿主机旧密钥回退，生产默认关闭；兼容模式仍沿用原有默认连接优先规则。
+      if (modelPolicies != null) modelPolicies.requireHostLegacyAllowed("想法整理");
+      if (modelConnectionId != null && !modelConnectionId.isBlank())
+        throw new IllegalArgumentException("宿主机内置模型不能同时指定自带 Key 连接。");
+      if (connections != null) {
+        connectionId = connections.defaultConnectionId().orElse(null);
+        // 回退到宿主机全局密钥属于特权动作：多用户模式下普通用户必须使用自己的连接。
+        if (connectionId == null) connections.requireLegacyKeyAccess();
+      }
     }
     try {
       String instructions =

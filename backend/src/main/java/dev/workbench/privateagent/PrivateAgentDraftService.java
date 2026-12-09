@@ -37,6 +37,7 @@ public class PrivateAgentDraftService {
   private final ObjectMapper json;
   private final TaskIdeaModel taskIdeas;
   private final dev.workbench.modelconnection.ModelConnectionService connections;
+  private final dev.workbench.modelconnection.ModelPolicyService modelPolicies;
 
   public PrivateAgentDraftService(
       PrivateSkillRepository skills,
@@ -47,6 +48,20 @@ public class PrivateAgentDraftService {
       ObjectMapper json,
       TaskIdeaModel taskIdeas,
       dev.workbench.modelconnection.ModelConnectionService connections) {
+    this(skills, skillVersions, tools, toolVersions, scopes, json, taskIdeas, connections, null);
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public PrivateAgentDraftService(
+      PrivateSkillRepository skills,
+      PrivateSkillVersionRepository skillVersions,
+      PrivateToolRepository tools,
+      PrivateToolVersionRepository toolVersions,
+      ExecutionScopeResolver scopes,
+      ObjectMapper json,
+      TaskIdeaModel taskIdeas,
+      dev.workbench.modelconnection.ModelConnectionService connections,
+      dev.workbench.modelconnection.ModelPolicyService modelPolicies) {
     this.skills = skills;
     this.skillVersions = skillVersions;
     this.tools = tools;
@@ -55,15 +70,24 @@ public class PrivateAgentDraftService {
     this.json = json;
     this.taskIdeas = taskIdeas;
     this.connections = connections;
+    this.modelPolicies = modelPolicies;
   }
 
   /**
-   * 模型草稿使用当前账号自己的模型连接。
+   * 模型草稿使用的连接标识。
    *
-   * <p>没有自有连接时，只有管理员或单机本地模式才允许回退宿主机全局 DeepSeek 密钥；普通用户必须 先配置自己的连接，否则只能改用本地规则草稿。
+   * <p>显式 {@code modelConnectionId} 必须属于当前账号且已启用；未提供时，生产策略要求必须显式选择，
+   * 只有测试兼容开关打开时才沿用「默认连接 → 宿主机密钥」的历史回退链。
    */
-  private String connectionId() {
+  private String connectionId(String requested) {
     if (connections == null) return null;
+    if (requested != null && !requested.isBlank()) return connections.requireEnabledOwned(requested);
+    boolean legacyFallback =
+        modelPolicies == null || modelPolicies.legacyFallbackAllowed();
+    if (!legacyFallback)
+      throw new dev.workbench.framework.api.CodedClientException(
+          dev.workbench.modelconnection.ModelPolicyService.MODEL_CONNECTION_REQUIRED,
+          "模型生成私有 Agent 草稿必须显式选择已启用的自有模型连接（BYOK/Ollama）。");
     var own = connections.defaultConnectionId().orElse(null);
     if (own == null) connections.requireLegacyKeyAccess();
     return own;
@@ -71,16 +95,22 @@ public class PrivateAgentDraftService {
 
   /** 从设计思路生成可编辑草稿；默认本地规则，也可显式调用已配置模型。 */
   public Draft draftFromIdea(String idea) {
-    return draftFromIdea(idea, "LOCAL");
+    return draftFromIdea(idea, "LOCAL", null);
   }
 
   public Draft draftFromIdea(String idea, String mode) {
+    return draftFromIdea(idea, mode, null);
+  }
+
+  /** 模型草稿支持显式 BYOK 连接；{@code LOCAL} 模式完全不外呼。 */
+  public Draft draftFromIdea(String idea, String mode, String modelConnectionId) {
     if (idea == null || idea.isBlank() || idea.strip().length() > 2000)
       throw new IllegalArgumentException("请用 1 至 2000 字描述 Agent 的设计思路。");
     String strategy =
         mode == null || mode.isBlank() ? "LOCAL" : mode.strip().toUpperCase(Locale.ROOT);
     if ("LOCAL".equals(strategy)) return localDraft(idea.strip());
     if (!"MODEL".equals(strategy)) throw new IllegalArgumentException("草稿生成方式必须为本地规则或模型生成。");
+    String connection = connectionId(modelConnectionId);
     String text;
     try {
       var availableSkills =
@@ -150,7 +180,7 @@ public class PrivateAgentDraftService {
               + skillSummary
               + "可用工具：\n"
               + toolSummary;
-      text = taskIdeas.draft(instructions, idea.strip(), connectionId());
+      text = taskIdeas.draft(instructions, idea.strip(), connection);
       ModelDraft raw = json.readValue(text, ModelDraft.class);
       List<String> questions =
           raw.openQuestions() == null ? new ArrayList<>() : new ArrayList<>(raw.openQuestions());

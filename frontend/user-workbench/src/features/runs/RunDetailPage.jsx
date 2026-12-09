@@ -12,6 +12,7 @@ import {
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import RunHeader from './RunHeader';
+import SampleRunView from './SampleRunView';
 import RunFlowGraph from '../workflows/RunFlowGraph';
 import HandoffEdgeDrawer from './HandoffEdgeDrawer';
 import HandoffEdgePanel from './HandoffEdgePanel';
@@ -64,8 +65,20 @@ import { useAuth } from '../auth/AuthGate';
 
 const EMPTY_LIST = [];
 
-/** 运行详情：三档视角 + 流程 / 回放 / 时间轴 / 对照 / 交付 / 列表六视图 + 右侧节点抽屉。 */
+/**
+ * 运行详情入口：`sample_*` 只读标本与真实运行严格分流。
+ *
+ * <p>分流放在最外层组件：标本视图不挂载任何运行查询/SSE/写操作 Hook，因此不会对只读标本发出
+ * 轮询、取消、分叉或审批请求；真实运行仍由 {@link RunDetailInner} 完整承载。
+ */
 export default function RunDetailPage() {
+  const { runId } = useParams();
+  if (runId?.startsWith('sample_')) return <SampleRunView sampleId={runId} />;
+  return <RunDetailInner />;
+}
+
+/** 运行详情：三档视角 + 流程 / 回放 / 时间轴 / 对照 / 交付 / 列表六视图 + 右侧节点抽屉。 */
+function RunDetailInner() {
   const { t, locale } = useI18n();
   const { runId } = useParams();
   const navigate = useNavigate();
@@ -92,6 +105,10 @@ export default function RunDetailPage() {
   const [glassboxRequest, setGlassboxRequest] = useState(null);
   // 深链来源快照：进入 ?nodeId=&glassbox= 前记下原 Tab、选中态、滚动位置与触发控件，后退时整体归还。
   const deepLinkOriginRef = useRef(null);
+  /** 生命周期定焦只对每个运行执行一次，用户后续手动切换不再被 SSE 刷新夺回。 */
+  const lifecycleFocusRef = useRef('');
+  // 深链一旦消费过，本次运行的定焦就永远让位；后退移除查询参数也不能再被生命周期切换抢回。
+  const deepLinkFocusOwnedRef = useRef(false);
   const previousRequestedNodeRef = useRef(null);
   // 打开诊断抽屉时的页内触发元素：从抽屉内点「查看节点结论」再后退时，抽屉已卸载，可优先还焦给它。
   const diagnosticsTriggerRef = useRef(null);
@@ -363,7 +380,31 @@ export default function RunDetailPage() {
     diagnosticsTriggerRef.current = null;
     timelineScrollTopRef.current = 0;
     timelineStateRef.current = null;
+    lifecycleFocusRef.current = '';
+    deepLinkFocusOwnedRef.current = false;
   }, [runId]);
+
+  /**
+   * R2/R3 生命周期定焦：终态看交付，进行中看空间。
+   *
+   * <p>只在该运行首次拿到真实状态时执行一次；存在深链参数时完全让位给一次性深链切档，
+   * 后续用户手动切换与 SSE 刷新都不会把视角夺回。
+   */
+  useEffect(() => {
+    // 服务端真实字段是 runStatus（ExecutionViewService.ExecutionView），不是 status。
+    const status = view?.runStatus;
+    if (!status || view?.runId !== runId) return;
+    if (searchParams.toString()) return;
+    if (deepLinkFocusOwnedRef.current) return;
+    if (lifecycleFocusRef.current === runId) return;
+    lifecycleFocusRef.current = runId;
+    // BLOCKED 必须进空间看被拦截/等待处理的节点；PENDING/RUNNING/PAUSED 同属进行中。
+    const stageStatuses = ['PENDING', 'RUNNING', 'PAUSED', 'BLOCKED'];
+    const terminalStatuses = ['COMPLETED', 'FAILED', 'CANCELLED', 'INTERRUPTED', 'LIMITED'];
+    if (terminalStatuses.includes(status)) setTab('output');
+    else if (stageStatuses.includes(status)) setTab('flow');
+    // 未知状态保持默认视角，不按猜测切档。
+  }, [runId, searchParams, view?.runId, view?.runStatus]);
 
   useEffect(() => {
     if (!view || selectedId || requestedNodeId) return;
@@ -387,6 +428,8 @@ export default function RunDetailPage() {
     const target = (view.nodes ?? []).find(item => item.id === requestedNodeId);
     if (!target) return;
     consumedQueryRequest.current = requestKey;
+    // 深链成功消费后，本次运行的首次生命周期定焦永久让位；后退清空参数也不得夺回视角。
+    deepLinkFocusOwnedRef.current = true;
     // 只在首次消费一条新深链时记录来源；SSE 刷新不会改写它。
     if (!deepLinkOriginRef.current) {
       deepLinkOriginRef.current = {
@@ -732,6 +775,7 @@ export default function RunDetailPage() {
       />
 
       <RunHeader
+        stageBar
         view={view}
         tab={tab}
         onTab={handleTabChange}

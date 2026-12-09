@@ -52,6 +52,6 @@ public class RunForkController {
   @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
   @ResponseStatus(HttpStatus.BAD_REQUEST)
   Object invalid(RuntimeException e) {
-    return Map.of("message", e.getMessage() == null ? "请求无效。" : e.getMessage());
+    return dev.workbench.framework.api.ApiErrorBodies.body(e);
   }
 }

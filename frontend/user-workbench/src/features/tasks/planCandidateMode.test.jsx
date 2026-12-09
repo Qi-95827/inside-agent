@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -178,7 +178,7 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
     );
   });
 
-  it('TaskIdeaDialog：自有整理 + 模拟执行，打开候选零外呼且确认运行仍为模拟模型', async () => {
+  it('TaskIdeaDialog：自有整理 + 自有执行，打开候选零外呼且确认运行保留自有连接', async () => {
     const user = userEvent.setup({ delay: null });
     const onCreated = vi.fn();
     renderWithProviders(
@@ -191,14 +191,16 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
     );
 
     expect(await screen.findByText('可编辑草稿')).toBeInTheDocument();
-    // 保持执行模型为模拟模型，仅把「整理方式」切到自有连接后直接点生成计划。
+    // 执行模型与整理方式都显式选择自有连接；不再存在任何内置模拟模型入口。
+    await user.click(screen.getByRole('combobox', { name: '执行模型' }));
+    await user.click(await screen.findByRole('option', { name: /deepseek-chat/ }));
     await user.click(screen.getByRole('combobox', { name: '整理方式' }));
     await user.click(await screen.findByRole('option', { name: /deepseek-chat/ }));
     await user.click(screen.getByRole('button', { name: '生成执行计划草稿' }));
 
     await waitFor(() => expect(planPayloads).toHaveLength(1));
     expect(planPayloads[0].input).toMatchObject({
-      planningModelMode: 'MOCK',
+      planningModelMode: 'LOCAL',
       modelConnectionId: null,
       fileScopes: ['sort.js']
     });
@@ -208,7 +210,7 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
     await waitFor(() => expect(runPayloads).toHaveLength(1));
     expect(runPayloads[0]).toMatchObject({
       candidateId: 'cand-1',
-      body: { modelMode: 'mock', modelConnectionId: null }
+      body: { modelMode: 'user', modelConnectionId: 'conn-1' }
     });
     expect(onCreated).toHaveBeenCalledWith('run-from-cand-1');
   });
@@ -227,7 +229,7 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
 
     await waitFor(() => expect(planPayloads).toHaveLength(1));
     expect(planPayloads[0].input).toMatchObject({
-      planningModelMode: 'MOCK',
+      planningModelMode: 'LOCAL',
       modelConnectionId: null
     });
 
@@ -245,7 +247,7 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
 
     await user.click(await screen.findByRole('button', { name: /选择工作区/ }));
     await user.click(await screen.findByRole('menuitem', { name: /agent\/work-1/ }));
-    await user.click(screen.getByRole('button', { name: /模拟模型/ }));
+    await user.click(screen.getByRole('button', { name: /未选择模型连接/ }));
     await user.click(await screen.findByRole('menuitem', { name: /我的模型/ }));
     await user.type(
       screen.getByPlaceholderText(/描述你想构建的功能/),
@@ -261,7 +263,7 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
     // 首次打开不得擅自调用付费规划，但执行模型选择器已保留 conn-1。
     await waitFor(() => expect(planPayloads).toHaveLength(1));
     expect(planPayloads[0].input).toMatchObject({
-      planningModelMode: 'MOCK',
+      planningModelMode: 'LOCAL',
       modelConnectionId: null,
       workspaceId: 'ws-1'
     });
@@ -286,6 +288,74 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
     });
   });
 
+  it('B3 候选确认保留并透传 maxReportedTokens：Token 上限单独生效，费用预算留空', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderWithProviders(<TaskComposer onCreated={() => {}} />);
+
+    await user.click(await screen.findByRole('button', { name: /选择工作区/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /agent\/work-1/ }));
+    await user.click(screen.getByRole('button', { name: /未选择模型连接/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /我的模型/ }));
+    await user.type(
+      screen.getByPlaceholderText(/描述你想构建的功能/),
+      '制作可单步演示的冒泡排序网页'
+    );
+    await user.click(await screen.findByRole('button', { name: /高级运行配置/ }));
+    await user.type(
+      screen.getByLabelText('验收条件（每行一条，可选）'),
+      '输入 5,1,4,2,8 后显示升序结果'
+    );
+    await user.click(screen.getByRole('button', { name: /高级预算调优/ }));
+    await user.type(screen.getByLabelText('已报告 Token 上限'), '321');
+    await user.click(await screen.findByRole('button', { name: '生成执行计划草稿' }));
+
+    const dialog = await screen.findByRole('dialog');
+    const tokenField = within(dialog).getByLabelText('已报告 Token 上限');
+    expect(tokenField).toHaveValue(321);
+    await user.click(within(dialog).getByRole('button', { name: '确认并创建运行' }));
+
+    await waitFor(() => expect(runPayloads).toHaveLength(1));
+    expect(runPayloads[0].body).toMatchObject({
+      modelMode: 'user',
+      modelConnectionId: 'conn-1',
+      maxReportedTokens: 321,
+      maxCostMicros: null
+    });
+  });
+
+  it('B3 候选确认同时透传 Token 上限与费用硬预算', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderWithProviders(<TaskComposer onCreated={() => {}} />);
+
+    await user.click(await screen.findByRole('button', { name: /选择工作区/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /agent\/work-1/ }));
+    await user.click(screen.getByRole('button', { name: /未选择模型连接/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /我的模型/ }));
+    await user.type(
+      screen.getByPlaceholderText(/描述你想构建的功能/),
+      '制作可单步演示的冒泡排序网页'
+    );
+    await user.click(await screen.findByRole('button', { name: /高级运行配置/ }));
+    await user.type(
+      screen.getByLabelText('验收条件（每行一条，可选）'),
+      '输入 5,1,4,2,8 后显示升序结果'
+    );
+    await user.click(screen.getByRole('button', { name: /高级预算调优/ }));
+    await user.type(screen.getByLabelText('已报告 Token 上限'), '432');
+    await user.type(screen.getByLabelText('费用硬预算（微单位）'), '900000');
+    await user.click(await screen.findByRole('button', { name: '生成执行计划草稿' }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText('已报告 Token 上限')).toHaveValue(432);
+    await user.click(within(dialog).getByRole('button', { name: '确认并创建运行' }));
+
+    await waitFor(() => expect(runPayloads).toHaveLength(1));
+    expect(runPayloads[0].body).toMatchObject({
+      maxReportedTokens: 432,
+      maxCostMicros: 900000
+    });
+  });
+
   it('M1 常驻候选弹窗重开竞态：A 发起→关闭→重开 B→B 返回→A 晚到，展示、轮询与确认创建始终指向 B', async () => {
     const user = userEvent.setup({ delay: null });
     const gateA = deferred();
@@ -296,6 +366,8 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
 
     await user.click(await screen.findByRole('button', { name: /选择工作区/ }));
     await user.click(await screen.findByRole('menuitem', { name: /agent\/work-1/ }));
+    await user.click(screen.getByRole('button', { name: /未选择模型连接/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /我的模型/ }));
     await user.type(
       screen.getByPlaceholderText(/描述你想构建的功能/),
       '制作可单步演示的冒泡排序网页'
@@ -311,11 +383,9 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
     await waitFor(() => expect(planPayloads).toHaveLength(1));
     const draftKeyA = planPayloads[0].draftKey;
 
-    // 2. A 未返回即关闭弹窗，换执行模型后重开，发起请求 B。
+    // 2. A 未返回即关闭弹窗，重开后再发起请求 B。
     await user.click(screen.getByRole('button', { name: '关闭' }));
     await waitFor(() => expect(screen.queryByText('执行计划草稿')).toBeNull());
-    await user.click(screen.getByRole('button', { name: /模拟模型/ }));
-    await user.click(await screen.findByRole('menuitem', { name: /我的模型/ }));
     await user.click(await screen.findByRole('button', { name: '生成执行计划草稿' }));
 
     await waitFor(() => expect(planPayloads).toHaveLength(2));
@@ -345,12 +415,12 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
     });
   });
 
-  it('B1 真实 TaskComposer 选 BYOK 执行模型后点「整理想法」：自动整理走 LOCAL、候选首开走 MOCK、确认运行保留 BYOK，仅显式选自有整理才外呼', async () => {
+  it('B1 真实 TaskComposer 选 BYOK 执行模型后点「整理想法」：自动整理走 LOCAL、候选首开走本地规则、确认运行保留 BYOK，仅显式选自有整理才外呼', async () => {
     const user = userEvent.setup({ delay: null });
     const onCreated = vi.fn();
     renderWithProviders(<TaskComposer onCreated={onCreated} />);
 
-    await user.click(await screen.findByRole('button', { name: /模拟模型/ }));
+    await user.click(await screen.findByRole('button', { name: /未选择模型连接/ }));
     await user.click(await screen.findByRole('menuitem', { name: /我的模型/ }));
     await user.type(
       screen.getByPlaceholderText(/描述你想构建的功能/),
@@ -374,7 +444,7 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
     await waitFor(() => expect(draftPayloads).toHaveLength(2));
     expect(draftPayloads[1]).toMatchObject({
       idea: '制作可单步演示的冒泡排序网页',
-      mode: 'DEEPSEEK',
+      mode: 'USER',
       modelConnectionId: 'conn-1'
     });
 
@@ -388,11 +458,11 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
       modelConnectionId: null
     });
 
-    // 4. 点「生成执行计划草稿」：候选首开仍走 MOCK + null，确认运行完整保留原 BYOK 执行连接 conn-1。
+    // 4. 点「生成执行计划草稿」：候选首开走本地规则（0 外呼），确认运行完整保留原 BYOK 执行连接 conn-1。
     await user.click(await screen.findByRole('button', { name: '生成执行计划草稿' }));
     await waitFor(() => expect(planPayloads).toHaveLength(1));
     expect(planPayloads[0].input).toMatchObject({
-      planningModelMode: 'MOCK',
+      planningModelMode: 'LOCAL',
       modelConnectionId: null
     });
 
@@ -417,6 +487,8 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
 
     await user.click(await screen.findByRole('button', { name: /选择工作区/ }));
     await user.click(await screen.findByRole('menuitem', { name: /agent\/work-1/ }));
+    await user.click(screen.getByRole('button', { name: /未选择模型连接/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /我的模型/ }));
     await user.type(
       screen.getByPlaceholderText(/描述你想构建的功能/),
       '制作可单步演示的冒泡排序网页'
@@ -470,6 +542,8 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
 
     await user.click(await screen.findByRole('button', { name: /选择工作区/ }));
     await user.click(await screen.findByRole('menuitem', { name: /agent\/work-1/ }));
+    await user.click(screen.getByRole('button', { name: /未选择模型连接/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /我的模型/ }));
     await user.type(
       screen.getByPlaceholderText(/描述你想构建的功能/),
       '制作可单步演示的冒泡排序网页'
@@ -526,6 +600,9 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
     );
 
     expect(await screen.findByText('可编辑草稿')).toBeInTheDocument();
+    // 执行模型必须显式选择自有连接；随后每次生成候选都保留该连接。
+    await user.click(screen.getByRole('combobox', { name: '执行模型' }));
+    await user.click(await screen.findByRole('option', { name: /deepseek-chat/ }));
 
     // 1. 从「整理想法」打开条件挂载的候选弹窗 A，并点击确认创建运行使请求保持在途。
     await user.click(screen.getByRole('button', { name: '生成执行计划草稿' }));

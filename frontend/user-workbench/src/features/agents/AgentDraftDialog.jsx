@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Button, Stack, TextField, Typography } from '@mui/material';
 import AutoAwesomeOutlined from '@mui/icons-material/AutoAwesomeOutlined';
 import WorkbenchDialog from '../../components/WorkbenchDialog';
 import { agentsApi } from '../../api/agents';
@@ -9,7 +9,6 @@ import { useToast } from '../../components/ToastProvider';
 export default function AgentDraftDialog({ open, onClose, onApply }) {
   const toast = useToast();
   const [idea, setIdea] = useState('');
-  const [mode, setMode] = useState('LOCAL');
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -22,7 +21,7 @@ export default function AgentDraftDialog({ open, onClose, onApply }) {
     setBusy(true);
     setError('');
     try {
-      setResult(await agentsApi.draftAgent({ idea: idea.trim(), mode }));
+      setResult(await agentsApi.draftAgent({ idea: idea.trim(), mode: 'LOCAL' }));
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -41,7 +40,11 @@ export default function AgentDraftDialog({ open, onClose, onApply }) {
       permissionRole: result.permissionRole || 'ANALYST',
       recommendable: result.recommendable ?? true,
       modelStrategy: result.modelStrategy || 'INHERIT_TASK',
-      modelMode: result.modelMode || 'mock',
+      // 本地规则草稿可能带回历史内置模式（mock/deepseek）；这里只清成空，绝不把它带进新建草稿。
+      modelMode:
+        result.modelMode === 'mock' || result.modelMode === 'deepseek'
+          ? ''
+          : result.modelMode || '',
       skills: result.suggestedSkills || [],
       tools: result.suggestedTools || []
     };
@@ -59,7 +62,7 @@ export default function AgentDraftDialog({ open, onClose, onApply }) {
       confirmLoading={busy}
       width={720}
       title="从设计思路生成 Agent 草稿"
-      subtitle="本地规则不调用模型；模型生成会把思路发送给已配置的 DeepSeek。"
+      subtitle="本地规则草稿不调用模型，也不会读取任何模型连接凭据。"
     >
       <Stack spacing={1.75} sx={{ pt: 0.5 }}>
         <Alert severity="info">
@@ -81,17 +84,9 @@ export default function AgentDraftDialog({ open, onClose, onApply }) {
           spacing={1.25}
           sx={{ alignItems: { sm: 'center' } }}
         >
-          <TextField
-            select
-            size="small"
-            label="生成方式"
-            value={mode}
-            onChange={event => setMode(event.target.value)}
-            sx={{ minWidth: 210 }}
-          >
-            <MenuItem value="LOCAL">本地规则（不调用模型）</MenuItem>
-            <MenuItem value="MODEL">模型生成（DeepSeek）</MenuItem>
-          </TextField>
+          <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>
+            本地规则（不调用模型）
+          </Typography>
           <Button
             variant="outlined"
             startIcon={<AutoAwesomeOutlined />}

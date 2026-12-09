@@ -29,6 +29,8 @@ public class AuthenticationFilter extends OncePerRequestFilter {
           "/api/audit",
           "/api/monitoring",
           "/api/system",
+          // 评测实验室（Eval Lab）全部端点属于管理员专属：导入/下载/执行都会改写平台级评测资产。
+          "/api/eval-lab",
           "/api/evaluations",
           "/api/cost/",
           "/api/admin/",
@@ -37,6 +39,18 @@ public class AuthenticationFilter extends OncePerRequestFilter {
           "/api/rag-embedding",
           // 可管理评测数据集是平台级共享资产：普通用户改写它即可向他人评测注入样本。
           "/api/evaluation-datasets");
+
+  /** 精确到 HTTP 方法 + 完整路径的已认证用户例外；不使用前缀匹配，避免子路径或尾斜杠绕过。 */
+  private record AuthenticatedException(String method, String path) {}
+
+  /**
+   * 已登录普通用户可访问的「管理员前缀下的自有资源」端点。
+   *
+   * <p>`GET /api/evaluations/bug-evidence` 只读取当前用户自己运行的 Bug 证据；归属校验由
+   * {@code EvaluationController} 内的 {@code ownership.requireRun(runId)} 完成。
+   */
+  private static final List<AuthenticatedException> AUTHENTICATED_USER_EXCEPTIONS =
+      List.of(new AuthenticatedException("GET", "/api/evaluations/bug-evidence"));
 
   private final AuthService auth;
   private final UserRepository users;
@@ -75,7 +89,9 @@ public class AuthenticationFilter extends OncePerRequestFilter {
     var context = SecurityContextHolder.createEmptyContext();
     context.setAuthentication(authentication);
     SecurityContextHolder.setContext(context);
-    if (ADMIN_ONLY.stream().anyMatch(path::startsWith) && !"ADMIN".equals(user.get().getRole())) {
+    if (!authenticatedUserException(request, path)
+        && ADMIN_ONLY.stream().anyMatch(path::startsWith)
+        && !"ADMIN".equals(user.get().getRole())) {
       deny(
           request,
           response,
@@ -86,6 +102,14 @@ public class AuthenticationFilter extends OncePerRequestFilter {
       return;
     }
     chain.doFilter(request, response);
+  }
+
+  /** 判定是否为「精确方法 + 精确路径」的已认证例外；前缀、子路径与尾斜杠一律不放行。 */
+  private static boolean authenticatedUserException(
+      HttpServletRequest request, String path) {
+    String method = request.getMethod();
+    return AUTHENTICATED_USER_EXCEPTIONS.stream()
+        .anyMatch(entry -> entry.method().equalsIgnoreCase(method) && entry.path().equals(path));
   }
 
   /**

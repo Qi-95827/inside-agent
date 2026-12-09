@@ -16,12 +16,14 @@ import PlayArrowRounded from '@mui/icons-material/PlayArrowRounded';
 import TaskAltRounded from '@mui/icons-material/TaskAltRounded';
 import ReplayRounded from '@mui/icons-material/ReplayRounded';
 import MoreVertRounded from '@mui/icons-material/MoreVertRounded';
+import MoreHorizRounded from '@mui/icons-material/MoreHorizRounded';
 import HealthAndSafetyOutlined from '@mui/icons-material/HealthAndSafetyOutlined';
 import { m } from 'motion/react';
 import { googleTokens } from '../../theme/googleTheme';
 import { indicatorTransition } from '../../components/motionPresets';
 import { useI18n } from '../../i18n/I18nProvider';
 import ArchitectureLensButton from '../architecture/ArchitectureLensButton';
+import DynamicIslandHeader from '../../layout/DynamicIslandHeader';
 import { RUN_VIEW_MODES } from './runViewMode';
 
 const actionIcons = {
@@ -119,10 +121,12 @@ export default function RunHeader({
   visibleTabs,
   shareMenu = null,
   diagnoseVisible = false,
-  onDiagnose
+  onDiagnose,
+  stageBar = false
 }) {
   const { t, locale } = useI18n();
   const [moreAnchor, setMoreAnchor] = useState(null);
+  const [viewsAnchor, setViewsAnchor] = useState(null);
   const modeWrapRef = useRef(null);
   const tabsWrapRef = useRef(null);
   const visibleTabsKey = (visibleTabs ?? []).join(',');
@@ -155,6 +159,36 @@ export default function RunHeader({
     ordered.find(action => action.enabled && PRIMARY_ACTION_PRIORITY.includes(action.actionCode)) ??
     null;
   const more = ordered.filter(action => action !== primary);
+
+  // 灵动岛三态拨片：交付 / 空间 / 时间轨；其余视图（回放、对照、列表）收进「视图」溢出菜单。
+  const STAGE_TABS = ['flow', 'output', 'timeline'];
+  const stage = tab === 'output' ? 'delivery' : tab === 'timeline' ? 'timeline' : 'space';
+  const handleStage = next => {
+    if (next === 'delivery') onTab('output');
+    else if (next === 'timeline') onTab('timeline');
+    else onTab('flow');
+  };
+  const extraTabs = (visibleTabs ?? []).filter(value => !STAGE_TABS.includes(value));
+  const deliveryAction = () => {
+    if (tab !== 'output') onTab('output');
+    else if (workspaceId && onOpenWorkspace) onOpenWorkspace();
+    else onTab('output');
+  };
+  const islandPrimary = primary
+    ? {
+        label:
+          actionLabel(primary) +
+          (primary.targetLabel && primary.actionCode !== 'APPROVE_PLAN'
+            ? ` · ${primary.targetLabel}`
+            : ''),
+        disabled: busy || !primary.enabled,
+        onClick: () => onAction(primary)
+      }
+    : {
+        label: tab === 'output' && workspaceId ? t('run.submitWorkspace') : t('run.acceptDelivery'),
+        disabled: false,
+        onClick: deliveryAction
+      };
 
   return (
     <Box
@@ -209,48 +243,89 @@ export default function RunHeader({
         />
       </Box>
 
-      <Box
-        ref={tabsWrapRef}
-        sx={{ position: 'relative', flex: 1, minWidth: 0, overflow: 'hidden' }}
-      >
-        <Tabs
-          value={tab}
-          onChange={(_, value) => onTab(value)}
-          variant="scrollable"
-          scrollButtons={false}
-          aria-label={t('run.viewSwitch')}
-          sx={{ width: '100%', '& .MuiTabs-indicator': { display: 'none' } }}
+      {stageBar ? (
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <DynamicIslandHeader
+            active={stage}
+            onChange={handleStage}
+            badge={view?.status}
+            primaryAction={islandPrimary}
+          />
+        </Box>
+      ) : (
+        <Box
+          ref={tabsWrapRef}
+          sx={{ position: 'relative', flex: 1, minWidth: 0, overflow: 'hidden' }}
         >
-          {(visibleTabs ?? []).map(value => (
-            <Tab key={value} value={value} label={t(`run.tab.${value}`)} />
-          ))}
-        </Tabs>
-        {/* 单实例 Tab 滑动指示条：位于 Tabs 外层轨道，tab.textContent 永远保持纯标题。 */}
-        <m.span
-          data-testid="run-tab-indicator"
-          data-active-tab={tab}
-          aria-hidden="true"
-          initial={false}
-          animate={
-            tabIndicator
-              ? { x: tabIndicator.x, width: tabIndicator.width, opacity: 1 }
-              : { opacity: 0 }
-          }
-          transition={indicatorTransition}
-          style={{
-            position: 'absolute',
-            left: 0,
-            bottom: 0,
-            height: 3,
-            borderRadius: '3px 3px 0 0',
-            background: googleTokens.primary,
-            pointerEvents: 'none'
-          }}
-        />
-      </Box>
+          <Tabs
+            value={tab}
+            onChange={(_, value) => onTab(value)}
+            variant="scrollable"
+            scrollButtons={false}
+            aria-label={t('run.viewSwitch')}
+            sx={{ width: '100%', '& .MuiTabs-indicator': { display: 'none' } }}
+          >
+            {(visibleTabs ?? []).map(value => (
+              <Tab key={value} value={value} label={t(`run.tab.${value}`)} />
+            ))}
+          </Tabs>
+          {/* 单实例 Tab 滑动指示条：位于 Tabs 外层轨道，tab.textContent 永远保持纯标题。 */}
+          <m.span
+            data-testid="run-tab-indicator"
+            data-active-tab={tab}
+            aria-hidden="true"
+            initial={false}
+            animate={
+              tabIndicator
+                ? { x: tabIndicator.x, width: tabIndicator.width, opacity: 1 }
+                : { opacity: 0 }
+            }
+            transition={indicatorTransition}
+            style={{
+              position: 'absolute',
+              left: 0,
+              bottom: 0,
+              height: 3,
+              borderRadius: '3px 3px 0 0',
+              background: googleTokens.primary,
+              pointerEvents: 'none'
+            }}
+          />
+        </Box>
+      )}
 
       <Stack direction="row" spacing={0.9} sx={{ flexShrink: 0, alignItems: 'center' }}>
         <ArchitectureLensButton topic="run-lifecycle" />
+        {stageBar && extraTabs.length > 0 && (
+          <>
+            <IconButton
+              size="small"
+              aria-label={t('run.viewSwitch')}
+              onClick={event => setViewsAnchor(event.currentTarget)}
+            >
+              <MoreHorizRounded fontSize="small" />
+            </IconButton>
+            <Menu
+              anchorEl={viewsAnchor}
+              open={Boolean(viewsAnchor)}
+              onClose={() => setViewsAnchor(null)}
+              anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+            >
+              {extraTabs.map(value => (
+                <MenuItem
+                  key={value}
+                  selected={value === tab}
+                  onClick={() => {
+                    setViewsAnchor(null);
+                    onTab(value);
+                  }}
+                >
+                  {t(`run.tab.${value}`)}
+                </MenuItem>
+              ))}
+            </Menu>
+          </>
+        )}
         {diagnoseVisible && onDiagnose && (
           <Button
             size="small"
@@ -263,7 +338,7 @@ export default function RunHeader({
             {t('run.quickTriage')}
           </Button>
         )}
-        {primary && (
+        {!stageBar && primary && (
           <Button
             size="small"
             variant={primary.actionCode === 'APPROVE_PLAN' ? 'contained' : 'outlined'}
@@ -320,23 +395,17 @@ export default function RunHeader({
             </Menu>
           </>
         )}
-        <Button
-          size="small"
-          variant="contained"
-          startIcon={<TaskAltRounded fontSize="small" />}
-          onClick={() => {
-            if (tab !== 'output') {
-              onTab('output');
-            } else if (workspaceId && onOpenWorkspace) {
-              onOpenWorkspace();
-            } else {
-              onTab('output');
-            }
-          }}
-          sx={{ whiteSpace: 'nowrap' }}
-        >
-          {tab === 'output' && workspaceId ? t('run.submitWorkspace') : t('run.acceptDelivery')}
-        </Button>
+        {!stageBar && (
+          <Button
+            size="small"
+            variant="contained"
+            startIcon={<TaskAltRounded fontSize="small" />}
+            onClick={deliveryAction}
+            sx={{ whiteSpace: 'nowrap' }}
+          >
+            {tab === 'output' && workspaceId ? t('run.submitWorkspace') : t('run.acceptDelivery')}
+          </Button>
+        )}
         {shareMenu}
       </Stack>
     </Box>

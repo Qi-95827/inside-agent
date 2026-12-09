@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Alert, Box, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { WorkbenchDialog } from '../../components/typedWorkbenchDialog';
 import { useToastMessage } from '../../components/useToastMessage';
@@ -68,7 +68,8 @@ export default function LaunchDialog({
   const connectionsQuery = useModelConnections(open);
   const [workspaceId, setWorkspaceId] = useState('');
   const [goal, setGoal] = useState('');
-  const [modelValue, setModelValue] = useState('mock');
+  const [modelValue, setModelValue] = useState('');
+  const [maxCost, setMaxCost] = useState('');
   const [requestId, setRequestId] = useState('');
   const [constraints, setConstraints] = useState('');
   const [acceptanceCriteria, setAcceptanceCriteria] = useState('');
@@ -79,7 +80,8 @@ export default function LaunchDialog({
     if (!open) return;
     setWorkspaceId('');
     setGoal(defaultGoal ?? '');
-    setModelValue('mock');
+    setModelValue('');
+    setMaxCost('');
     setRequestId(newClientRequestId(blueprintId ? `studio-${blueprintId}` : 'studio'));
     setConstraints('');
     setAcceptanceCriteria('');
@@ -113,6 +115,22 @@ export default function LaunchDialog({
       setError(t('studio.launch.workspaceRequired'));
       return;
     }
+    if (!modelValue) {
+      setError(t('studio.launch.modelRequired'));
+      return;
+    }
+    // 留空 = 不启用费用硬预算；填写时必须是 1..1000000000 的整数微单位。
+    const maxCostMicros = maxCost.trim() === '' ? null : Number(maxCost.trim());
+    if (
+      maxCostMicros != null &&
+      (!/^\d+$/.test(maxCost.trim()) ||
+        !Number.isSafeInteger(maxCostMicros) ||
+        maxCostMicros < 1 ||
+        maxCostMicros > 1_000_000_000)
+    ) {
+      setError(t('studio.launch.maxCostInvalid'));
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -124,7 +142,8 @@ export default function LaunchDialog({
         modelConnectionId: selection.modelConnectionId,
         clientRequestId: requestId.trim() || null,
         constraints: linesToValues(constraints),
-        acceptanceCriteria: linesToValues(acceptanceCriteria)
+        acceptanceCriteria: linesToValues(acceptanceCriteria),
+        maxCostMicros
       });
       toast.success(
         view.replayed
@@ -192,14 +211,26 @@ export default function LaunchDialog({
           onChange={event => setModelValue(event.target.value)}
           helperText={t('studio.launch.modelHint')}
         >
-          <MenuItem value="mock">{t('studio.launch.modelMock')}</MenuItem>
-          <MenuItem value="deepseek">{t('studio.launch.modelDeepseek')}</MenuItem>
+          <MenuItem value="" disabled>
+            {t('composer.noConnection')}
+          </MenuItem>
           {connections.map(connection => (
             <MenuItem key={connection.id} value={`user:${connection.id}`}>
               {connection.displayName || connection.modelName || connection.id}
             </MenuItem>
           ))}
         </TextField>
+
+        <TextField
+          size="small"
+          type="number"
+          label={t('studio.launch.maxCost')}
+          value={maxCost}
+          onChange={event => setMaxCost(event.target.value)}
+          helperText={t('studio.launch.maxCostHint')}
+          slotProps={{ htmlInput: { min: 1, max: 1000000000, step: 1 } }}
+          data-testid="studio-launch-max-cost"
+        />
 
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25}>
           <TextField

@@ -16,9 +16,10 @@ import {
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { runsApi } from '../../api/runs';
+import { useModelConnections } from '../../hooks/useModelConnections';
 import { useI18n } from '../../i18n/I18nProvider';
 
-const MODEL_MODES = ['', 'mock', 'user'];
+const MODEL_MODES = ['', 'user'];
 
 /**
  * 把服务端资格原因码翻译成当前语言；未知原因码回退到后端人类可读原因。
@@ -74,6 +75,7 @@ export default function CheckpointTimeTravelPanel({ runId, onForked }) {
   const [nodeKey, setNodeKey] = useState('');
   const [addendum, setAddendum] = useState('');
   const [modelMode, setModelMode] = useState('');
+  const [modelConnectionId, setModelConnectionId] = useState('');
   const [error, setError] = useState('');
 
   const checkpoints = useQuery({
@@ -91,6 +93,14 @@ export default function CheckpointTimeTravelPanel({ runId, onForked }) {
     queryFn: () => runsApi.timeline(runId),
     enabled: Boolean(runId)
   });
+  // 源运行的模型模式只用于「历史 mock 不能静默沿用」的提交前置判断；真实权限仍由服务端裁决。
+  const source = useQuery({
+    queryKey: ['run', runId],
+    queryFn: () => runsApi.get(runId),
+    enabled: Boolean(runId) && open
+  });
+  const connections = useModelConnections(open);
+  const byokOptions = (connections.data?.connections ?? []).filter(item => item.enabled);
 
   const nodeKeys = [
     ...new Set(
@@ -114,6 +124,10 @@ export default function CheckpointTimeTravelPanel({ runId, onForked }) {
   const eligibility = forks.data?.eligibility;
   const canFork = eligibility?.eligible === true;
   const blockedText = forkBlockedText(t, eligibility);
+  const sourceMode = source.data?.task?.MODEL_MODE ?? null;
+  // 历史 mock / 宿主机 deepseek 源运行可以只读回看，但不能再静默沿用；必须显式选择自有连接。
+  const legacyModelSource = sourceMode === 'mock' || sourceMode === 'deepseek';
+  const needsByokConnection = modelMode === 'user' && !modelConnectionId;
 
   return (
     <Box data-testid="checkpoint-time-travel">
@@ -244,10 +258,34 @@ export default function CheckpointTimeTravelPanel({ runId, onForked }) {
             >
               {MODEL_MODES.map(mode => (
                 <MenuItem key={mode || 'inherit'} value={mode}>
-                  {mode ? mode : t('checkpoint.inheritModel')}
+                  {mode === 'user' ? t('composer.myModels') : t('checkpoint.inheritModel')}
                 </MenuItem>
               ))}
             </TextField>
+            {modelMode === 'user' && (
+              <TextField
+                select
+                size="small"
+                label={t('checkpoint.modelConnection')}
+                value={modelConnectionId}
+                onChange={event => setModelConnectionId(event.target.value)}
+                data-testid="fork-model-connection"
+              >
+                <MenuItem value="" disabled>
+                  {t('composer.noConnection')}
+                </MenuItem>
+                {byokOptions.map(item => (
+                  <MenuItem key={item.id} value={item.id}>
+                    {item.displayName} · {item.modelName}
+                  </MenuItem>
+                ))}
+              </TextField>
+            )}
+            {legacyModelSource && !modelMode && (
+              <Alert severity="warning" data-testid="fork-legacy-model-hint">
+                {t('checkpoint.legacyModelHint')}
+              </Alert>
+            )}
             {error && <Alert severity="error">{error}</Alert>}
           </Stack>
         </DialogContent>
@@ -257,12 +295,18 @@ export default function CheckpointTimeTravelPanel({ runId, onForked }) {
             variant="contained"
             data-testid="fork-submit"
             loading={fork.isPending}
-            disabled={!canFork}
+            disabled={
+              !canFork ||
+              source.isLoading ||
+              needsByokConnection ||
+              (legacyModelSource && !modelMode)
+            }
             onClick={() =>
               fork.mutate({
                 sourceNodeKey: nodeKey || null,
                 promptAddendum: addendum || null,
-                modelMode: modelMode || null
+                modelMode: modelMode || null,
+                modelConnectionId: modelMode === 'user' ? modelConnectionId || null : null
               })
             }
           >

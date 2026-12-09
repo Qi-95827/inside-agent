@@ -130,7 +130,8 @@ const detail = {
 const view = {
   runId: 'r1',
   taskId: 'task-1',
-  runStatus: 'COMPLETED',
+  // 本文件验证反思回边交互；用进行中状态保持首次定焦在「空间」，终态定焦由 M2 专项测试覆盖。
+  runStatus: 'RUNNING',
   nodes: [
     { id: 'write', label: '修改', role: 'CODER', status: 'COMPLETED', kind: 'AGENT' },
     { id: 'review', label: '审查', role: 'REVIEWER', status: 'COMPLETED', kind: 'AGENT' }

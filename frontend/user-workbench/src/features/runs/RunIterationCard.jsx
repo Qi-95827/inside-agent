@@ -13,12 +13,13 @@ import {
   Typography
 } from '@mui/material';
 import AutoAwesomeMotionRounded from '@mui/icons-material/AutoAwesomeMotionRounded';
+import { useQuery } from '@tanstack/react-query';
 import { runsApi } from '../../api/runs';
 import { useToast } from '../../components/ToastProvider';
 import { googleTokens } from '../../theme/googleTheme';
 import { statusLabel } from '../../constants/labels';
 import { useI18n } from '../../i18n/I18nProvider';
-import { useAuth } from '../auth/AuthGate';
+import { useModelConnections } from '../../hooks/useModelConnections';
 
 const TERMINAL = new Set(['COMPLETED', 'BLOCKED', 'FAILED', 'CANCELLED', 'INTERRUPTED', 'LIMITED']);
 const MAX_FEEDBACK = 2000;
@@ -27,21 +28,33 @@ const MAX_FEEDBACK = 2000;
  * 交付说明底部的「提调改意见继续运行」卡片。
  *
  * <p>只在运行进入终态后出现：提交后服务端会在同一个 taskId 下新建一轮运行（源运行的证据保持不变），
- * 页面随即跳到新一轮实时观看执行。模型可沿用当前任务设置，也可显式切换；宿主机全局 Key 仅管理员可见，
- * 避免普通用户点出 403。
+ * 页面随即跳到新一轮实时观看执行。模型可沿用当前任务设置，也可显式切换到自有 BYOK/Ollama 连接；
+ * 历史模拟模型运行必须显式选择连接后才能继续，绝不再静默复用内置模型。
  */
 export default function RunIterationCard({ run, taskId, roundIndex, onStarted }) {
   const { t, locale } = useI18n();
   const toast = useToast();
-  const auth = useAuth();
   const [feedback, setFeedback] = useState('');
   const [modelMode, setModelMode] = useState('');
+  const [modelConnectionId, setModelConnectionId] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const isAdmin = auth?.user?.role === 'ADMIN';
   const runStatus = run?.STATUS ?? null;
   const terminal = Boolean(runStatus && TERMINAL.has(runStatus));
   const nextRound = (Number(roundIndex) || 1) + 1;
+  const connections = useModelConnections(terminal);
+  // 源任务模型模式仅用于「历史内置模型不能静默沿用」的前置提示；最终仍由服务端策略裁决。
+  const source = useQuery({
+    queryKey: ['run', run?.ID],
+    queryFn: () => runsApi.get(run.ID),
+    enabled: terminal && Boolean(run?.ID)
+  });
+  const sourceMode = source.data?.task?.MODEL_MODE ?? null;
+  // 历史 mock / 宿主机 deepseek 运行只读回看；继续调改必须显式选择自有连接，不再静默沿用。
+  const legacyModelSource = sourceMode === 'mock' || sourceMode === 'deepseek';
+  const byokOptions = (connections.data?.connections ?? []).filter(item => item.enabled);
+  const needsByokConnection = modelMode === 'user' && !modelConnectionId;
+  const blockedByLegacyModel = legacyModelSource && !modelMode;
 
   if (!terminal) {
     return (
@@ -75,7 +88,8 @@ export default function RunIterationCard({ run, taskId, roundIndex, onStarted })
     try {
       const created = await runsApi.iterate(run.ID, {
         feedback: text.slice(0, MAX_FEEDBACK),
-        ...(modelMode ? { modelMode } : {})
+        ...(modelMode ? { modelMode } : {}),
+        ...(modelMode === 'user' ? { modelConnectionId } : {})
       });
       toast.success(t('run.iteration.started', { round: created.roundIndex }));
       setFeedback('');
@@ -151,22 +165,53 @@ export default function RunIterationCard({ run, taskId, roundIndex, onStarted })
             onChange={event => setModelMode(event.target.value)}
           >
             <MenuItem value="">{t('run.iteration.modelInherit')}</MenuItem>
-            <MenuItem value="mock">{t('run.iteration.modelMock')}</MenuItem>
             <MenuItem value="user">{t('run.iteration.modelUser')}</MenuItem>
-            {isAdmin && <MenuItem value="deepseek">{t('run.iteration.modelDeepseek')}</MenuItem>}
           </Select>
         </FormControl>
+        {modelMode === 'user' && (
+          <FormControl size="small" sx={{ minWidth: 240, bgcolor: 'var(--wb-surface)' }}>
+            <InputLabel id="run-iteration-connection-label">
+              {t('run.iteration.modelConnection')}
+            </InputLabel>
+            <Select
+              labelId="run-iteration-connection-label"
+              label={t('run.iteration.modelConnection')}
+              value={modelConnectionId}
+              onChange={event => setModelConnectionId(event.target.value)}
+            >
+              <MenuItem value="" disabled>
+                {t('composer.noConnection')}
+              </MenuItem>
+              {byokOptions.map(item => (
+                <MenuItem key={item.id} value={item.id}>
+                  {item.displayName} · {item.modelName}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        )}
         <Button
           variant="contained"
           data-testid="run-iteration-submit"
           loading={submitting}
-          disabled={submitting || !feedback.trim()}
+          disabled={
+            submitting ||
+            source.isLoading ||
+            !feedback.trim() ||
+            needsByokConnection ||
+            blockedByLegacyModel
+          }
           onClick={submit}
           sx={{ whiteSpace: 'nowrap' }}
         >
           {submitting ? t('run.iteration.submitting') : t('run.iteration.submit')}
         </Button>
       </Stack>
+      {blockedByLegacyModel && (
+        <Alert severity="warning" sx={{ mt: 1.2 }} data-testid="run-iteration-legacy-model-hint">
+          {t('run.iteration.historicalModelHint')}
+        </Alert>
+      )}
       {error && (
         <Alert severity="error" sx={{ mt: 1.2 }} data-testid="run-iteration-error">
           {error}

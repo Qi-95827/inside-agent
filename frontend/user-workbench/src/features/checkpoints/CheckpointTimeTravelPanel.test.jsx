@@ -127,14 +127,18 @@ describe('CheckpointTimeTravelPanel 分叉资格', () => {
 
     const addendum = screen.getByTestId('fork-addendum').querySelector('textarea');
     fireEvent.change(addendum, { target: { value: '把排序改成稳定排序' } });
+    await waitFor(() => expect(screen.getByTestId('fork-submit')).toBeEnabled());
     fireEvent.click(screen.getByTestId('fork-submit'));
+    await waitFor(() => expect(runsApi.fork).toHaveBeenCalled());
 
     await waitFor(() =>
-      expect(runsApi.fork).toHaveBeenCalledWith('run-1', {
-        sourceNodeKey: null,
-        promptAddendum: '把排序改成稳定排序',
-        modelMode: null
-      })
+      expect(runsApi.fork).toHaveBeenCalledWith(
+        'run-1',
+        expect.objectContaining({
+          sourceNodeKey: null,
+          promptAddendum: '把排序改成稳定排序'
+        })
+      )
     );
     await waitFor(() => expect(onForked).toHaveBeenCalledWith('branch-run-1'));
   });

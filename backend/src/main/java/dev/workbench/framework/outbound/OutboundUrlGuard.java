@@ -105,6 +105,32 @@ public class OutboundUrlGuard {
     return check(url, true);
   }
 
+  /**
+   * 判定目标是否为本机回环地址（Ollama 免密边界的唯一依据）。
+   *
+   * <p>与 {@link #check(String, boolean)} 共用同一套主机字面量、回环名与解析规则；解析失败一律视为非回环，
+   * 调用方据此拒绝「非回环 Ollama」，不把解析异常误判成安全。
+   */
+  public boolean isLoopbackUrl(String url) {
+    if (url == null || url.isBlank()) return false;
+    try {
+      URI uri = new URI(url.strip());
+      String host = uri.getHost();
+      if (host == null || host.isBlank()) return false;
+      String normalized = host.replace("[", "").replace("]", "").strip();
+      if (normalized.isEmpty()) return false;
+      if (isNamedLoopback(normalized)) return true;
+      List<InetAddress> literal = literalAddresses(normalized);
+      if (literal != null) return literal.stream().allMatch(OutboundUrlGuard::isLoopback);
+      InetAddress[] resolved = resolver.resolve(normalized);
+      return resolved != null
+          && resolved.length > 0
+          && java.util.Arrays.stream(resolved).allMatch(OutboundUrlGuard::isLoopback);
+    } catch (Exception unresolvedOrMalformed) {
+      return false;
+    }
+  }
+
   private String check(String url, boolean strict) {
     if (url == null || url.isBlank()) throw rejected(Reason.MISSING, "outbound.url.required");
     String text = url.strip();
