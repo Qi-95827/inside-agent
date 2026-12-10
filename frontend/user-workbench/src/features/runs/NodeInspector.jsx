@@ -25,6 +25,7 @@ import WidgetsOutlined from '@mui/icons-material/WidgetsOutlined';
 import ChevronRightRounded from '@mui/icons-material/ChevronRightRounded';
 import FiberManualRecordRounded from '@mui/icons-material/FiberManualRecordRounded';
 import SavingsOutlined from '@mui/icons-material/SavingsOutlined';
+import BiotechOutlined from '@mui/icons-material/BiotechOutlined';
 import StatusChip from '../../components/StatusChip';
 import EmptyState from '../../components/EmptyState';
 import NodeGlassboxDialog from './NodeGlassboxDialog';
@@ -148,7 +149,8 @@ export default function NodeInspector({
   cancelAction,
   onClose,
   onCancelRun,
-  onOpenLogs
+  onOpenLogs,
+  onOpenMicroscope = null
 }) {
   const { t, locale } = useI18n();
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -350,6 +352,26 @@ export default function NodeInspector({
           </Stack>
         </Stack>
         <Stack direction="row" spacing={0.25}>
+          {node && onOpenMicroscope && (
+            <Tooltip title={t('inspector.openMicroscope')}>
+              <IconButton
+                onClick={() =>
+                  onOpenMicroscope({
+                    tab: 'P1',
+                    sourceKind: 'node',
+                    sourceId: node.id,
+                    triggerEl:
+                      document.activeElement instanceof HTMLElement ? document.activeElement : null
+                  })
+                }
+                size="small"
+                aria-label={t('inspector.openMicroscope')}
+                data-testid="inspector-open-microscope"
+              >
+                <BiotechOutlined fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
           {node && (
             <Tooltip title={t('inspector.openHint')}>
               <IconButton
@@ -816,6 +838,7 @@ export default function NodeInspector({
         }}
         node={node}
         detail={detail}
+        runId={runId}
         attempts={attempts}
         models={models}
         tools={tools}
@@ -829,6 +852,7 @@ export default function NodeInspector({
         onToggleBreakpoint={onToggleBreakpoint}
         breakpointPolicy={breakpointPolicy}
         liveStream={liveStream}
+        onOpenMicroscope={onOpenMicroscope}
       />
 
       {/* 取消运行确认框 */}

@@ -31,6 +31,11 @@ class MultiTierContextCompactorTest {
             new CompactionRequest(messages, (int) (total / 0.65), 4, 2, 0.60, 0.78, 0.92));
     assertEquals(CompactionTier.L1_TOOL_OFFLOAD, result.breakdown().appliedTier());
     assertFalse(result.breakdown().offloadedToolCallIds().isEmpty());
+    assertNotNull(result.breakdown().detail().tokensAfterL1());
+    assertNotNull(result.breakdown().detail().tokensAfterL2());
+    assertEquals(
+        MultiTierContextCompactor.estimate(result.messages()),
+        result.breakdown().detail().tokensAfterL2());
     assertTrue(
         result.messages().stream()
             .anyMatch(message -> message.content().contains("[Offloaded: toolCallId=")));
@@ -40,6 +45,15 @@ class MultiTierContextCompactorTest {
             .filter(message -> "TOOL".equals(message.role()) && message.content().length() > 1_500)
             .count();
     assertTrue(intact >= 2, "最近两轮工具结果不能被卸载");
+  }
+
+  @Test
+  void legacyCompactionDetailWithoutStageTokensReadsBackAsNull() {
+    var legacy =
+        new dev.workbench.framework.context.ContextBreakdown.CompactionDetail(
+            List.of(), -1, -1, 0, List.of());
+    assertNull(legacy.tokensAfterL1());
+    assertNull(legacy.tokensAfterL2());
   }
 
   @Test

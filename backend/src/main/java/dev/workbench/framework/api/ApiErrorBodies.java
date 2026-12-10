@@ -16,7 +16,10 @@ public final class ApiErrorBodies {
 
   public static Map<String, String> body(RuntimeException error) {
     Map<String, String> body = new LinkedHashMap<>();
-    if (error instanceof CodedClientException coded) body.put("errorCode", coded.errorCode());
+    if (error instanceof CodedClientException coded) {
+      body.put("errorCode", coded.errorCode());
+      if (coded.field() != null) body.put("field", coded.field());
+    }
     body.put("message", error.getMessage() == null ? "请求无效。" : error.getMessage());
     return body;
   }

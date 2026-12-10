@@ -318,6 +318,32 @@ export default function ContextMicroscopePanel({ models }) {
         </Typography>
       </Stack>
 
+      <Stack
+        direction="row"
+        spacing={1}
+        data-testid="context-stage-savings"
+        sx={{ mt: 0.75, flexWrap: 'wrap', rowGap: 0.35 }}
+      >
+        <Typography variant="caption" color="text.secondary" data-testid="tokens-after-l1">
+          {detail?.tokensAfterL1 == null
+            ? `${t('microscope.stageL1Label')}：${t('microscope.stageUnknown')}`
+            : t('microscope.stageL1', {
+                before: current.context.beforeTokens ?? 0,
+                after: detail.tokensAfterL1,
+                saved: Math.max(0, (current.context.beforeTokens ?? 0) - detail.tokensAfterL1)
+              })}
+        </Typography>
+        <Typography variant="caption" color="text.secondary" data-testid="tokens-after-l2">
+          {detail?.tokensAfterL2 == null
+            ? `${t('microscope.stageL1L2Label')}：${t('microscope.stageUnknown')}`
+            : t('microscope.stageL1L2', {
+                before: current.context.beforeTokens ?? 0,
+                after: detail.tokensAfterL2,
+                saved: Math.max(0, (current.context.beforeTokens ?? 0) - detail.tokensAfterL2)
+              })}
+        </Typography>
+      </Stack>
+
       <Box sx={{ mt: 1 }}>
         <Typography variant="caption" sx={{ fontWeight: 700, display: 'block' }}>
           {t('microscope.l1Title')}

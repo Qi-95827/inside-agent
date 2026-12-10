@@ -9,15 +9,26 @@ package dev.workbench.framework.api;
  */
 public class CodedClientException extends IllegalArgumentException {
   private final String errorCode;
+  /** 可选的字段级定位；审批改参预检失败时用于前端精准高亮。 */
+  private final String field;
 
   public CodedClientException(String errorCode, String message) {
+    this(errorCode, message, null);
+  }
+
+  public CodedClientException(String errorCode, String message, String field) {
     super(message == null || message.isBlank() ? errorCode : message);
     if (errorCode == null || errorCode.isBlank())
       throw new IllegalArgumentException("错误码不能为空。");
     this.errorCode = errorCode;
+    this.field = field == null || field.isBlank() ? null : field;
   }
 
   public String errorCode() {
     return errorCode;
+  }
+
+  public String field() {
+    return field;
   }
 }

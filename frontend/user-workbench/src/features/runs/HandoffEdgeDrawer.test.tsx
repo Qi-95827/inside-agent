@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '../../app/queryClient';
@@ -138,6 +138,35 @@ describe('交接透视抽屉', () => {
         notes: ['系统检查接收的模型与工具归因显示为「不适用」']
       }
     };
+  });
+
+  it('打开显微镜时传出所点边与当前接收者身份，供 P5 精确取数', async () => {
+    const onOpenMicroscope = vi.fn();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <I18nProvider initialLocale="zh-CN">
+          <HandoffEdgeDrawer
+            open
+            runId="run-1"
+            fromNodeId="analyze"
+            toNodeId="write"
+            fromLabel="分析"
+            toLabel="实现"
+            onClose={() => {}}
+            onOpenMicroscope={onOpenMicroscope}
+          />
+        </I18nProvider>
+      </QueryClientProvider>
+    );
+    await screen.findByText('交接透视');
+    await screen.findByTestId('handoff-column-upstream');
+    fireEvent.click(screen.getByTestId('handoff-open-microscope'));
+    expect(onOpenMicroscope).toHaveBeenCalledWith({
+      fromNodeId: 'analyze',
+      toNodeId: 'write',
+      receiverKind: 'AGENT',
+      receiverId: 'attempt-1'
+    });
   });
 
   it('默认展示最新一轮，并如实渲染「已认领未调模型」与列备注', async () => {

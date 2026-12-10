@@ -12,6 +12,7 @@ import {
 import ZoomInRounded from '@mui/icons-material/ZoomInRounded';
 import ZoomOutRounded from '@mui/icons-material/ZoomOutRounded';
 import RestartAltRounded from '@mui/icons-material/RestartAltRounded';
+import BiotechOutlined from '@mui/icons-material/BiotechOutlined';
 import { useQuery } from '@tanstack/react-query';
 import { runsApi } from '../../api/runs';
 import { translate } from '../../i18n';
@@ -458,7 +459,7 @@ export function buildGanttOption(spans, palette, window, options = {}) {
 }
 
 /** 单行索引条：保留 `role="button"` / `tabIndex` / `Enter`、`Space` 与既有 testid 契约。 */
-function SpanIndexRow({ span, selected, instant, palette, instantLabel, onActivate }) {
+function SpanIndexRow({ span, selected, focused, instant, palette, instantLabel, onActivate }) {
   const laneColor = palette.lanes?.[span.kind] ?? palette.axis;
   const statusTone = STATUS_TONE[span.status] ?? 'var(--wb-text-secondary)';
   const activate = () => onActivate(span);
@@ -470,6 +471,8 @@ function SpanIndexRow({ span, selected, instant, palette, instantLabel, onActiva
       data-testid={`timeline-span-${span.kind}`}
       data-span-id={span.id}
       data-selected={selected ? 'true' : 'false'}
+      data-focused-span-id={focused ? span.id : undefined}
+      aria-current={focused ? 'true' : undefined}
       aria-pressed={selected}
       aria-label={`${spanText(span)} · ${span.kind}${span.status ? ` · ${span.status}` : ''}`}
       onClick={activate}
@@ -550,8 +553,10 @@ function SpanIndexRow({ span, selected, instant, palette, instantLabel, onActiva
 export default function ExecutionTimelinePanel({
   runId,
   onOpenNode,
+  onOpenMicroscope = null,
   savedState = null,
-  onStateChange = undefined
+  onStateChange = undefined,
+  focusedSpanId = null
 }) {
   const { t, locale } = useI18n();
   const { resolvedMode } = useThemeMode();
@@ -585,6 +590,13 @@ export default function ExecutionTimelinePanel({
   });
 
   const spans = useMemo(() => timeline.data?.spans ?? [], [timeline.data]);
+
+  // P6 从非默认 Span 进入时真实选中该 Span；目标不存在则保持当前选择，不猜测替代项。
+  useEffect(() => {
+    if (!focusedSpanId) return;
+    if (!spans.some(span => span.id === focusedSpanId)) return;
+    setSelectedId(focusedSpanId);
+  }, [focusedSpanId, spans]);
   const window = useMemo(() => timelineWindow(spans), [spans]);
   const palette = useMemo(() => getTimelinePalette(resolvedMode), [resolvedMode]);
   const chartPalette = useMemo(() => getChartPalette(resolvedMode), [resolvedMode]);
@@ -710,13 +722,14 @@ export default function ExecutionTimelinePanel({
       <SpanIndexRow
         span={span}
         selected={span.id === selectedId}
+        focused={Boolean(focusedSpanId) && span.id === focusedSpanId}
         instant={isInstantSpan(span)}
         palette={palette}
         instantLabel={instantLabel}
         onActivate={activateSpan}
       />
     ),
-    [activateSpan, instantLabel, palette, selectedId]
+    [activateSpan, focusedSpanId, instantLabel, palette, selectedId]
   );
 
   if (timeline.isLoading) return <Typography variant="body2">{t('common.loading')}</Typography>;
@@ -784,6 +797,18 @@ export default function ExecutionTimelinePanel({
               {t('run.tab.timeline')}
             </Typography>
             <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+              {onOpenMicroscope && (
+                <IconButton
+                  size="small"
+                  data-testid="timeline-open-microscope"
+                  aria-label={t('timeline.openMicroscope')}
+                  title={t('timeline.openMicroscope')}
+                  disabled={!selectedId}
+                  onClick={() => onOpenMicroscope(selectedId)}
+                >
+                  <BiotechOutlined fontSize="small" />
+                </IconButton>
+              )}
               <IconButton
                 size="small"
                 data-testid="timeline-zoom-out"
@@ -908,6 +933,9 @@ export default function ExecutionTimelinePanel({
           variant="caption"
           color="text.secondary"
           data-testid="timeline-selected"
+          data-focused-span-id={
+            focusedSpanId && selectedSpan.id === focusedSpanId ? focusedSpanId : undefined
+          }
           sx={{ mt: 0.75, display: 'block' }}
         >
           {t('timeline.focused', { id: selectedSpan.id })}

@@ -93,10 +93,18 @@ final class GatewayAgentTool<T> extends ToolBase {
     java.util.function.Consumer<String> editedValidate =
         editedJson -> {
           try {
-            var edited = toBound.apply(context.json().readValue(editedJson, Map.class));
+            var tree = context.json().readTree(editedJson);
+            if (tree == null || !tree.isObject())
+              throw new IllegalArgumentException("修改后的参数必须是 JSON 对象。");
+            var edited = toBound.apply(context.json().convertValue(tree, Map.class));
             spec.validate().accept(edited);
             if (spec.scopeValidate() != null) spec.scopeValidate().accept(edited);
-            boundRef.set(edited);
+            if (edited.containsKey("content")) {
+              Object content = edited.get("content");
+              if (content instanceof String text)
+                ApprovalEditPrechecks.requireWriteByteLimit(text);
+            }
+            // 预检必须 100% 无副作用：绝不在此处写 boundRef，只在真正执行 editedAction 时绑定。
           } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new IllegalArgumentException("修改后的参数不是有效 JSON。", e);
           }
@@ -124,6 +132,23 @@ final class GatewayAgentTool<T> extends ToolBase {
         };
     Runnable scopeValidate =
         spec.scopeValidate() == null ? null : () -> spec.scopeValidate().accept(bound);
+    // 07/08 只读取真实写文件回执里的原子落盘证据；绝不按 effect/status 泛化判定。
+    java.util.function.Function<T, Map<String, Object>> writeEvidence =
+        value -> {
+          if (effect != ToolEffect.WRITE) return null;
+          var tree = context.json().valueToTree(value);
+          if (tree == null || !tree.isObject()) return null;
+          var facts = new LinkedHashMap<String, Object>();
+          putIfPresent(facts, tree, "targetPath", "targetPath");
+          putIfPresent(facts, tree, "beforeSha256", "beforeSha256");
+          putIfPresent(facts, tree, "afterSha256", "afterSha256");
+          putIfPresent(facts, tree, "atomicReplace", "atomicReplace");
+          putIfPresent(facts, tree, "postWriteSampled", "postWriteSampled");
+          putIfPresent(facts, tree, "matchesWrittenContent", "matchesWrittenContent");
+          putIfPresent(facts, tree, "expectedWrittenSha256", "expectedWrittenSha256");
+          putIfPresent(facts, tree, "postWriteSampleError", "postWriteSampleError");
+          return facts.isEmpty() ? null : facts;
+        };
     return gateway.execute(
         kind,
         kind.name(),
@@ -141,7 +166,18 @@ final class GatewayAgentTool<T> extends ToolBase {
         targetPaths(effect, input),
         () -> spec.action().execute(bound, context.runtime()::check),
         grant == null ? ToolRiskLevel.LOW : grant.minimumRiskLevel(),
-        grant == null ? "" : grant.specSha256());
+        grant == null ? "" : grant.specSha256(),
+        writeEvidence);
+  }
+
+  private static void putIfPresent(
+      Map<String, Object> target,
+      com.fasterxml.jackson.databind.JsonNode source,
+      String field,
+      String evidenceKey) {
+    var node = source.path(field);
+    if (node.isMissingNode() || node.isNull()) return;
+    target.put(evidenceKey, node.isBoolean() ? node.asBoolean() : node.asText());
   }
 
   /**

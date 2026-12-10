@@ -328,6 +328,220 @@ class ToolApprovalServiceTest {
         () -> service.decide(runId, row.getId(), ToolApprovalAction.APPROVE, null, null));
   }
 
+  @Test
+  void editedPrecheckFailureKeepsApprovalPendingAndSkipsConditionalUpdate() {
+    String runId = UUID.randomUUID().toString();
+    String nodeId = UUID.randomUUID().toString();
+    String original = "{\"path\":\"a.txt\",\"content\":\"old\"}";
+    var row = pending(runId, nodeId, "WORKSPACE_WRITE", original);
+    when(approvals.findByIdAndRunId(row.getId(), runId)).thenReturn(Optional.of(row));
+    java.util.function.Consumer<String> validator =
+        edited -> {
+          throw new IllegalArgumentException("路径不在授权范围内");
+        };
+    dev.workbench.framework.tool.ApprovalEditPrechecks.register(row.getId(), validator);
+    try {
+      var error =
+          assertThrows(
+              dev.workbench.framework.api.CodedClientException.class,
+              () ->
+                  service.decide(
+                      runId,
+                      row.getId(),
+                      ToolApprovalAction.APPROVE_WITH_EDITED_ARGS,
+                      "{\"path\":\"../secret\",\"content\":\"old\"}",
+                      "改参"));
+      assertEquals("EDITED_ARGS_PRECHECK_DENIED", error.errorCode());
+      assertEquals("path", error.field());
+      assertEquals(ToolApprovalStatus.PENDING, row.getStatus());
+      verify(approvals, never())
+          .decideIfPendingWithDigest(
+              any(), any(), any(), any(), any(), any(), any(), any(), any());
+    } finally {
+      dev.workbench.framework.tool.ApprovalEditPrechecks.unregister(row.getId(), validator);
+    }
+  }
+
+  @Test
+  void fallbackPrecheckRejectsOversizeContentAndInjectedKeys() {
+    String runId = UUID.randomUUID().toString();
+    String nodeId = UUID.randomUUID().toString();
+    var row = pending(runId, nodeId, "WORKSPACE_WRITE", "{\"content\":\"old\"}");
+    when(approvals.findByIdAndRunId(row.getId(), runId)).thenReturn(Optional.of(row));
+
+    var oversized =
+        assertThrows(
+            dev.workbench.framework.api.CodedClientException.class,
+            () ->
+                service.decide(
+                    runId,
+                    row.getId(),
+                    ToolApprovalAction.APPROVE_WITH_EDITED_ARGS,
+                    "{\"content\":\"" + "x".repeat(1_000_001) + "\"}",
+                    "改参"));
+    assertEquals("content", oversized.field());
+
+    var injected =
+        assertThrows(
+            dev.workbench.framework.api.CodedClientException.class,
+            () ->
+                service.decide(
+                    runId,
+                    row.getId(),
+                    ToolApprovalAction.APPROVE_WITH_EDITED_ARGS,
+                    "{\"content\":\"old\",\"path\":\"a.txt\"}",
+                    "改参"));
+    assertEquals("args", injected.field());
+    assertEquals(ToolApprovalStatus.PENDING, row.getStatus());
+  }
+
+  @Test
+  void invalidEditedJsonShapesReturnStructuredClientErrors() {
+    String runId = UUID.randomUUID().toString();
+    var row = pending(runId, UUID.randomUUID().toString(), "WORKSPACE_WRITE", "{\"content\":\"old\"}");
+    when(approvals.findByIdAndRunId(row.getId(), runId)).thenReturn(Optional.of(row));
+
+    for (String invalid : new String[] {"{not-json", "[]", "null"}) {
+      var error =
+          assertThrows(
+              dev.workbench.framework.api.CodedClientException.class,
+              () ->
+                  service.decide(
+                      runId, row.getId(), ToolApprovalAction.APPROVE_WITH_EDITED_ARGS, invalid, "改参"));
+      assertEquals("INVALID_EDITED_ARGS_JSON", error.errorCode());
+      assertEquals("args", error.field());
+      assertEquals(ToolApprovalStatus.PENDING, row.getStatus());
+    }
+  }
+
+  @Test
+  void nonStringEditedValueIsRejectedInsteadOfCoerced() {
+    String runId = UUID.randomUUID().toString();
+    var row = pending(runId, UUID.randomUUID().toString(), "WORKSPACE_WRITE", "{\"content\":\"old\"}");
+    when(approvals.findByIdAndRunId(row.getId(), runId)).thenReturn(Optional.of(row));
+
+    var error =
+        assertThrows(
+            dev.workbench.framework.api.CodedClientException.class,
+            () ->
+                service.decide(
+                    runId,
+                    row.getId(),
+                    ToolApprovalAction.APPROVE_WITH_EDITED_ARGS,
+                    "{\"content\":[\"x\"]}",
+                    "改参"));
+    assertEquals("EDITED_ARGS_PRECHECK_DENIED", error.errorCode());
+    assertEquals("content", error.field());
+    assertEquals(ToolApprovalStatus.PENDING, row.getStatus());
+  }
+
+  @Test
+  void unknownToolWithoutActiveValidatorRefusesToSilentlyPass() {
+    String runId = UUID.randomUUID().toString();
+    var row = pending(runId, UUID.randomUUID().toString(), "mcp::danger", "{\"content\":\"old\"}");
+    when(approvals.findByIdAndRunId(row.getId(), runId)).thenReturn(Optional.of(row));
+
+    var error =
+        assertThrows(
+            dev.workbench.framework.api.CodedClientException.class,
+            () ->
+                service.decide(
+                    runId,
+                    row.getId(),
+                    ToolApprovalAction.APPROVE_WITH_EDITED_ARGS,
+                    "{\"content\":\"new\"}",
+                    "改参"));
+    assertEquals("EDITED_ARGS_PRECHECK_UNAVAILABLE", error.errorCode());
+    assertEquals("args", error.field());
+    assertEquals(ToolApprovalStatus.PENDING, row.getStatus());
+    verify(approvals, never())
+        .decideIfPendingWithDigest(any(), any(), any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void similarToolNameWithoutActiveValidatorIsUnavailableAndKeepsPending() {
+    String runId = UUID.randomUUID().toString();
+    var row =
+        pending(
+            runId,
+            UUID.randomUUID().toString(),
+            "mcp::custom_WORKSPACE_WRITE_tool",
+            "{\"expectedSha256\":\"" + "a".repeat(64) + "\",\"content\":\"old\"}");
+    when(approvals.findByIdAndRunId(row.getId(), runId)).thenReturn(Optional.of(row));
+
+    var error =
+        assertThrows(
+            dev.workbench.framework.api.CodedClientException.class,
+            () ->
+                service.decide(
+                    runId,
+                    row.getId(),
+                    ToolApprovalAction.APPROVE_WITH_EDITED_ARGS,
+                    "{\"expectedSha256\":\"" + "a".repeat(64) + "\",\"content\":\"new\"}",
+                    "改参"));
+    assertEquals("EDITED_ARGS_PRECHECK_UNAVAILABLE", error.errorCode());
+    assertEquals("args", error.field());
+    assertEquals(ToolApprovalStatus.PENDING, row.getStatus());
+    verify(approvals, never())
+        .decideIfPendingWithDigest(any(), any(), any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void fallbackPrecheckRejectsBuiltinWriteWithWrongKeyContract() {
+    String runId = UUID.randomUUID().toString();
+    var row =
+        pending(
+            runId,
+            UUID.randomUUID().toString(),
+            "write_authorized_file",
+            "{\"content\":\"old\"}");
+    when(approvals.findByIdAndRunId(row.getId(), runId)).thenReturn(Optional.of(row));
+
+    var error =
+        assertThrows(
+            dev.workbench.framework.api.CodedClientException.class,
+            () ->
+                service.decide(
+                    runId,
+                    row.getId(),
+                    ToolApprovalAction.APPROVE_WITH_EDITED_ARGS,
+                    "{\"content\":\"new\"}",
+                    "改参"));
+    assertEquals("EDITED_ARGS_PRECHECK_DENIED", error.errorCode());
+    assertEquals("args", error.field());
+    assertEquals(ToolApprovalStatus.PENDING, row.getStatus());
+    verify(approvals, never())
+        .decideIfPendingWithDigest(any(), any(), any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void fallbackPrecheckValidatesExplicitPathWhitelistWithoutActiveValidator() {
+    String runId = UUID.randomUUID().toString();
+    var row =
+        pending(
+            runId,
+            UUID.randomUUID().toString(),
+            "write_authorized_file",
+            "{\"path\":\"a.txt\",\"expectedSha256\":\"" + "a".repeat(64) + "\",\"content\":\"old\"}");
+    when(approvals.findByIdAndRunId(row.getId(), runId)).thenReturn(Optional.of(row));
+
+    var error =
+        assertThrows(
+            dev.workbench.framework.api.CodedClientException.class,
+            () ->
+                service.decide(
+                    runId,
+                    row.getId(),
+                    ToolApprovalAction.APPROVE_WITH_EDITED_ARGS,
+                    "{\"path\":\"a.txt\",\"expectedSha256\":\""
+                        + "a".repeat(64)
+                        + "\",\"content\":\"new\"}",
+                    "改参"));
+    assertEquals("EDITED_ARGS_PRECHECK_DENIED", error.errorCode());
+    assertEquals("path", error.field());
+    assertEquals(ToolApprovalStatus.PENDING, row.getStatus());
+  }
+
   private static ToolApprovalRequestEntity pending(
       String runId, String nodeId, String tool, String args) {
     return new ToolApprovalRequestEntity(

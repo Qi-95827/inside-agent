@@ -47,7 +47,7 @@ public class ApiExceptionHandler {
   @ExceptionHandler(dev.workbench.framework.api.CodedClientException.class)
   @ResponseStatus(HttpStatus.BAD_REQUEST)
   public Map<String, String> coded(dev.workbench.framework.api.CodedClientException error) {
-    return Map.of("errorCode", error.errorCode(), "message", error.getMessage());
+    return dev.workbench.framework.api.ApiErrorBodies.body(error);
   }
 
   @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})

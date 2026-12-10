@@ -210,8 +210,41 @@ public class GlassboxTraceStore {
                     maskField(item.gate()),
                     maskField(item.label()),
                     maskField(item.status()),
-                    maskField(item.detail())))
+                    maskField(item.detail()),
+                    item.durationMs(),
+                    maskEvidence(item.evidence())))
         .toList();
+  }
+
+  /** 证据值递归保留结构，并对嵌套 Map / Collection / Object[] 内的全部字符串叶子脱敏。 */
+  private static java.util.Map<String, Object> maskEvidence(
+      java.util.Map<String, Object> evidence) {
+    if (evidence == null || evidence.isEmpty()) return null;
+    var masked = new java.util.LinkedHashMap<String, Object>();
+    for (var entry : evidence.entrySet())
+      masked.put(entry.getKey(), maskEvidenceValue(entry.getValue()));
+    return masked;
+  }
+
+  private static Object maskEvidenceValue(Object value) {
+    if (value instanceof String text) return maskField(text);
+    if (value instanceof java.util.Map<?, ?> map) {
+      var nested = new java.util.LinkedHashMap<String, Object>();
+      map.forEach(
+          (key, item) -> nested.put(String.valueOf(key), maskEvidenceValue(item)));
+      return nested;
+    }
+    if (value instanceof java.util.Collection<?> collection) {
+      var items = new java.util.ArrayList<Object>(collection.size());
+      collection.forEach(item -> items.add(maskEvidenceValue(item)));
+      return items;
+    }
+    if (value instanceof Object[] array) {
+      var items = new java.util.ArrayList<Object>(array.length);
+      for (Object item : array) items.add(maskEvidenceValue(item));
+      return items;
+    }
+    return value;
   }
 
   private static String maskField(String value) {

@@ -137,7 +137,9 @@ public class MultiTierContextCompactor implements ContextCompactionPolicy {
                 mergedFrom,
                 mergedTo,
                 mergedCount,
-                List.copyOf(protectedToolCalls)));
+                List.copyOf(protectedToolCalls),
+                afterL1,
+                afterL2));
     return new CompactionResult(working, breakdown);
   }
 

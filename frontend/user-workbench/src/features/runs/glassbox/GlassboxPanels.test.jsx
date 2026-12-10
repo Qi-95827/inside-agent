@@ -37,17 +37,96 @@ describe('Glassbox inspector panels', () => {
         ]}
       />
     );
-    // 横向流水线按服务端记录顺序渲染关卡，状态与判定原文都必须可见。
-    const pipeline = screen.getByTestId('gate-pipeline');
-    expect(pipeline).toBeInTheDocument();
-    const stages = screen.getAllByTestId(/^gate-stage-/);
-    expect(stages.map(node => node.getAttribute('data-status'))).toEqual(['DENY', 'PASS']);
-    expect(screen.getByTestId('gate-stage-PATH_WHITELIST')).toBeInTheDocument();
-    // 缺省展开被拦截的那道门，直接给出拦截原因。
-    expect(screen.getByTestId('gate-detail')).toHaveTextContent('目标文件不在任务白名单中');
+    // 前置守卫独立成条；规范门号必须严格为 01、02、H1、03…08。
+    expect(screen.getByTestId('gate-pre-guards')).toBeInTheDocument();
+    expect(screen.getByTestId('gate-pre-BUDGET_AND_LOOP')).toHaveTextContent('PASS');
+    const groups = screen.getAllByTestId(/^gate-group-(0[1-8]|H1)$/);
+    expect(groups).toHaveLength(9);
+    expect(screen.getAllByTestId(/^gate-number-/).map(node => node.textContent)).toEqual([
+      '01',
+      '02',
+      'H1',
+      '03',
+      '04',
+      '05',
+      '06',
+      '07',
+      '08'
+    ]);
+    expect(screen.getByTestId('gate-group-02')).toHaveAttribute('data-status', 'DENY');
+    // 缺省展开被拦截的那道规范门，直接给出拦截原因。
+    expect(screen.getByTestId('gate-group-detail')).toHaveTextContent('02');
+    expect(screen.getByTestId('gate-detail-PATH_WHITELIST')).toHaveTextContent(
+      '目标文件不在任务白名单中'
+    );
     // 关卡名按 gate 编码本地化渲染（后端 label 是中文历史文案，英文界面不能直接复用）。
     expect(screen.getAllByText(/路径白名单/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/预算与循环保护/).length).toBeGreaterThan(0);
+  });
+
+  it('06 门把已批准的高风险汇总为 PASS，而不是把风险等级当拒绝', () => {
+    render(
+      <ToolGatewayPanel
+        tools={[
+          {
+            id: 'tc-risk-pass',
+            name: 'WORKSPACE_WRITE',
+            version: 1,
+            status: 'SUCCEEDED',
+            trace: {
+              inputArgs: '{"path":"demo/sort.js"}',
+              gatewayChecks: [
+                { gate: 'RISK_ASSESSMENT', label: '风险分级', status: 'HIGH', detail: '敏感路径' },
+                {
+                  gate: 'DYNAMIC_APPROVAL',
+                  label: '动态审批',
+                  status: 'PASS',
+                  detail: '用户已批准'
+                },
+                {
+                  gate: 'EDITED_ARGS_REVALIDATION',
+                  label: '改参复验',
+                  status: 'PASS',
+                  detail: '改参仍在授权内'
+                }
+              ],
+              fullResult: '{"toolId":"WORKSPACE_WRITE","effect":"WRITE","status":"SUCCEEDED"}'
+            }
+          }
+        ]}
+      />
+    );
+
+    expect(screen.getByTestId('gate-group-06')).toHaveAttribute('data-status', 'PASS');
+    // 已批准的高风险不是被拦截门：不默认展开 06，也不渲染拒止详情。
+    expect(screen.queryByTestId('gate-group-detail')).not.toBeInTheDocument();
+  });
+
+  it('06 门存在真实 DYNAMIC_APPROVAL=DENY 时才汇总为 DENY', () => {
+    render(
+      <ToolGatewayPanel
+        tools={[
+          {
+            id: 'tc-risk-deny',
+            name: 'WORKSPACE_WRITE',
+            version: 1,
+            status: 'FAILED',
+            trace: {
+              inputArgs: '{"path":"demo/sort.js"}',
+              gatewayChecks: [
+                { gate: 'RISK_ASSESSMENT', label: '风险分级', status: 'HIGH', detail: '敏感路径' },
+                { gate: 'DYNAMIC_APPROVAL', label: '动态审批', status: 'DENY', detail: '用户拒绝' }
+              ],
+              fullResult: '{"toolId":"WORKSPACE_WRITE","effect":"WRITE","status":"REJECTED"}'
+            }
+          }
+        ]}
+      />
+    );
+
+    expect(screen.getByTestId('gate-group-06')).toHaveAttribute('data-status', 'DENY');
+    expect(screen.getByTestId('gate-group-detail')).toHaveTextContent('06');
+    expect(screen.getByTestId('gate-detail-DYNAMIC_APPROVAL')).toHaveTextContent('用户拒绝');
   });
 
   it('展示模型调用的 Messages 与 tool_calls 决策', () => {

@@ -1,4 +1,5 @@
-import { Alert, Box, Chip, Stack, Typography } from '@mui/material';
+import { Alert, Box, Chip, IconButton, Stack, Typography } from '@mui/material';
+import BiotechOutlined from '@mui/icons-material/BiotechOutlined';
 import { TraceSection, Readout } from '../../../components/WorkbenchDialog';
 import EmptyState from '../../../components/EmptyState';
 import MarkdownView from '../../../components/MarkdownView';
@@ -19,7 +20,7 @@ const roleStyle = role => {
 };
 
 /** 玻璃盒面板二：模型调用透视（发给模型的 Messages/Schema + 模型原始回复与 tool_calls）。 */
-export default function LlmTracePanel({ models }) {
+export default function LlmTracePanel({ models, onOpenMicroscope = null }) {
   const { t } = useI18n();
   if (!models || models.length === 0) {
     return (
@@ -54,7 +55,18 @@ export default function LlmTracePanel({ models }) {
               <Typography variant="subtitle2">
                 {t('llm.callIndex', { index: index + 1 })} · {call.name || 'model'}
               </Typography>
-              <Stack direction="row" spacing={0.5}>
+              <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+                {onOpenMicroscope && (
+                  <IconButton
+                    size="small"
+                    aria-label={t('llm.openMicroscope', { index: index + 1 })}
+                    title={t('llm.openMicroscope', { index: index + 1 })}
+                    data-testid={`model-open-microscope-${call.id}`}
+                    onClick={event => onOpenMicroscope(call, event.currentTarget)}
+                  >
+                    <BiotechOutlined fontSize="small" />
+                  </IconButton>
+                )}
                 <Chip size="small" label={duration(call.durationMs)} />
                 <Chip
                   size="small"

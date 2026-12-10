@@ -601,6 +601,17 @@ final class ControlledAgentRuntime implements AgentRuntime {
       String argsJson,
       ToolRiskAssessment risk,
       String specSha256) {
+    return approvalDecision(toolName, version, argsJson, risk, specSha256, null);
+  }
+
+  @Override
+  public ToolApprovalDecision approvalDecision(
+      String toolName,
+      int version,
+      String argsJson,
+      ToolRiskAssessment risk,
+      String specSha256,
+      java.util.function.Consumer<String> editedValidate) {
     if (approvals == null || hitlNodeId == null)
       return ToolApprovalDecision.reject("当前运行没有可用的动态审批通道，高危工具不会自动执行。");
     java.util.UUID node;
@@ -612,12 +623,28 @@ final class ControlledAgentRuntime implements AgentRuntime {
     // 审批等待不属于运行执行时间：等待期间不推进 elapsed，避免人工审批触发 TIME_LIMIT。
     control.beginApprovalWait();
     try {
-      // 没有规格摘要的既有工具沿用旧入口，保证历史桩与旧调用路径不用同步改造。
-      if (specSha256 == null || specSha256.isBlank())
+      boolean noSpec = specSha256 == null || specSha256.isBlank();
+      // 旧入口在无预检器时保持原 await 重载，历史桩/Mockito 才能继续返回真实决策。
+      if (editedValidate == null && noSpec)
         return approvals.await(
             runId, node, agentId, toolName, version, argsJson, risk, control::check);
+      if (editedValidate == null)
+        return approvals.await(
+            runId, node, agentId, toolName, version, argsJson, risk, control::check, specSha256);
+      if (noSpec)
+        return approvals.await(
+            runId, node, agentId, toolName, version, argsJson, risk, control::check, editedValidate);
       return approvals.await(
-          runId, node, agentId, toolName, version, argsJson, risk, control::check, specSha256);
+          runId,
+          node,
+          agentId,
+          toolName,
+          version,
+          argsJson,
+          risk,
+          control::check,
+          specSha256,
+          editedValidate);
     } finally {
       control.endApprovalWait();
     }

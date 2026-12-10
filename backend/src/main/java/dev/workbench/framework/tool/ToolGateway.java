@@ -301,6 +301,52 @@ public final class ToolGateway {
       Callable<T> action,
       ToolRiskLevel minimumRiskLevel,
       String specSha256) {
+    return execute(
+        kind,
+        toolName,
+        toolVersion,
+        fingerprint,
+        argsJson,
+        effect,
+        start,
+        summary,
+        scopeValidate,
+        validate,
+        resourceVersion,
+        editedValidate,
+        editedAction,
+        targetPaths,
+        action,
+        minimumRiskLevel,
+        specSha256,
+        null);
+  }
+
+  /**
+   * 携带写文件回执证据钩子的最终入口。
+   *
+   * <p>{@code writeEvidence} 只由真实工作区写入工具提供：07/08 必须依据回执显式产出，
+   * 绝不凭 {@code effect == WRITE && status == SUCCESS} 泛化判定。
+   */
+  public <T> String execute(
+      ToolKind kind,
+      String toolName,
+      int toolVersion,
+      String fingerprint,
+      String argsJson,
+      ToolEffect effect,
+      String start,
+      Function<T, String> summary,
+      Runnable scopeValidate,
+      Runnable validate,
+      Function<T, String> resourceVersion,
+      java.util.function.Consumer<String> editedValidate,
+      java.util.function.Function<String, T> editedAction,
+      java.util.List<String> targetPaths,
+      Callable<T> action,
+      ToolRiskLevel minimumRiskLevel,
+      String specSha256,
+      java.util.function.Function<T, java.util.Map<String, Object>> writeEvidence) {
     if (toolVersion < 1) throw new IllegalArgumentException("工具版本无效。");
     synchronized (runtime) {
       // 同一轮中的后续工具也不能越过此前的受控停止或结果未知状态。
@@ -308,78 +354,105 @@ public final class ToolGateway {
       if (stopped != null) throw stopped;
       boolean actionStarted = false;
       var checks = new ArrayList<GatewayCheck>();
+      var safeTargetPaths =
+          targetPaths == null ? java.util.List.<String>of() : java.util.List.copyOf(targetPaths);
       // 指纹仅用于防循环查重；玻璃盒轨迹只记录实际生效的工具参数 JSON（兼容入口未传参数时显式标记未提供，绝不回退为指纹）。
       String traceArgs =
           argsJson != null && !argsJson.isBlank() ? argsJson : "{\"_argsProvided\":false}";
       try {
         var callId = runtime.beforeTool(kind, toolVersion, fingerprint);
-        addCheck(toolName, checks, 
-            new GatewayCheck("OWNERSHIP_AND_SCOPE", "身份与归属鉴权", "PASS", "运行实例已通过服务端归属与工作区范围校验"));
-        addCheck(toolName, checks, 
-            new GatewayCheck(
+        // 前置系统基础守卫：不属于规范 8 门分母，也绝不冒充 04/05。
+        addCheck(
+            toolName,
+            checks,
+            gate(
+                "BUDGET_AND_LOOP",
+                "预算与防循环检查",
+                "PASS",
+                "总工具限额、单工具限额与重复指纹均在阈值内",
+                null));
+        // 前置取消/暂停检查真实执行于 01 之前；它属于 8 门分母外的前置守卫，
+        // 因此后续路径拒绝时仍保持真实 PASS，不再伪造 SKIP。
+        runtime.check();
+        addCheck(
+            toolName,
+            checks,
+            gate("CANCEL_STATE", "取消与暂停检查", "PASS", "运行未取消且未挂起", null));
+        addCheck(
+            toolName,
+            checks,
+            gate(
+                "OWNERSHIP_AND_SCOPE",
+                "身份与归属鉴权",
+                "PASS",
+                "运行实例已通过服务端归属与工作区范围校验",
+                evidence(
+                    "toolVersion", toolVersion,
+                    "effect", effect.name(),
+                    "grantedByNode", toolName)));
+        addCheck(
+            toolName,
+            checks,
+            gate(
                 "TOOL_REGISTRY_GRANT",
                 "工具注册与节点权限",
                 "PASS",
-                toolName + " v" + toolVersion + " 命中本节点授权工具集（" + effect.name() + "）"));
-        addCheck(toolName, checks, 
-            new GatewayCheck("BUDGET_AND_LOOP", "预算与防循环检查", "PASS", "总工具限额、单工具限额与重复指纹均在阈值内"));
+                toolName + " v" + toolVersion + " 命中本节点授权工具集（" + effect.name() + "）",
+                evidence(
+                    "toolVersion", toolVersion,
+                    "effect", effect.name(),
+                    "grantedByNode", toolName)));
+
         Instant started = Instant.now();
         long nanos = System.nanoTime();
         runtime.event(EventType.TOOL_STARTED, start);
         T data;
-        try {
-          validate.run();
-          addCheck(toolName, checks, new GatewayCheck("ARGUMENT_SCHEMA", "参数 Schema 校验", "PASS", "入参格式与约束校验通过"));
-        } catch (IllegalArgumentException e) {
-          addCheck(toolName, checks,
-              new GatewayCheck(
-                  "ARGUMENT_SCHEMA",
-                  "参数 Schema 校验",
-                  "DENY",
-                  e.getMessage() == null ? "入参不符合工具声明" : e.getMessage()));
-          addCheck(toolName, checks,
-              new GatewayCheck(
-                  "PATH_WHITELIST",
-                  "路径白名单与读写隔离",
-                  "SKIP",
-                  scopeValidate == null ? "该工具没有工作区路径参数，路径白名单不适用" : "参数校验未通过，未进入路径白名单校验"));
-          addCheck(toolName, checks, new GatewayCheck("CANCEL_STATE", "取消与暂停检查", "SKIP", "前置校验未通过"));
-          return rejected(
-              callId,
-              kind,
-              toolVersion,
-              effect,
-              started,
-              nanos,
-              ToolResult.ErrorCode.INVALID_ARGUMENT,
-              "工具输入不符合参数约束，请检查参数后再决定是否重试。",
-              traceArgs,
-              checks);
-        }
+        long actionStartedAt = 0;
+        // 02 路径沙箱必须位于 03 业务参数契约之前。
         if (scopeValidate == null) {
-          addCheck(toolName, checks,
-              new GatewayCheck(
+          addCheck(
+              toolName,
+              checks,
+              gate(
                   "PATH_WHITELIST",
                   "路径白名单与读写隔离",
                   "SKIP",
-                  "该工具没有工作区路径参数，路径白名单不适用"));
+                  "该工具没有工作区路径参数，路径白名单不适用",
+                  evidence("targetPaths", safeTargetPaths, "skipReason", "NO_PATH_PARAM")));
         } else {
+          long pathStartedAt = System.nanoTime();
           try {
             scopeValidate.run();
-            addCheck(toolName, checks,
-                new GatewayCheck(
+            addCheck(
+                toolName,
+                checks,
+                gate(
                     "PATH_WHITELIST",
                     "路径白名单与读写隔离",
                     "PASS",
-                    effect == ToolEffect.WRITE ? "目标路径命中写授权白名单" : "目标路径命中只读授权范围"));
+                    effect == ToolEffect.WRITE
+                        ? "目标路径命中写授权白名单"
+                        : "目标路径命中只读授权范围",
+                    elapsedMs(pathStartedAt),
+                    evidence("targetPaths", safeTargetPaths)));
           } catch (IllegalArgumentException scopeError) {
-            addCheck(toolName, checks,
-                new GatewayCheck(
+            addCheck(
+                toolName,
+                checks,
+                gate(
                     "PATH_WHITELIST",
                     "路径白名单与读写隔离",
                     "DENY",
-                    scopeError.getMessage() == null ? "路径不在授权范围内" : scopeError.getMessage()));
-            addCheck(toolName, checks, new GatewayCheck("CANCEL_STATE", "取消与暂停检查", "SKIP", "前置校验未通过"));
+                    scopeError.getMessage() == null
+                        ? "路径不在授权范围内"
+                        : scopeError.getMessage(),
+                    elapsedMs(pathStartedAt),
+                    evidence("targetPaths", safeTargetPaths)));
+            skipGates(toolName, checks, "DECLARATIVE_SECURITY_HOOK", "ARGUMENT_SCHEMA", "WRITE_BYTE_LIMIT", "CAS_VERSION_GUARD", "RISK_ASSESSMENT", "DYNAMIC_APPROVAL", "ATOMIC_WRITE_COMMIT");
+            addCheck(
+                toolName,
+                checks,
+                gate("POST_WRITE_VERIFY", "落盘后校验", "NOT_EXECUTED", "前置路径校验拒绝，动作未开始", null));
             return rejected(
                 callId,
                 kind,
@@ -393,27 +466,198 @@ public final class ToolGateway {
                 checks);
           }
         }
+
+        // H1：M2 尚未启用声明式安全 Hook，正常到达时诚实产出 NOT_ENABLED，绝不伪造绿勾。
+        addCheck(
+            toolName,
+            checks,
+            gate(
+                "DECLARATIVE_SECURITY_HOOK",
+                "声明式安全 Hook",
+                "NOT_ENABLED",
+                "M2 尚未启用 M4 声明式 Hook",
+                evidence("stage", "pre_tool_call", "enabled", false)));
+
+        // 03 参数 Schema 在 02 与 H1 之后执行。
+        long schemaStartedAt = System.nanoTime();
+        try {
+          validate.run();
+          addCheck(
+              toolName,
+              checks,
+              gate(
+                  "ARGUMENT_SCHEMA",
+                  "参数 Schema 校验",
+                  "PASS",
+                  "入参格式与约束校验通过",
+                  elapsedMs(schemaStartedAt),
+                  evidence(
+                      "schemaVersion", toolVersion,
+                      "writeSetMatched", effect != ToolEffect.WRITE || !safeTargetPaths.isEmpty())));
+        } catch (IllegalArgumentException schemaError) {
+          addCheck(
+              toolName,
+              checks,
+              gate(
+                  "ARGUMENT_SCHEMA",
+                  "参数 Schema 校验",
+                  "DENY",
+                  schemaError.getMessage() == null
+                      ? "入参不符合工具声明"
+                      : schemaError.getMessage(),
+                  elapsedMs(schemaStartedAt),
+                  evidence(
+                      "schemaVersion", toolVersion,
+                      "writeSetMatched", effect != ToolEffect.WRITE || !safeTargetPaths.isEmpty())));
+          skipGates(toolName, checks, "WRITE_BYTE_LIMIT", "CAS_VERSION_GUARD", "RISK_ASSESSMENT", "DYNAMIC_APPROVAL", "ATOMIC_WRITE_COMMIT");
+          addCheck(
+              toolName,
+              checks,
+              gate("POST_WRITE_VERIFY", "落盘后校验", "NOT_EXECUTED", "参数校验拒绝，动作未开始", null));
+          return rejected(
+              callId,
+              kind,
+              toolVersion,
+              effect,
+              started,
+              nanos,
+              ToolResult.ErrorCode.INVALID_ARGUMENT,
+              "工具输入不符合参数约束，请检查参数后再决定是否重试。",
+              traceArgs,
+              checks);
+        }
+
+        // 04 单次写入字节限额：只针对真实工作区文件写入；只读/非文件写一律不适用。
+        if (kind == ToolKind.WORKSPACE_WRITE) {
+          long bytesStartedAt = System.nanoTime();
+          int actualBytes = contentBytes(argsJson);
+          Long bytesMs = elapsedMs(bytesStartedAt);
+          if (actualBytes > MAX_WRITE_BYTES) {
+            addCheck(
+                toolName,
+                checks,
+                gate(
+                    "WRITE_BYTE_LIMIT",
+                    "单次写入字节限额",
+                    "DENY",
+                    "单次写入超过 1,000,000 字节上限",
+                    bytesMs,
+                    evidence("maxBytes", MAX_WRITE_BYTES, "actualBytes", actualBytes)));
+            skipGates(toolName, checks, "CAS_VERSION_GUARD", "RISK_ASSESSMENT", "DYNAMIC_APPROVAL", "ATOMIC_WRITE_COMMIT");
+            addCheck(
+                toolName,
+                checks,
+                gate("POST_WRITE_VERIFY", "落盘后校验", "NOT_EXECUTED", "写入限额拒绝，动作未开始", null));
+            return rejected(
+                callId,
+                kind,
+                toolVersion,
+                effect,
+                started,
+                nanos,
+                ToolResult.ErrorCode.INVALID_ARGUMENT,
+                "单次写入超过 1,000,000 字节上限，工具未执行。",
+                traceArgs,
+                checks);
+          }
+          addCheck(
+              toolName,
+              checks,
+              gate(
+                  "WRITE_BYTE_LIMIT",
+                  "单次写入字节限额",
+                  "PASS",
+                  "单次写入在 1,000,000 字节上限内",
+                  bytesMs,
+                  evidence("maxBytes", MAX_WRITE_BYTES, "actualBytes", actualBytes)));
+        } else {
+          addCheck(
+              toolName,
+              checks,
+              gate(
+                  "WRITE_BYTE_LIMIT",
+                  "单次写入字节限额",
+                  "NOT_APPLICABLE",
+                  "非工作区文件写入，不适用单次写入字节限额",
+                  evidence("maxBytes", MAX_WRITE_BYTES, "reason", "NON_WORKSPACE_WRITE")));
+        }
+
+        // 05 只发布唯一真实结论：写入动作成功后用回执里的写入前摘要，冲突时用异常携带的真实磁盘摘要。
+        // 动作执行前绝不提前发 PASS，也绝不把期望版本复制成实际版本。
+        if (kind != ToolKind.WORKSPACE_WRITE) {
+          addCheck(
+              toolName,
+              checks,
+              gate(
+                  "CAS_VERSION_GUARD",
+                  "CAS 版本守卫",
+                  "NOT_APPLICABLE",
+                  "非工作区文件写入，不适用 CAS 版本守卫",
+                  null,
+                  evidence("reason", "NON_WORKSPACE_WRITE")));
+        }
         ToolRiskAssessment risk =
             riskPolicy.assess(
                 new ToolRiskContext(
                     toolName, effect, argsJson, targetPaths, minimumRiskLevel, specSha256));
-        addCheck(toolName, checks, new GatewayCheck("RISK_ASSESSMENT", "风险分级", risk.level().name(), risk.reason()));
-        ToolApprovalDecision approval =
-            risk.requiresApproval()
-                ? (specSha256 == null || specSha256.isBlank()
+        addCheck(
+            toolName,
+            checks,
+            gate(
+                "RISK_ASSESSMENT",
+                "风险分级",
+                risk.level().name(),
+                risk.reason(),
+                evidence("riskLevel", risk.level().name(), "requiresApproval", risk.requiresApproval())));
+        ToolApprovalDecision approval;
+        long approvalStartedAt = System.nanoTime();
+        if (risk.requiresApproval()) {
+          String sha = specSha256 == null ? "" : specSha256;
+          // 保留旧重载：历史桩与旧调用方只实现四/五参入口，绝不让接口默认方法返回 null。
+          if (editedValidate == null) {
+            approval =
+                sha.isBlank()
                     ? runtime.approvalDecision(toolName, toolVersion, argsJson, risk)
-                    : runtime.approvalDecision(toolName, toolVersion, argsJson, risk, specSha256))
-                : ToolApprovalDecision.approve();
-        addCheck(toolName, checks, 
-            new GatewayCheck(
+                    : runtime.approvalDecision(toolName, toolVersion, argsJson, risk, sha);
+          } else if (sha.isBlank()) {
+            approval =
+                runtime.approvalDecision(toolName, toolVersion, argsJson, risk, "", editedValidate);
+          } else {
+            approval =
+                runtime.approvalDecision(toolName, toolVersion, argsJson, risk, sha, editedValidate);
+          }
+        } else {
+          approval = ToolApprovalDecision.approve();
+        }
+        Long approvalMs = elapsedMs(approvalStartedAt);
+        var approvalEvidence =
+            evidence("required", risk.requiresApproval(), "edited", approval.edited());
+        if (approval.approvalId() != null) {
+          approvalEvidence.put("approvalId", approval.approvalId());
+          approvalEvidence.put("callId", callId.toString());
+        }
+        addCheck(
+            toolName,
+            checks,
+            gate(
                 "DYNAMIC_APPROVAL",
                 "Gate 5.5 动态审批",
                 approval.rejected() ? "DENY" : "PASS",
                 approval.rejected()
                     ? (approval.reason() == null ? "用户拒绝执行该工具" : approval.reason())
-                    : risk.requiresApproval() ? "用户已批准高危工具调用" : "风险低于审批阈值"));
+                    : risk.requiresApproval() ? "用户已批准高危工具调用" : "风险低于审批阈值",
+                approvalMs,
+                approvalEvidence));
         if (approval.rejected()) {
           actionStarted = false;
+          addCheck(
+              toolName,
+              checks,
+              gate("ATOMIC_WRITE_COMMIT", "原子落盘写入", "NOT_EXECUTED", "人工审批拒绝，动作未开始", null));
+          addCheck(
+              toolName,
+              checks,
+              gate("POST_WRITE_VERIFY", "落盘后校验", "NOT_EXECUTED", "人工审批拒绝，动作未开始", null));
           return rejected(
               callId,
               kind,
@@ -427,14 +671,20 @@ public final class ToolGateway {
               checks);
         }
         runtime.check();
-        addCheck(toolName, checks, new GatewayCheck("CANCEL_STATE", "取消与暂停检查", "PASS", "运行未取消且未挂起"));
         try {
-          actionStarted = true;
           if (approval.edited()) {
             if (approval.editedArgsJson() != null && !approval.editedArgsJson().isBlank()) {
               traceArgs = approval.editedArgsJson();
             }
-            if (editedValidate == null || editedAction == null)
+            if (editedValidate == null || editedAction == null) {
+              addCheck(
+                  toolName,
+                  checks,
+                  gate("ATOMIC_WRITE_COMMIT", "原子落盘写入", "NOT_EXECUTED", "工具不支持改参放行", null));
+              addCheck(
+                  toolName,
+                  checks,
+                  gate("POST_WRITE_VERIFY", "落盘后校验", "NOT_EXECUTED", "工具不支持改参放行", null));
               return rejected(
                   callId,
                   kind,
@@ -446,19 +696,53 @@ public final class ToolGateway {
                   "当前工具不支持改参放行，请按原参数重新审批。",
                   traceArgs,
                   checks);
+            }
+            long editedStartedAt = System.nanoTime();
             try {
               // 改参放行必须重新经过 Gate 5 的文件/作用域授权交集复验，防止绕过。
               editedValidate.accept(approval.editedArgsJson());
-              addCheck(toolName, checks, 
-                  new GatewayCheck(
-                      "EDITED_ARGS_REVALIDATION", "改参后二次 Gate 5 复验", "PASS", "修改后的参数仍属于节点授权范围"));
+              var editedEvidence = evidence("stage", "pre_action");
+              if (approval.approvalId() != null) {
+                editedEvidence.put("approvalId", approval.approvalId());
+                editedEvidence.put("callId", callId.toString());
+              }
+              addCheck(
+                  toolName,
+                  checks,
+                  gate(
+                      "EDITED_ARGS_REVALIDATION",
+                      "改参后二次 Gate 5 复验",
+                      "PASS",
+                      "修改后的参数仍属于节点授权范围",
+                      elapsedMs(editedStartedAt),
+                      editedEvidence));
             } catch (IllegalArgumentException invalid) {
-              addCheck(toolName, checks, 
-                  new GatewayCheck(
+              actionStarted = false;
+              var editedEvidence = evidence("stage", "pre_action");
+              if (approval.approvalId() != null) {
+                editedEvidence.put("approvalId", approval.approvalId());
+                editedEvidence.put("callId", callId.toString());
+              }
+              addCheck(
+                  toolName,
+                  checks,
+                  gate(
                       "EDITED_ARGS_REVALIDATION",
                       "改参后二次 Gate 5 复验",
                       "DENY",
-                      invalid.getMessage() == null ? "修改后的参数超出授权范围" : invalid.getMessage()));
+                      invalid.getMessage() == null
+                          ? "修改后的参数超出授权范围"
+                          : invalid.getMessage(),
+                      elapsedMs(editedStartedAt),
+                      editedEvidence));
+              addCheck(
+                  toolName,
+                  checks,
+                  gate("ATOMIC_WRITE_COMMIT", "原子落盘写入", "NOT_EXECUTED", "改参复验拒绝，动作未开始", null));
+              addCheck(
+                  toolName,
+                  checks,
+                  gate("POST_WRITE_VERIFY", "落盘后校验", "NOT_EXECUTED", "改参复验拒绝，动作未开始", null));
               return rejected(
                   callId,
                   kind,
@@ -471,14 +755,60 @@ public final class ToolGateway {
                   traceArgs,
                   checks);
             }
+            // 只有复验通过后才允许置位 actionStarted，再进入真实动作。
+            actionStartedAt = System.nanoTime();
+            actionStarted = true;
             data = editedAction.apply(approval.editedArgsJson());
           } else {
+            actionStartedAt = System.nanoTime();
+            actionStarted = true;
             data = action.call();
           }
         } catch (WorkspaceVersionConflict e) {
           // 此异常的契约要求在文件替换之前报告版本冲突。
           actionStarted = false;
-          addCheck(toolName, checks, new GatewayCheck("VERSION_GUARD", "文件版本冲突检查", "DENY", "目标文件版本已变化，拒绝覆盖写入"));
+          if (approval != null && approval.edited()) {
+            var editedEvidence = evidence("stage", "execution");
+            if (approval.approvalId() != null) {
+              editedEvidence.put("approvalId", approval.approvalId());
+              editedEvidence.put("callId", callId.toString());
+            }
+            addCheck(
+                toolName,
+                checks,
+                gate(
+                    "EDITED_ARGS_REVALIDATION",
+                    "改参后二次 Gate 5 复验",
+                    "DENY",
+                    "执行期目标文件版本已变化，改参放行被拒绝",
+                    actionStartedAt == 0 ? null : elapsedMs(actionStartedAt),
+                    editedEvidence));
+          }
+          addCheck(
+              toolName,
+              checks,
+              new GatewayCheck(
+                  "VERSION_GUARD", "文件版本冲突检查", "DENY", "目标文件版本已变化，拒绝覆盖写入"));
+          addCheck(
+              toolName,
+              checks,
+              gate(
+                  "CAS_VERSION_GUARD",
+                  "CAS 版本守卫",
+                  "DENY",
+                  "目标文件版本已变化，拒绝覆盖写入",
+                  null,
+                  evidence(
+                      "expectedVersion", argValue(traceArgs, "expectedSha256"),
+                      "actualVersion", e.actualSha256())));
+          addCheck(
+              toolName,
+              checks,
+              gate("ATOMIC_WRITE_COMMIT", "原子落盘写入", "NOT_EXECUTED", "版本冲突，动作未执行", null));
+          addCheck(
+              toolName,
+              checks,
+              gate("POST_WRITE_VERIFY", "落盘后校验", "NOT_EXECUTED", "版本冲突，动作未执行", null));
           return rejected(
               callId,
               kind,
@@ -527,6 +857,142 @@ public final class ToolGateway {
                     null));
         String safeSummary = summary.apply(data);
         String observedVersion = resourceVersion == null ? null : resourceVersion.apply(data);
+        Long actionMs = actionStartedAt == 0 ? null : elapsedMs(actionStartedAt);
+        if (kind == ToolKind.WORKSPACE_WRITE) {
+          var receipt = writeEvidence == null ? null : writeEvidence.apply(data);
+          String targetPath =
+              receipt != null && receipt.get("targetPath") != null
+                  ? String.valueOf(receipt.get("targetPath"))
+                  : argValue(traceArgs, "path");
+          String beforeSha = receipt == null ? null : textValue(receipt.get("beforeSha256"));
+          String afterSha = receipt == null ? null : textValue(receipt.get("afterSha256"));
+          String beforeVersion =
+              receipt != null && receipt.get("beforeResourceVersion") != null
+                  ? String.valueOf(receipt.get("beforeResourceVersion"))
+                  : encodeVersion(targetPath, beforeSha);
+          String afterVersion =
+              receipt != null && receipt.get("afterResourceVersion") != null
+                  ? String.valueOf(receipt.get("afterResourceVersion"))
+                  : encodeVersion(targetPath, afterSha);
+          boolean atomicReplace =
+              receipt != null && Boolean.TRUE.equals(receipt.get("atomicReplace"));
+          boolean postWriteSampled =
+              receipt != null && Boolean.TRUE.equals(receipt.get("postWriteSampled"));
+          boolean matchesWrittenContent =
+              receipt != null && Boolean.TRUE.equals(receipt.get("matchesWrittenContent"));
+          String expectedWrittenSha256 =
+              receipt == null ? null : textValue(receipt.get("expectedWrittenSha256"));
+          String postWriteSampleError =
+              receipt == null ? null : textValue(receipt.get("postWriteSampleError"));
+          // 05：只有动作成功后回执里的真实写入前摘要才是 actualVersion；缺回执绝不复制期望版本。
+          addCheck(
+              toolName,
+              checks,
+              gate(
+                  "CAS_VERSION_GUARD",
+                  "CAS 版本守卫",
+                  beforeSha != null ? "PASS" : "NOT_RECORDED",
+                  beforeSha != null
+                      ? "写入动作已按真实写入前摘要完成 CAS 复核"
+                      : "写入回执未提供真实写入前摘要，CAS 无法记录",
+                  null,
+                  evidence(
+                      "expectedVersion", argValue(traceArgs, "expectedSha256"),
+                      "actualVersion", beforeSha)));
+          if (receipt != null && atomicReplace && targetPath != null) {
+            addCheck(
+                toolName,
+                checks,
+                gate(
+                    "ATOMIC_WRITE_COMMIT",
+                    "原子落盘写入",
+                    "PASS",
+                    "工作区文件已通过原子替换落盘",
+                    actionMs,
+                    evidence(
+                        "targetPath", targetPath,
+                        "beforeSha256", beforeSha,
+                        "beforeResourceVersion", beforeVersion,
+                        "afterSha256", afterSha,
+                        "afterResourceVersion", afterVersion,
+                        "atomicReplace", true,
+                        "postWriteSampled", postWriteSampled,
+                        "matchesWrittenContent", matchesWrittenContent,
+                        "sampleError", postWriteSampleError)));
+          } else {
+            addCheck(
+                toolName,
+                checks,
+                gate(
+                    "ATOMIC_WRITE_COMMIT",
+                    "原子落盘写入",
+                    "NOT_RECORDED",
+                    "缺少原子替换回执（atomicReplace != true），不伪造落盘通过",
+                    null,
+                    evidence(
+                        "targetPath", targetPath,
+                        "reason", "MISSING_ATOMIC_RECEIPT")));
+          }
+          if (receipt != null && postWriteSampled && afterSha != null) {
+            // 同次磁盘读取已采样：摘要与本次写入正文一致才 PASS；不一致必须诚实 DENY，绝不冒充通过。
+            var postWriteEvidence =
+                evidence(
+                    "afterResourceVersion", afterVersion,
+                    "afterSha256", afterSha,
+                    "expectedWrittenSha256", expectedWrittenSha256,
+                    "postWriteSampled", true,
+                    "matchesWrittenContent", matchesWrittenContent);
+            addCheck(
+                toolName,
+                checks,
+                gate(
+                    "POST_WRITE_VERIFY",
+                    "落盘后校验",
+                    matchesWrittenContent ? "PASS" : "DENY",
+                    matchesWrittenContent
+                        ? "落盘后同次读盘摘要与本次写入内容一致"
+                        : "落盘后同次读盘摘要与本次写入内容不一致，可能已被并发改写",
+                    null,
+                    postWriteEvidence));
+          } else {
+            addCheck(
+                toolName,
+                checks,
+                gate(
+                    "POST_WRITE_VERIFY",
+                    "落盘后校验",
+                    "NOT_RECORDED",
+                    postWriteSampleError != null
+                        ? "文件已原子写入，但写后重读失败，无法记录写后校验"
+                        : "缺少真实写后重读采样，不伪造校验通过",
+                    null,
+                    evidence(
+                        "afterResourceVersion", afterVersion,
+                        "afterSha256", afterSha,
+                        "postWriteSampled", postWriteSampled,
+                        "sampleError", postWriteSampleError,
+                        "reason", "MISSING_POST_WRITE_SAMPLE")));
+          }
+        } else {
+          addCheck(
+              toolName,
+              checks,
+              gate(
+                  "ATOMIC_WRITE_COMMIT",
+                  "原子落盘写入",
+                  "NOT_APPLICABLE",
+                  "非工作区文件写入，不适用原子落盘",
+                  evidence("reason", "NON_WORKSPACE_WRITE")));
+          addCheck(
+              toolName,
+              checks,
+              gate(
+                  "POST_WRITE_VERIFY",
+                  "落盘后校验",
+                  "NOT_APPLICABLE",
+                  "非工作区文件写入，不适用落盘后校验",
+                  evidence("reason", "NON_WORKSPACE_WRITE")));
+        }
         runtime.event(EventType.TOOL_FINISHED, safeSummary);
         if (observedVersion == null) runtime.toolResult(safeSummary);
         else runtime.toolResult(safeSummary, observedVersion);
@@ -558,6 +1024,103 @@ public final class ToolGateway {
   private void addCheck(String toolName, List<GatewayCheck> checks, GatewayCheck check) {
     checks.add(check);
     runtime.toolGateProgress(toolName, check);
+  }
+
+  private static final int MAX_WRITE_BYTES = 1_000_000;
+
+  private GatewayCheck gate(
+      String gate, String label, String status, String detail, java.util.Map<String, Object> evidence) {
+    return new GatewayCheck(gate, label, status, detail, null, evidence);
+  }
+
+  /** 真实测量过耗时的门才写 durationMs；未测量/跳过/不适用一律 null。 */
+  private GatewayCheck gate(
+      String gate,
+      String label,
+      String status,
+      String detail,
+      Long durationMs,
+      java.util.Map<String, Object> evidence) {
+    return new GatewayCheck(gate, label, status, detail, durationMs, evidence);
+  }
+
+  private static Long elapsedMs(long startedAtNanos) {
+    return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAtNanos);
+  }
+
+  private static String textValue(Object value) {
+    return value == null ? null : String.valueOf(value);
+  }
+
+  private static java.util.Map<String, Object> evidence(Object... pairs) {
+    var values = new java.util.LinkedHashMap<String, Object>();
+    for (int index = 0; index + 1 < pairs.length; index += 2)
+      values.put(String.valueOf(pairs[index]), pairs[index + 1]);
+    return values;
+  }
+
+  /** 02 拒绝后：H1 与 03–07 显式 SKIP，绝不伪造已执行。 */
+  private void skipGates(String toolName, List<GatewayCheck> checks, String... gates) {
+    for (String gate : gates)
+      addCheck(
+          toolName,
+          checks,
+          gate(
+              gate,
+              gateLabel(gate),
+              "SKIP",
+              "上游安全门拒绝，本门未执行",
+              evidence("skipReason", "UPSTREAM_DENIED")));
+  }
+
+  private static String gateLabel(String gate) {
+    return switch (gate) {
+      case "DECLARATIVE_SECURITY_HOOK" -> "声明式安全 Hook";
+      case "ARGUMENT_SCHEMA" -> "参数 Schema 校验";
+      case "WRITE_BYTE_LIMIT" -> "单次写入字节限额";
+      case "CAS_VERSION_GUARD" -> "CAS 版本守卫";
+      case "RISK_ASSESSMENT" -> "风险分级";
+      case "DYNAMIC_APPROVAL" -> "Gate 5.5 动态审批";
+      case "ATOMIC_WRITE_COMMIT" -> "原子落盘写入";
+      default -> gate;
+    };
+  }
+
+  private int contentBytes(String argsJson) {
+    try {
+      var node = json.readTree(argsJson == null ? "{}" : argsJson);
+      var content = node.path("content");
+      return content.isTextual() ? content.asText().getBytes(java.nio.charset.StandardCharsets.UTF_8).length : 0;
+    } catch (JsonProcessingException invalid) {
+      return 0;
+    }
+  }
+
+  private String argValue(String argsJson, String name) {
+    try {
+      var node = json.readTree(argsJson == null ? "{}" : argsJson);
+      return node.path(name).isTextual() ? node.path(name).asText() : null;
+    } catch (JsonProcessingException invalid) {
+      return null;
+    }
+  }
+
+  private static String encodeVersion(String path, String sha) {
+    if (path == null || sha == null || !sha.matches("[0-9a-fA-F]{64}")) return null;
+    try {
+      return ResourceVersion.encode(java.util.Map.of(path, sha.toLowerCase(java.util.Locale.ROOT)));
+    } catch (RuntimeException invalid) {
+      return null;
+    }
+  }
+
+  private static String versionSha(String encoded) {
+    if (encoded == null || encoded.isBlank()) return null;
+    try {
+      return ResourceVersion.decode(encoded).values().stream().findFirst().orElse(null);
+    } catch (RuntimeException invalid) {
+      return null;
+    }
   }
 
   private RuntimeException recordFailure(
@@ -630,12 +1193,35 @@ public final class ToolGateway {
         dev.workbench.framework.trace.JsonLeafMasker.maskAndTruncate(
             json, inputArgs == null ? "{}" : inputArgs, SensitiveDataMasker.DEFAULT_MAX_CHARS);
     var safeResult = SensitiveDataMasker.maskAndTruncate(fullResult);
+    // 05 依赖动作后的真实回执，物理上晚于 06/07 生成；落库前按权威门序重排，保证轨迹顺序不失真。
+    var ordered = new java.util.ArrayList<>(checks);
+    ordered.sort(java.util.Comparator.comparingInt(item -> canonicalOrder(item.gate())));
     runtime.toolTrace(
         callId,
         new ToolCallTrace(
             safeArgs.text(),
-            checks,
+            ordered,
             safeResult.text(),
             safeArgs.truncated() || safeResult.truncated()));
+  }
+
+  private static int canonicalOrder(String gate) {
+    return switch (gate) {
+      case "BUDGET_AND_LOOP" -> 0;
+      case "CANCEL_STATE" -> 1;
+      case "OWNERSHIP_AND_SCOPE" -> 2;
+      case "TOOL_REGISTRY_GRANT" -> 3;
+      case "PATH_WHITELIST" -> 4;
+      case "DECLARATIVE_SECURITY_HOOK" -> 5;
+      case "ARGUMENT_SCHEMA" -> 6;
+      case "WRITE_BYTE_LIMIT" -> 7;
+      case "CAS_VERSION_GUARD" -> 8;
+      case "RISK_ASSESSMENT" -> 9;
+      case "DYNAMIC_APPROVAL" -> 10;
+      case "EDITED_ARGS_REVALIDATION" -> 11;
+      case "ATOMIC_WRITE_COMMIT" -> 12;
+      case "POST_WRITE_VERIFY" -> 13;
+      default -> 14;
+    };
   }
 }

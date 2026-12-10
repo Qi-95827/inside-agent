@@ -349,7 +349,9 @@ function FlowCanvas({
   onSelectNode,
   onSelectEdge,
   onSelectRevisionEdge,
-  onOpenHandoff
+  onOpenHandoff,
+  onViewportChange,
+  restoreViewport
 }) {
   const { t, locale } = useI18n();
   const { resolvedMode } = useThemeMode();
@@ -359,7 +361,13 @@ function FlowCanvas({
   const width = compact ? 150 : 224;
   const height = compact ? 64 : 88;
   const gap = compact ? 24 : 38;
-  const { fitView, setCenter, getZoom } = useReactFlow();
+  const { fitView, setCenter, getZoom, setViewport } = useReactFlow();
+
+  // 显微镜关闭后按冻结快照恢复画布视口；只在明确传入快照时执行，绝不覆盖正常 fitView。
+  useEffect(() => {
+    if (!restoreViewport?.viewport) return;
+    setViewport(restoreViewport.viewport, { duration: 0 });
+  }, [restoreViewport, setViewport]);
 
   // 3C 跟随执行：按事件来源识别用户手势；真实拖拽随时立即解除，程序化 fitView/setCenter 传空事件不误解除。
   const [followActive, setFollowActive] = useState(true);
@@ -721,6 +729,7 @@ function FlowCanvas({
         minZoom={0.25}
         maxZoom={1.6}
         onMoveStart={handleMoveStart}
+        onMoveEnd={(_, viewport) => onViewportChange?.(viewport)}
       >
         <Background color="var(--wb-grid-dot)" gap={20} size={1.2} />
       </ReactFlow>

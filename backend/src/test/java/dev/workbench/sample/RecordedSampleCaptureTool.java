@@ -116,7 +116,7 @@ public final class RecordedSampleCaptureTool {
     root.put("kind", narrative.kind());
     root.put("summary", narrative.summary());
     root.set("provenance", provenance(run, sampleId, narrative));
-    root.set("capabilityStates", capabilityStates());
+    root.set("capabilityStates", capabilityStates(toolCaptures));
     ArrayNode captureNotes = root.putArray("captureNotes");
     narrative.captureNotes().forEach(captureNotes::add);
     root.set("run", runView(run, task, sampleId));
@@ -188,18 +188,39 @@ public final class RecordedSampleCaptureTool {
     return provenance;
   }
 
-  private ObjectNode capabilityStates() {
+  private ObjectNode capabilityStates(List<ToolCapture> captures) {
     ObjectNode states = json.createObjectNode();
     states.put("DECLARATIVE_SECURITY_HOOK", "NOT_ENABLED");
     states.putNull("vendorCacheHitTokens");
     states.putNull("subagentLedgerEntries");
     states.put("kvCacheBilling", "NOT_ENABLED");
     states.put("runtimeRagAuthorization", "NOT_ENABLED");
-    states.put("writeByteLimitGate", "NOT_RECORDED");
-    states.put("casVersionGuardGate", "NOT_RECORDED");
-    states.put("atomicWriteCommitGate", "NOT_RECORDED");
-    states.put("postWriteVerifyGate", "NOT_RECORDED");
+    // M2 起这四门进入真实门序：有判定记录即 RECORDED（SKIP / NOT_EXECUTED 也是被记录的判定），
+    // 只有历史旧轨迹才会是 NOT_RECORDED，绝不把未记录的旧能力冒充为已交付。
+    states.put(
+        "writeByteLimitGate",
+        gateRecorded(captures, "WRITE_BYTE_LIMIT") ? "RECORDED" : "NOT_RECORDED");
+    states.put(
+        "casVersionGuardGate",
+        gateRecorded(captures, "CAS_VERSION_GUARD") ? "RECORDED" : "NOT_RECORDED");
+    states.put(
+        "atomicWriteCommitGate",
+        gateRecorded(captures, "ATOMIC_WRITE_COMMIT") ? "RECORDED" : "NOT_RECORDED");
+    states.put(
+        "postWriteVerifyGate",
+        gateRecorded(captures, "POST_WRITE_VERIFY") ? "RECORDED" : "NOT_RECORDED");
     return states;
+  }
+
+  /** 该门在当前标本的真实 gatewayChecks 里是否有判定记录（SKIP / NOT_EXECUTED 同样算已记录）。 */
+  private static boolean gateRecorded(List<ToolCapture> captures, String gate) {
+    for (ToolCapture capture : captures) {
+      if (capture.checks() == null) continue;
+      for (JsonNode check : capture.checks()) {
+        if (gate.equals(check.path("gate").asText())) return true;
+      }
+    }
+    return false;
   }
 
   private ObjectNode runView(RunData run, TaskData task, String sampleId) {
@@ -324,6 +345,8 @@ public final class RecordedSampleCaptureTool {
         item.put("gate", check.path("gate").asText());
         item.put("status", check.path("status").asText());
         item.put("detail", check.path("detail").asText());
+        if (check.hasNonNull("durationMs")) item.put("durationMs", check.path("durationMs").asLong());
+        if (check.hasNonNull("evidence")) item.set("evidence", check.path("evidence"));
       }
       captured.add(new ToolCapture(view, nodeKey, checks, actionStarted));
     }
@@ -505,10 +528,10 @@ public final class RecordedSampleCaptureTool {
     compaction.putNull("l0RawTokens");
     compaction.putNull("tokensAfterL1");
     compaction.putNull("tokensAfterL2");
-    compaction.put("l1Strategy", "not exposed as structured fields by the current kernel");
-    compaction.put("l2Strategy", "not exposed as structured fields by the current kernel");
+    compaction.put("l1Strategy", "not captured by this sample");
+    compaction.put("l2Strategy", "not captured by this sample");
     compaction.put(
-        "note", "现行内核尚未把上下文压缩后的 Token 数作为结构化字段透出；标本保持 null，不以推测值填充。");
+        "note", "本次标本未采集该值；标本保持 null，不以推测值填充。");
     ArrayNode items = context.putArray("artifacts");
     for (var artifact : artifacts) {
       ObjectNode item = items.addObject();

@@ -234,6 +234,8 @@ class PrivateWriteApprovalIntegrationTest {
     return blueprints.publish(created.id(), new PublishRequest(created.draftSha256())).blueprintId();
   }
 
+  @Autowired dev.workbench.store.GlassboxTraceStore glassbox;
+
   private dev.workbench.tool.ToolApprovalService.ApprovalView awaitPending(String runId)
       throws InterruptedException {
     for (int attempt = 0; attempt < 200; attempt++) {
@@ -350,16 +352,94 @@ class PrivateWriteApprovalIntegrationTest {
         "{\"path\":\"c.txt\",\"expectedSha256\":\""
             + workspaces.read(ws, "c.txt").sha256()
             + "\",\"content\":\"hijacked by edited args\\n\"}";
+    var error =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            dev.workbench.framework.api.CodedClientException.class,
+            () ->
+                approvals.decide(
+                    launched.runId(),
+                    approval.id(),
+                    dev.workbench.framework.tool.ToolApprovalAction.APPROVE_WITH_EDITED_ARGS,
+                    edited,
+                    "改参测试"));
+    org.junit.jupiter.api.Assertions.assertEquals(
+        "EDITED_ARGS_PRECHECK_DENIED", error.errorCode());
+    org.junit.jupiter.api.Assertions.assertEquals("path", error.field());
+    org.junit.jupiter.api.Assertions.assertEquals(
+        "PENDING",
+        approvals.list(launched.runId()).stream()
+            .filter(view -> approval.id().equals(view.id()))
+            .findFirst()
+            .orElseThrow()
+            .status(),
+        "同步预检失败后审批单必须保持 PENDING，允许修改后重提或拒绝");
     approvals.decide(
         launched.runId(),
         approval.id(),
-        dev.workbench.framework.tool.ToolApprovalAction.APPROVE_WITH_EDITED_ARGS,
-        edited,
-        "改参测试");
+        dev.workbench.framework.tool.ToolApprovalAction.REJECT,
+        null,
+        "越权路径不可放行");
     awaitTerminal(launched.runId());
     assertEquals(0, successfulWrites(launched.runId()), "越权改参不得产生写证据");
     assertEquals(a, workspaces.read(ws, "a.txt").content());
     assertEquals(b, workspaces.read(ws, "b.txt").content());
     assertEquals(c, workspaces.read(ws, "c.txt").content());
+  }
+
+  @Test
+  void externalChangeBetweenAcceptAndWakeIsRejectedByExecutionTimeCas() throws Exception {
+    String ws = workspace();
+    var original = workspaces.read(ws, "a.txt");
+    EXPECTED_SHA.set(original.sha256());
+    var launched = launches.launch(blueprint("a.txt"), 1, request(ws, "private-write-toctou"));
+    var approval = awaitPending(launched.runId());
+    String edited =
+        "{\"expectedSha256\":\""
+            + original.sha256()
+            + "\",\"content\":\"edited by user\\n\"}";
+    approvals.decide(
+        launched.runId(),
+        approval.id(),
+        dev.workbench.framework.tool.ToolApprovalAction.APPROVE_WITH_EDITED_ARGS,
+        edited,
+        "改参受理");
+
+    // 受理返回后、工作线程唤醒前，外部真实修改目标文件：执行期 CAS 必须拒绝覆盖。
+    var external = "externally changed after acceptance\n";
+    workspaces.write(ws, "a.txt", original.sha256(), external);
+
+    awaitTerminal(launched.runId());
+    assertEquals(external, workspaces.read(ws, "a.txt").content(), "执行期复验拒绝后不得覆盖外部修改");
+    assertEquals(0, successfulWrites(launched.runId()), "TOCTOU 拒绝不得产生成功写证据");
+
+    var trace =
+        glassbox.toolTracesByRun(launched.runId()).values().stream()
+            .filter(item -> item.gatewayChecks().stream().anyMatch(check -> "CAS_VERSION_GUARD".equals(check.gate())))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("缺少真实工具轨迹"));
+    var cas =
+        trace.gatewayChecks().stream()
+            .filter(check -> "CAS_VERSION_GUARD".equals(check.gate()))
+            .toList();
+    assertEquals(1, cas.size(), "CAS 只能一条真实结论：" + cas);
+    assertEquals("DENY", cas.get(0).status());
+    assertEquals(
+        workspaces.read(ws, "a.txt").sha256(),
+        cas.get(0).evidence().get("actualVersion"),
+        "actualVersion 必须是冲突时真实磁盘摘要");
+    var revalidation =
+        trace.gatewayChecks().stream()
+            .filter(check -> "EDITED_ARGS_REVALIDATION".equals(check.gate()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(approval.id(), revalidation.evidence().get("approvalId"));
+    assertEquals(
+        "DENY",
+        approvals.list(launched.runId()).stream()
+            .filter(view -> approval.id().equals(view.id()))
+            .findFirst()
+            .orElseThrow()
+            .revalidationStatus(),
+        "本审批单必须显示自己的执行期复验结论");
   }
 }

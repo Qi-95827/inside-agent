@@ -50,9 +50,21 @@ public record ContextBreakdown(
       int mergedFrom,
       int mergedTo,
       int mergedMessageCount,
-      List<String> protectedToolCallIds) {
+      List<String> protectedToolCallIds,
+      Integer tokensAfterL1,
+      Integer tokensAfterL2) {
     public static final CompactionDetail EMPTY =
-        new CompactionDetail(List.of(), -1, -1, 0, List.of());
+        new CompactionDetail(List.of(), -1, -1, 0, List.of(), null, null);
+
+    /** 历史五参构造器：旧快照缺分阶段字段时反序列化为 null，前端诚实显示「—」。 */
+    public CompactionDetail(
+        List<OffloadDetail> offloads,
+        int mergedFrom,
+        int mergedTo,
+        int mergedMessageCount,
+        List<String> protectedToolCallIds) {
+      this(offloads, mergedFrom, mergedTo, mergedMessageCount, protectedToolCallIds, null, null);
+    }
 
     public CompactionDetail {
       offloads = offloads == null ? List.of() : List.copyOf(offloads);

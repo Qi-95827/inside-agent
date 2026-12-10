@@ -2,6 +2,7 @@ package dev.workbench.framework.trace;
 
 import dev.workbench.framework.context.ContextBreakdown;
 import java.util.List;
+import java.util.Map;
 
 /** 玻璃盒全链路透视使用的纯不可变值对象，不依赖任何持久化或 SDK 类型。 */
 public final class GlassboxModels {
@@ -63,7 +64,26 @@ public final class GlassboxModels {
   }
 
   /** ToolGateway 单道安检门或交接校验项的判定记录。 */
-  public record GatewayCheck(String gate, String label, String status, String detail) {}
+  public record GatewayCheck(
+      String gate,
+      String label,
+      String status,
+      String detail,
+      @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          Long durationMs,
+      @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          Map<String, Object> evidence) {
+    /** 历史四参构造器：旧 JSON 无 duration/evidence 时保持 null，反序列化与既有调用零破坏。 */
+    public GatewayCheck(String gate, String label, String status, String detail) {
+      this(gate, label, status, detail, null, null);
+    }
+
+    public GatewayCheck {
+      if (evidence != null)
+        evidence =
+            java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(evidence));
+    }
+  }
 
   /** 单次工具调用的入参、6 道安检门明细与完整返回值。 */
   public record ToolCallTrace(

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Box,
@@ -9,12 +9,14 @@ import {
   DialogContent,
   DialogTitle,
   Divider,
+  IconButton,
   MenuItem,
   Stack,
   TextField,
   Typography
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import BiotechOutlined from '@mui/icons-material/BiotechOutlined';
 import { runsApi } from '../../api/runs';
 import { useModelConnections } from '../../hooks/useModelConnections';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -68,7 +70,12 @@ function FrozenSummary({ frozen, t }) {
  * <p>分叉不会改写原运行：它按已落库的计划重建受控图，走与候选计划确认相同的物化路径，并在
  * 新的分支运行上重新记录证据。面板明确写出它不复制节点级固定模型与上游交接载荷。
  */
-export default function CheckpointTimeTravelPanel({ runId, onForked }) {
+export default function CheckpointTimeTravelPanel({
+  runId,
+  onForked,
+  onOpenMicroscope,
+  focusedCheckpointId = null
+}) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -119,7 +126,7 @@ export default function CheckpointTimeTravelPanel({ runId, onForked }) {
     onError: failure => setError(failure.message)
   });
 
-  const items = checkpoints.data?.checkpoints ?? [];
+  const items = useMemo(() => checkpoints.data?.checkpoints ?? [], [checkpoints.data]);
   // 资格只以后端结论为准：未返回或未通过时按钮与提交都必须禁用，不能先让用户填完再失败。
   const eligibility = forks.data?.eligibility;
   const canFork = eligibility?.eligible === true;
@@ -129,11 +136,30 @@ export default function CheckpointTimeTravelPanel({ runId, onForked }) {
   const legacyModelSource = sourceMode === 'mock' || sourceMode === 'deepseek';
   const needsByokConnection = modelMode === 'user' && !modelConnectionId;
 
+  // P6 从某条检查点进入时真实定位该行；不假设目标永远是 items[0]。
+  useEffect(() => {
+    if (!focusedCheckpointId) return;
+    const row = document.querySelector(`[data-focused-checkpoint-id="${focusedCheckpointId}"]`);
+    row?.scrollIntoView?.({ block: 'nearest' });
+  }, [focusedCheckpointId, items]);
+
   return (
     <Box data-testid="checkpoint-time-travel">
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 0.75 }}>
         <Typography variant="subtitle2">{t('checkpoint.title')}</Typography>
         <Box sx={{ flex: 1 }} />
+        {onOpenMicroscope && (
+          <IconButton
+            size="small"
+            data-testid="checkpoint-open-microscope"
+            aria-label={t('checkpoint.openMicroscope')}
+            title={t('checkpoint.openMicroscope')}
+            disabled={!items.length}
+            onClick={() => onOpenMicroscope(items[0]?.id ?? null)}
+          >
+            <BiotechOutlined fontSize="small" />
+          </IconButton>
+        )}
         <Button
           size="small"
           variant="outlined"
@@ -160,35 +186,59 @@ export default function CheckpointTimeTravelPanel({ runId, onForked }) {
       )}
 
       <Stack spacing={0.75}>
-        {items.map(item => (
-          <Box
-            key={item.id}
-            data-testid={`checkpoint-${item.stage}`}
-            sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1 }}
-          >
-            <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
-              <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                {item.stage}
-              </Typography>
+        {items.map(item => {
+          const focused = focusedCheckpointId === item.id;
+          return (
+            <Box
+              key={item.id}
+              data-testid={`checkpoint-${item.stage}`}
+              data-checkpoint-id={item.id}
+              data-focused-checkpoint-id={focused ? item.id : undefined}
+              aria-current={focused ? 'true' : undefined}
+              sx={{
+                border: '1px solid',
+                borderColor: focused ? 'primary.main' : 'divider',
+                bgcolor: focused ? 'var(--wb-selected-soft)' : 'transparent',
+                borderRadius: 2,
+                p: 1
+              }}
+            >
+              <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                  {item.stage}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {item.createdAt}
+                </Typography>
+                <Box sx={{ flex: 1 }} />
+                {onOpenMicroscope && (
+                  <IconButton
+                    size="small"
+                    data-testid={`checkpoint-open-microscope-${item.id}`}
+                    aria-label={t('checkpoint.openMicroscope')}
+                    title={t('checkpoint.openMicroscope')}
+                    onClick={() => onOpenMicroscope(item.id)}
+                  >
+                    <BiotechOutlined fontSize="small" />
+                  </IconButton>
+                )}
+              </Stack>
               <Typography variant="caption" color="text.secondary">
-                {item.createdAt}
+                {t('checkpoint.recorded', {
+                  rounds: item.rounds,
+                  tools: item.tools,
+                  ms: item.elapsedMs
+                })}
               </Typography>
-            </Stack>
-            <Typography variant="caption" color="text.secondary">
-              {t('checkpoint.recorded', {
-                rounds: item.rounds,
-                tools: item.tools,
-                ms: item.elapsedMs
-              })}
-            </Typography>
-            <FrozenSummary frozen={item.frozen} t={t} />
-            {item.frozen.completedNodeKeys?.length > 0 && (
-              <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-                {item.frozen.completedNodeKeys.join(' · ')}
-              </Typography>
-            )}
-          </Box>
-        ))}
+              <FrozenSummary frozen={item.frozen} t={t} />
+              {item.frozen.completedNodeKeys?.length > 0 && (
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                  {item.frozen.completedNodeKeys.join(' · ')}
+                </Typography>
+              )}
+            </Box>
+          );
+        })}
       </Stack>
 
       {(forks.data?.forks ?? []).length > 0 && (

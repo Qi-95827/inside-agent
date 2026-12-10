@@ -3,6 +3,7 @@ import {
   Alert,
   Box,
   Button,
+  Chip,
   CircularProgress,
   Drawer,
   Stack,
@@ -21,10 +22,19 @@ import RunReplayPanel from './RunReplayPanel';
 import RunOutputsPanel from './RunOutputsPanel';
 import RunListView from './RunListView';
 import NodeInspector from './NodeInspector';
+import FloatingGlassInspector from './FloatingGlassInspector';
+import MicroscopeOverlay from './MicroscopeOverlay';
 import RunDiagnosticsDrawer from './RunDiagnosticsDrawer';
 import ExecutionTimelinePanel from '../checkpoints/ExecutionTimelinePanel';
 import CheckpointTimeTravelPanel from '../checkpoints/CheckpointTimeTravelPanel';
 import RunCompareDiffView from '../checkpoints/RunCompareDiffView';
+import ExternalTraceSection from './ExternalTraceSection';
+import ToolGatewayPanel from './glassbox/ToolGatewayPanel';
+import ContextMicroscopePanel from './glassbox/ContextMicroscopePanel';
+import AssemblyBlueprintPanel from './glassbox/AssemblyBlueprintPanel';
+import HandoffEnvelopePanel from './glassbox/HandoffEnvelopePanel';
+import ReActSwimlane from './glassbox/ReActSwimlane';
+import HandoffEdgeMicroscopePanel from './HandoffEdgeMicroscopePanel';
 import RunShareMenu from './RunShareMenu';
 import RunDiagnosticsBanner from './RunDiagnosticsBanner';
 import RunSimpleSummaryBar from './RunSimpleSummaryBar';
@@ -47,7 +57,7 @@ import SplitPane from '../../components/SplitPane';
 import { useToast } from '../../components/ToastProvider';
 import { useNodeDetail, useRunEvents, useRunExecution } from '../../hooks/useRunExecution';
 import { pendingApprovalNodeIds } from './pendingApprovals';
-import { runsApi } from '../../api/runs';
+import { runsApi, reportUrl } from '../../api/runs';
 import { tasksApi } from '../../api/tasks';
 import {
   eventNameLabel,
@@ -64,6 +74,112 @@ import { translate } from '../../i18n';
 import { useAuth } from '../auth/AuthGate';
 
 const EMPTY_LIST = [];
+
+/** P3 缓存双账单：只在真实 Token 汇总上做加法；厂商缓存未上报时保持诚实空态。 */
+function MicroscopeP3Panel({ models }) {
+  const { t } = useI18n();
+  const input = models.reduce((sum, call) => sum + (Number(call.inputTokens) || 0), 0);
+  const output = models.reduce((sum, call) => sum + (Number(call.outputTokens) || 0), 0);
+  return (
+    <Stack spacing={1.25} data-testid="microscope-p3">
+      <Typography variant="body2" color="text.secondary">
+        {t('microPrimitive.cache')}
+      </Typography>
+      <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap', rowGap: 0.5 }}>
+        <Chip
+          size="small"
+          data-testid="microscope-p3-tokens"
+          label={t('microPrimitive.tokenSummary', {
+            input,
+            output,
+            total: input + output,
+            count: models.length
+          })}
+        />
+      </Stack>
+    </Stack>
+  );
+}
+
+/**
+ * P5 交接/修订对象面板：按来源呈现真实对象数据。
+ *
+ * <p>修订回边必须显示各自唯一边标识与起止节点；两条不同回边绝不能落入同一空态。
+ */
+function MicroscopeP5Panel({
+  runId,
+  sourceKind,
+  revisionEdge,
+  handoffEdge,
+  nodes,
+  attempts,
+  inbound,
+  outbound
+}) {
+  const { t, locale } = useI18n();
+  const labelOf = id => {
+    const found = (nodes ?? []).find(item => item.id === id);
+    return nodeTitle(found, id || t('microPrimitive.notRecorded'), locale);
+  };
+  const notRecorded = t('microPrimitive.notRecorded');
+  if (sourceKind === 'revision_edge' && revisionEdge) {
+    const fromId = revisionEdge.fromNodeId ?? revisionEdge.reviewerNodeId;
+    const toId = revisionEdge.toNodeId ?? revisionEdge.targetNodeId;
+    const identity = revisionEdge.id ?? `revision:${fromId ?? ''}:${toId ?? ''}`;
+    return (
+      <Stack spacing={1.5} data-testid="microscope-p5-revision">
+        <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+          <Chip size="small" color="warning" label={identity} />
+          <Chip
+            size="small"
+            label={t('microPrimitive.revisionMax', {
+              count: revisionEdge.revisionCount ?? 0,
+              max: revisionEdge.maxRevisions ?? notRecorded
+            })}
+          />
+        </Stack>
+        <Typography variant="body2">
+          {t('microPrimitive.revisionFrom', {
+            label: labelOf(fromId),
+            id: fromId ?? notRecorded
+          })}
+        </Typography>
+        <Typography variant="body2">
+          {t('microPrimitive.revisionTo', {
+            label: labelOf(toId),
+            id: toId ?? notRecorded
+          })}
+        </Typography>
+        <Typography variant="caption" color="text.secondary">
+          {t('microPrimitive.revisionAttempts', { count: attempts.length })}
+        </Typography>
+        <ReActSwimlane attempts={attempts} />
+      </Stack>
+    );
+  }
+  if (sourceKind === 'handoff_edge' && handoffEdge) {
+    return (
+      <HandoffEdgeMicroscopePanel
+        runId={runId}
+        fromNodeId={handoffEdge.fromNodeId ?? null}
+        toNodeId={handoffEdge.toNodeId ?? null}
+        fromLabel={labelOf(handoffEdge.fromNodeId)}
+        toLabel={labelOf(handoffEdge.toNodeId)}
+        receiverKind={handoffEdge.receiverKind ?? null}
+        receiverId={handoffEdge.receiverId ?? null}
+      />
+    );
+  }
+  return (
+    <Stack spacing={1.5} data-testid="microscope-p5-default">
+      <HandoffEnvelopePanel inbound={inbound} outbound={outbound} defaultExpandBody />
+      <ReActSwimlane attempts={attempts} />
+      <Typography variant="caption" color="text.secondary" data-testid="microscope-p5-m4">
+        {t('microPrimitive.m4Slots')}
+      </Typography>
+    </Stack>
+  );
+}
 
 /**
  * 运行详情入口：`sample_*` 只读标本与真实运行严格分流。
@@ -98,6 +214,47 @@ function RunDetailInner() {
   const [selectedEdge, setSelectedEdge] = useState(null);
   const [selectedRevisionEdge, setSelectedRevisionEdge] = useState(null);
   const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [microscopeOpen, setMicroscopeOpen] = useState(false);
+  const [microscopeTab, setMicroscopeTab] = useState('P1');
+  const [microscopeSource, setMicroscopeSource] = useState({
+    sourceKind: null,
+    sourceId: null,
+    revisionEdge: null,
+    handoffEdge: null,
+    toolCallId: null,
+    modelCallId: null,
+    canvasViewport: null
+  });
+  const microscopeTriggerRef = useRef(null);
+  // 记录显微镜打开时所属运行：跨运行切换后的关闭回调绝不能把旧运行的选中节点还原到新运行。
+  const microscopeRunRef = useRef(runId);
+  const canvasViewportRef = useRef(null);
+  const [canvasRestore, setCanvasRestore] = useState(null);
+
+  /** 任何入口都记录真实触发元素、来源对象与画布视口；P1–P6 只由页面唯一宿主渲染。 */
+  const openRunMicroscope = useCallback(
+    request => {
+      const options = typeof request === 'string' ? { tab: request } : (request ?? {});
+      const active =
+        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      microscopeTriggerRef.current = options.triggerEl ?? active;
+      microscopeRunRef.current = runId;
+      setMicroscopeSource({
+        sourceKind: options.sourceKind ?? (selectedId ? 'node' : 'run'),
+        sourceId: options.sourceId ?? selectedId ?? runId ?? null,
+        revisionEdge: options.revisionEdge ?? null,
+        handoffEdge: options.handoffEdge ?? null,
+        toolCallId: options.toolCallId ?? null,
+        modelCallId: options.modelCallId ?? null,
+        canvasViewport: canvasViewportRef.current
+      });
+      setMicroscopeTab(options.tab ?? 'P1');
+      setMicroscopeOpen(true);
+    },
+    [runId, selectedId]
+  );
   const [busyAction, setBusyAction] = useState(false);
   // 诊断抽屉打开态绑定到发起它的 runId：跨运行切换首帧即判定关闭，绝不对新运行发出瞬态诊断请求。
   const [diagnosticsRunId, setDiagnosticsRunId] = useState(null);
@@ -198,7 +355,27 @@ function RunDetailInner() {
   const timelineScrollRef = useRef(null);
   const timelineScrollTopRef = useRef(0);
   const timelineStateRef = useRef(null);
-  const inlineInspector = useMediaQuery('(min-width:1024px)');
+  // 全断点唯一检视面：≥760px 只用画布右侧浮空片，<760px 只用右侧 Drawer；不再叠加 SplitPane 右栏。
+  const desktopFloat = useMediaQuery('(min-width:760px)');
+
+  /** 显微镜关闭：按冻结快照恢复选中节点、画布视口，并把焦点精确归还给真实触发元素。 */
+  const handleMicroscopeClosed = useCallback(
+    snapshot => {
+      setMicroscopeOpen(false);
+      if (!snapshot || microscopeRunRef.current !== runId) return;
+      if (snapshot.selectedNodeId !== undefined) setSelectedId(snapshot.selectedNodeId);
+      if (snapshot.canvasViewport) {
+        canvasViewportRef.current = snapshot.canvasViewport;
+        setCanvasRestore({ viewport: snapshot.canvasViewport, nonce: Date.now() });
+      }
+      const trigger = snapshot.triggerElement;
+      window.requestAnimationFrame(() => {
+        if (trigger?.isConnected) trigger.focus();
+        else canvasFocusRef.current?.focus();
+      });
+    },
+    [runId]
+  );
 
   /** 关闭窄屏检查器抽屉：焦点归还延后到 DOM 提交后（见下方 effect）。 */
   const closeInspectorDrawer = () => {
@@ -359,11 +536,42 @@ function RunDetailInner() {
     [view?.nodes, selectedId]
   );
 
+  // 显微镜 P1–P6 只消费当前对象真实节点详情；来源为工具/模型调用时收窄到该次调用。
+  const microscopeAttempts = nodeDetail.data?.attempts ?? [];
+  const microscopeTools = microscopeAttempts.flatMap(attempt =>
+    (attempt.tools ?? []).map(call => ({ ...call, attemptNo: attempt.number }))
+  );
+  const microscopeModels = microscopeAttempts.flatMap(attempt => attempt.models ?? []);
+  const microscopeInbound = nodeDetail.data?.inboundHandoffs ?? [];
+  const microscopeOutbound = nodeDetail.data?.outboundHandoffs ?? [];
+  const microscopeToolsForSource =
+    microscopeSource.sourceKind === 'tool_call'
+      ? microscopeTools.filter(call => call.id === microscopeSource.sourceId)
+      : microscopeTools;
+  const microscopeModelsForSource =
+    microscopeSource.sourceKind === 'model_call'
+      ? microscopeModels.filter(call => call.id === microscopeSource.sourceId)
+      : microscopeModels;
+  const microscopeRevisionEdge = microscopeSource.revisionEdge ?? selectedRevisionEdge;
+  const microscopeHandoffEdge = microscopeSource.handoffEdge ?? handoffEdge;
+
   useEffect(() => {
     setSelectedId(null);
     setSelectedEdge(null);
     setSelectedRevisionEdge(null);
     setInspectorOpen(false);
+    setMicroscopeOpen(false);
+    setMicroscopeSource({
+      sourceKind: null,
+      sourceId: null,
+      revisionEdge: null,
+      handoffEdge: null,
+      toolCallId: null,
+      modelCallId: null,
+      canvasViewport: null
+    });
+    setCanvasRestore(null);
+    microscopeTriggerRef.current = null;
     setDiagnosticsRunId(null);
     setTab('flow');
     setGlassboxRequest(null);
@@ -594,11 +802,11 @@ function RunDetailInner() {
           toast.info(t('run.cancelRequested'));
           break;
         case 'TAKE_OVER':
-          await runsApi.takeHandover(runId, '用户在暂停后人工接手');
+          await runsApi.takeHandover(runId, t('run.takeOverReason'));
           toast.success(t('run.takeOver'));
           break;
         case 'RETURN_HANDOVER': {
-          const handover = await runsApi.returnHandover(runId, '用户交还工作区');
+          const handover = await runsApi.returnHandover(runId, t('run.returnHandoverReason'));
           toast.success(
             handover.evidenceInvalidated ? t('run.returnedInvalidated') : t('run.returnedUnchanged')
           );
@@ -758,6 +966,7 @@ function RunDetailInner() {
           handleTabChange('replay');
           setInspectorOpen(false);
         }}
+        onOpenMicroscope={openRunMicroscope}
       />
     </ErrorBoundary>
   );
@@ -802,6 +1011,9 @@ function RunDetailInner() {
         // 诊断抽屉在服务端是管理员专属：普通用户不展示入口，避免点开必吃 403。
         diagnoseVisible={canUseDiagnostics && isAbnormal}
         onDiagnose={openDiagnosticsDrawer}
+        onOpenMicroscope={() =>
+          openRunMicroscope({ tab: 'P6', sourceKind: 'run', sourceId: runId })
+        }
       />
 
       <RunDiagnosticsBanner
@@ -832,6 +1044,7 @@ function RunDetailInner() {
           flex: 1,
           minHeight: 0,
           display: 'flex',
+          position: 'relative',
           bgcolor: googleTokens.canvas,
           outline: 'none'
         }}
@@ -840,7 +1053,7 @@ function RunDetailInner() {
           storageKey="wb.ui.split.runInspector"
           defaultSizes={[66, 34]}
           minSizes={[45, 22]}
-          rightVisible={Boolean(inspectorOpen && node && inlineInspector)}
+          rightVisible={false}
           ariaLabel={t('run.splitInspector')}
           testId="run-inspector-split"
           left={
@@ -850,11 +1063,21 @@ function RunDetailInner() {
                 width: '100%',
                 minWidth: 0,
                 minHeight: 0,
-                position: 'relative'
+                position: 'relative',
+                // 浮空检视片在全视角下都保留右侧安全区，避免覆盖时间轨/回放/交付内容。
+                pr:
+                  desktopFloat && node && inspectorOpen
+                    ? 'clamp(376px, calc(30vw + 32px), 420px)'
+                    : 0
               }}
             >
               {tab === 'flow' && (
-                <Box sx={{ height: '100%', position: 'relative' }}>
+                <Box
+                  sx={{
+                    height: '100%',
+                    position: 'relative'
+                  }}
+                >
                   <ErrorBoundary scope="canvas" resetKeys={[runId, selectedId]}>
                     <RunFlowGraph
                       nodes={view.nodes ?? EMPTY_LIST}
@@ -890,6 +1113,10 @@ function RunDetailInner() {
                       onSelectEdge={handleSelectFlowEdge}
                       onSelectRevisionEdge={handleSelectFlowRevisionEdge}
                       onOpenHandoff={handleOpenFlowHandoff}
+                      onViewportChange={viewport => {
+                        canvasViewportRef.current = viewport;
+                      }}
+                      restoreViewport={canvasRestore}
                     />
                   </ErrorBoundary>
 
@@ -989,6 +1216,27 @@ function RunDetailInner() {
                       ))}
                     </Stack>
                   )}
+                  {selectedRevisionEdge && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      data-testid="revision-open-microscope"
+                      onClick={event =>
+                        openRunMicroscope({
+                          tab: 'P5',
+                          sourceKind: 'revision_edge',
+                          sourceId:
+                            selectedRevisionEdge.id ??
+                            `revision:${selectedRevisionEdge.fromNodeId ?? selectedRevisionEdge.reviewerNodeId}:${selectedRevisionEdge.toNodeId ?? selectedRevisionEdge.targetNodeId}`,
+                          revisionEdge: selectedRevisionEdge,
+                          triggerEl: event.currentTarget
+                        })
+                      }
+                      sx={{ position: 'absolute', bottom: 14, right: 16, zIndex: 3 }}
+                    >
+                      {t('revision.openMicroscope')}
+                    </Button>
+                  )}
                 </Box>
               )}
 
@@ -1074,10 +1322,24 @@ function RunDetailInner() {
                         timelineStateRef.current = next;
                       }}
                       onOpenNode={id => selectNode(id, { switchToFlow: true })}
+                      onOpenMicroscope={spanId =>
+                        openRunMicroscope({
+                          tab: 'P6',
+                          sourceKind: 'timeline_span',
+                          sourceId: spanId ?? null
+                        })
+                      }
                     />
                     <CheckpointTimeTravelPanel
                       runId={runId}
                       onForked={id => navigate(`/runs/${id}`)}
+                      onOpenMicroscope={checkpointId =>
+                        openRunMicroscope({
+                          tab: 'P6',
+                          sourceKind: 'checkpoint',
+                          sourceId: checkpointId ?? null
+                        })
+                      }
                     />
                   </Stack>
                 </Box>
@@ -1110,24 +1372,104 @@ function RunDetailInner() {
               )}
             </Box>
           }
-          right={
-            <Box
-              sx={{
-                height: '100%',
-                minWidth: 0,
-                overflowY: 'auto',
-                bgcolor: googleTokens.surface
-              }}
-            >
-              {inspector}
-            </Box>
-          }
+          right={null}
         />
+        {/* 全断点唯一检视面：桌面浮空片在画布区内保持挂载，时间轨/回放/交付视角也不丢失既有检查器入口。 */}
+        {desktopFloat && node && inspectorOpen && (
+          <FloatingGlassInspector open onClose={closeInspectorDrawer}>
+            {inspector}
+          </FloatingGlassInspector>
+        )}
       </Box>
+
+      <MicroscopeOverlay
+        open={microscopeOpen}
+        onClose={() => setMicroscopeOpen(false)}
+        onClosed={handleMicroscopeClosed}
+        initialTab={microscopeTab}
+        originRoute={`${window.location.pathname}${window.location.search}${window.location.hash}`}
+        selectedNodeId={selectedId}
+        canvasViewport={microscopeSource.canvasViewport}
+        triggerElementRef={microscopeTriggerRef}
+        triggerElement={microscopeTriggerRef.current}
+        sourceKind={microscopeSource.sourceKind}
+        sourceId={microscopeSource.sourceId}
+        panelP1={<ToolGatewayPanel tools={microscopeToolsForSource} />}
+        panelP2={<ContextMicroscopePanel models={microscopeModelsForSource} />}
+        panelP3={<MicroscopeP3Panel models={microscopeModels} />}
+        panelP4={
+          <AssemblyBlueprintPanel
+            node={node}
+            attempts={microscopeAttempts}
+            toolFunnel={nodeDetail.data?.toolFunnel ?? null}
+          />
+        }
+        panelP5={
+          <MicroscopeP5Panel
+            runId={runId}
+            sourceKind={microscopeSource.sourceKind}
+            revisionEdge={microscopeRevisionEdge}
+            handoffEdge={microscopeHandoffEdge}
+            nodes={view.nodes ?? EMPTY_LIST}
+            attempts={microscopeAttempts}
+            inbound={microscopeInbound}
+            outbound={microscopeOutbound}
+          />
+        }
+        panelP6={
+          <Stack spacing={2} sx={{ p: 2 }}>
+            <ExecutionTimelinePanel
+              runId={runId}
+              focusedSpanId={
+                microscopeSource.sourceKind === 'timeline_span' ? microscopeSource.sourceId : null
+              }
+              onOpenMicroscope={spanId =>
+                openRunMicroscope({
+                  tab: 'P6',
+                  sourceKind: 'timeline_span',
+                  sourceId: spanId
+                })
+              }
+            />
+            <CheckpointTimeTravelPanel
+              runId={runId}
+              onForked={id => navigate(`/runs/${id}`)}
+              focusedCheckpointId={
+                microscopeSource.sourceKind === 'checkpoint' ? microscopeSource.sourceId : null
+              }
+              onOpenMicroscope={checkpointId =>
+                openRunMicroscope({
+                  tab: 'P6',
+                  sourceKind: 'checkpoint',
+                  sourceId: checkpointId
+                })
+              }
+            />
+            <RunCompareDiffView
+              runId={runId}
+              candidates={compareCandidates}
+              initialOtherRunId={compareTargetRunId || undefined}
+              onOpenRun={id => navigate(`/runs/${id}`)}
+            />
+            <ExternalTraceSection />
+            <Box>
+              <Button
+                component="a"
+                href={reportUrl(runId, 'REDACTED')}
+                variant="outlined"
+                size="small"
+                data-testid="microscope-p6-report"
+              >
+                {t('microPrimitive.exportRedacted')}
+              </Button>
+            </Box>
+          </Stack>
+        }
+      />
 
       <Drawer
         anchor="right"
-        open={Boolean(inspectorOpen && node && !inlineInspector)}
+        open={Boolean(inspectorOpen && node && !desktopFloat)}
         onClose={closeInspectorDrawer}
         slotProps={{ paper: { sx: { width: '100%', maxWidth: 440, backgroundImage: 'none' } } }}
       >
@@ -1160,6 +1502,15 @@ function RunDetailInner() {
             locale
           )}
           onClose={closeHandoffDrawer}
+          onOpenMicroscope={edgeInfo => {
+            const linked = { ...(handoffEdge ?? {}), ...(edgeInfo ?? {}) };
+            openRunMicroscope({
+              tab: 'P5',
+              sourceKind: 'handoff_edge',
+              sourceId: `${linked.fromNodeId ?? ''}->${linked.toNodeId ?? ''}`,
+              handoffEdge: linked
+            });
+          }}
         />
       </ErrorBoundary>
 

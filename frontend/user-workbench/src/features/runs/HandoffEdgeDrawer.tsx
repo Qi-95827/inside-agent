@@ -12,21 +12,20 @@ import {
   Typography
 } from '@mui/material';
 import CloseRounded from '@mui/icons-material/CloseRounded';
+import BiotechOutlined from '@mui/icons-material/BiotechOutlined';
 import { useQuery } from '@tanstack/react-query';
 import { googleTokens } from '../../theme/googleTheme';
 import { useI18n } from '../../i18n/I18nProvider';
 import { runsApi } from '../../api/runs';
-import type { HandoffEdgeColumn, HandoffEdgeOccurrence } from '../../types/studio';
+import type { HandoffEdgeOccurrence } from '../../types/studio';
 import {
   attributionNoticeKey,
-  columnLines,
-  columnNotes,
-  isColumnEmpty,
   isNotApplicable,
   occurrenceKey,
   occurrenceLabel,
   payloadAvailabilityKey
 } from './handoffView';
+import ColumnCard from './HandoffEdgeColumnCard';
 
 /** 交接透视抽屉的输入。 */
 export interface HandoffEdgeDrawerProps {
@@ -37,91 +36,12 @@ export interface HandoffEdgeDrawerProps {
   fromLabel: string;
   toLabel: string;
   onClose: () => void;
-}
-
-function ColumnCard({
-  title,
-  subtitle,
-  column,
-  testId
-}: {
-  title: string;
-  subtitle: string;
-  column: HandoffEdgeColumn | null | undefined;
-  testId: string;
-}) {
-  const { t } = useI18n();
-  const lines = columnLines(column, t);
-  const notes = columnNotes(column);
-  return (
-    <Box
-      data-testid={testId}
-      sx={{
-        border: `1px solid ${googleTokens.outline}`,
-        borderRadius: 3,
-        bgcolor: 'var(--wb-surface)',
-        p: 1.5,
-        minWidth: 0,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 1
-      }}
-    >
-      <Box>
-        <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{title}</Typography>
-        <Typography sx={{ fontSize: 11, color: googleTokens.textSecondary }}>{subtitle}</Typography>
-      </Box>
-      {isColumnEmpty(column) ? (
-        <Typography sx={{ fontSize: 11.5, color: googleTokens.textSecondary }}>
-          {t('handoff.column.empty')}
-        </Typography>
-      ) : (
-        <Stack spacing={0.75}>
-          {lines.map(line => (
-            <Box key={line.key}>
-              <Typography
-                sx={{ fontSize: 10.5, color: googleTokens.textSecondary, letterSpacing: '0.03em' }}
-              >
-                {line.label}
-              </Typography>
-              <Typography
-                sx={{
-                  fontSize: 12,
-                  fontFamily: googleTokens.mono,
-                  whiteSpace: 'pre-wrap',
-                  wordBreak: 'break-word',
-                  color: line.notApplicable ? googleTokens.textSecondary : googleTokens.text
-                }}
-              >
-                {line.text}
-              </Typography>
-            </Box>
-          ))}
-        </Stack>
-      )}
-      {notes.length > 0 && (
-        <Box
-          sx={{
-            bgcolor: googleTokens.warningBg,
-            color: googleTokens.warningFg,
-            borderRadius: 2,
-            px: 1,
-            py: 0.75
-          }}
-        >
-          <Typography sx={{ fontSize: 10.5, fontWeight: 600, mb: 0.25 }}>
-            {t('handoff.column.notes')}
-          </Typography>
-          {notes.map(note => (
-            // 服务端备注原样展示：它们是这一列证据的一部分，改写会掩盖真实原因。
-            <Typography key={note} sx={{ fontSize: 11.5, lineHeight: 1.5 }}>
-              {note}
-            </Typography>
-          ))}
-        </Box>
-      )}
-    </Box>
-  );
+  onOpenMicroscope?: (edge: {
+    fromNodeId: string | null;
+    toNodeId: string | null;
+    receiverKind: string | null;
+    receiverId: string | null;
+  }) => void;
 }
 
 /**
@@ -138,7 +58,8 @@ export default function HandoffEdgeDrawer({
   toNodeId,
   fromLabel,
   toLabel,
-  onClose
+  onClose,
+  onOpenMicroscope
 }: HandoffEdgeDrawerProps) {
   const { t } = useI18n();
   const [receiverKey, setReceiverKey] = useState('');
@@ -233,6 +154,24 @@ export default function HandoffEdgeDrawer({
               {fromLabel || fromNodeId} → {toLabel || toNodeId}
             </Typography>
           </Box>
+          {onOpenMicroscope && (
+            <IconButton
+              size="small"
+              data-testid="handoff-open-microscope"
+              aria-label={t('handoff.openMicroscope')}
+              title={t('handoff.openMicroscope')}
+              onClick={() =>
+                onOpenMicroscope({
+                  fromNodeId,
+                  toNodeId,
+                  receiverKind: selected?.receiverKind ?? null,
+                  receiverId: selected?.receiverId ?? null
+                })
+              }
+            >
+              <BiotechOutlined fontSize="small" />
+            </IconButton>
+          )}
           <IconButton size="small" onClick={onClose} aria-label={t('handoff.close')}>
             <CloseRounded fontSize="small" />
           </IconButton>

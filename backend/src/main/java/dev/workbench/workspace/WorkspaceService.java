@@ -50,6 +50,16 @@ public class WorkspaceService {
     this(workspaceRows, declaredFileRows, workspaceRoot, null, null);
   }
 
+  /** 包级测试注入：使用带真实覆写重读钩子的文件服务，其余门面行为保持生产一致。 */
+  WorkspaceService(WorkspaceRepository workspaceRows, WorkspaceFileService files, Path workspaceRoot) {
+    this.workspaceRows = workspaceRows;
+    this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
+    this.files = files;
+    this.git = new WorkspaceGitDeliveryService(files, this.workspaceRoot);
+    this.ownership = null;
+    this.repositoryAuthorization = null;
+  }
+
   private String ownerScope() {
     return ownership == null
         ? dev.workbench.domain.ExecutionScope.LOCAL.ownerScopeKey()
@@ -367,10 +377,53 @@ public class WorkspaceService {
     return files.read(get(id), relative);
   }
 
-  /** 用户明确编辑现有文件；版本不一致时拒绝覆盖，未提供任意新文件写入。 */
+  /** 用户明确编辑现有文件；写后重读失败时明确告知落盘已发生但新摘要无法确认。 */
   public synchronized FileContent write(
       String id, String relative, String expectedHash, String content) {
-    return files.write(get(id), relative, expectedHash, content);
+    var outcome = writeWithEvidence(id, relative, expectedHash, content);
+    if (outcome.file() == null)
+      throw new IllegalStateException("文件已原子写入，但写后重读失败，无法确认新内容摘要。");
+    return outcome.file();
+  }
+
+  /** 写入并返回真实的写前摘要、写后同次读盘正文/摘要与写入内容一致性。 */
+  public synchronized WriteOutcome writeWithEvidence(
+      String id, String relative, String expectedHash, String content) {
+    var outcome = files.write(get(id), relative, expectedHash, content);
+    return new WriteOutcome(
+        outcome.file(),
+        outcome.beforeSha256(),
+        outcome.afterSha256(),
+        outcome.expectedWrittenSha256(),
+        outcome.postWriteSampled(),
+        outcome.matchesWrittenContent(),
+        outcome.postWriteSampleError());
+  }
+
+  public record WriteOutcome(
+      FileContent file,
+      String beforeSha256,
+      String afterSha256,
+      String expectedWrittenSha256,
+      boolean postWriteSampled,
+      boolean matchesWrittenContent,
+      String postWriteSampleError) {
+    public WriteOutcome(
+        FileContent file,
+        String beforeSha256,
+        String afterSha256,
+        String expectedWrittenSha256,
+        boolean postWriteSampled,
+        boolean matchesWrittenContent) {
+      this(
+          file,
+          beforeSha256,
+          afterSha256,
+          expectedWrittenSha256,
+          postWriteSampled,
+          matchesWrittenContent,
+          null);
+    }
   }
 
   /**

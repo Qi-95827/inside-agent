@@ -17,7 +17,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /** 工作区文件授权：路径解析、读写、声明文件与摘要；不直接承载 Git 交付命令。 */
-final class WorkspaceFileService {
+class WorkspaceFileService {
   private static final int FILE_LIMIT = 1_000_000;
 
   /** 二进制嗅探窗口：命中 NUL 字节即视为非文本，避免把图片/压缩包当作可授权文本。 */
@@ -82,13 +82,14 @@ final class WorkspaceFileService {
   }
 
   /** 用户明确编辑现有文件；版本不一致时拒绝覆盖，未提供任意新文件写入。 */
-  WorkspaceService.FileContent write(
+  WriteOutcome write(
       WorkspaceService.Workspace workspace, String relative, String expectedHash, String content) {
     if (content == null || content.getBytes(StandardCharsets.UTF_8).length > FILE_LIMIT)
       throw new IllegalArgumentException("文件内容为空或超过 1MB。");
     WorkspaceService.FileContent original = read(workspace, relative);
-    if (expectedHash == null || !expectedHash.equals(original.sha256()))
-      throw new WorkspaceVersionConflict("文件已变化，请重新读取并确认后再保存。");
+    String beforeSha256 = original.sha256();
+    if (expectedHash == null || !expectedHash.equals(beforeSha256))
+      throw new WorkspaceVersionConflict("文件已变化，请重新读取并确认后再保存。", beforeSha256);
     Path target = resolveFile(workspace, relative);
     Path temporary = null;
     try {
@@ -101,14 +102,32 @@ final class WorkspaceFileService {
       } catch (UnsupportedOperationException ignored) {
         /* Windows 文件系统不一定支持 POSIX 权限。 */
       }
-      if (!read(workspace, relative).sha256().equals(expectedHash))
-        throw new WorkspaceVersionConflict("文件已变化，请重新读取并确认后再保存。");
+      String currentSha256 = read(workspace, relative).sha256();
+      if (!expectedHash.equals(currentSha256))
+        throw new WorkspaceVersionConflict("文件已变化，请重新读取并确认后再保存。", currentSha256);
       Files.move(
           temporary,
           target,
           java.nio.file.StandardCopyOption.ATOMIC_MOVE,
           java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-      return new WorkspaceService.FileContent(content, hash(content));
+      // 原子替换已经发生；写后重读失败绝不能反过来抛异常掩盖落盘事实，也不能拿入参 content 虚构摘要。
+      String expectedWrittenSha256 = hash(content);
+      try {
+        // 同一份 FileContent 正文与摘要都来自这次读盘，再与提交正文摘要比较，区分「已采样」与「一致」。
+        WorkspaceService.FileContent diskAfter = readAfterAtomicMove(workspace, relative);
+        String afterSha256 = diskAfter.sha256();
+        return new WriteOutcome(
+            diskAfter,
+            beforeSha256,
+            afterSha256,
+            expectedWrittenSha256,
+            true,
+            expectedWrittenSha256.equals(afterSha256),
+            null);
+      } catch (RuntimeException unreadable) {
+        return new WriteOutcome(
+            null, beforeSha256, null, expectedWrittenSha256, false, false, sampleError(unreadable));
+      }
     } catch (IOException e) {
       throw new IllegalStateException("无法安全保存文件，原文件未确认更新。");
     } finally {
@@ -118,6 +137,43 @@ final class WorkspaceFileService {
         } catch (IOException ignored) {
           /* 保留现场供用户检查。 */
         }
+    }
+  }
+
+  /** 原子替换后的写后重读；包级可覆写，供生产链路测试精准注入「落盘成功但重读失败」。 */
+  WorkspaceService.FileContent readAfterAtomicMove(
+      WorkspaceService.Workspace workspace, String relative) {
+    return read(workspace, relative);
+  }
+
+  private static String sampleError(RuntimeException failure) {
+    String message = failure.getMessage();
+    return message == null || message.isBlank() ? failure.getClass().getSimpleName() : message;
+  }
+
+  record WriteOutcome(
+      WorkspaceService.FileContent file,
+      String beforeSha256,
+      String afterSha256,
+      String expectedWrittenSha256,
+      boolean postWriteSampled,
+      boolean matchesWrittenContent,
+      String postWriteSampleError) {
+    WriteOutcome(
+        WorkspaceService.FileContent file,
+        String beforeSha256,
+        String afterSha256,
+        String expectedWrittenSha256,
+        boolean postWriteSampled,
+        boolean matchesWrittenContent) {
+      this(
+          file,
+          beforeSha256,
+          afterSha256,
+          expectedWrittenSha256,
+          postWriteSampled,
+          matchesWrittenContent,
+          null);
     }
   }
 

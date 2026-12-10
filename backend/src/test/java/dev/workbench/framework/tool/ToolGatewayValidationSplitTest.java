@@ -29,7 +29,7 @@ class ToolGatewayValidationSplitTest {
   private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
 
   @Test
-  void schemaFailureOnlyBlamesArgumentSchemaAndSkipsPathWhitelist() {
+  void schemaFailureOnlyBlamesArgumentSchemaAfterPathPasses() {
     var runtime = new RecordingRuntime();
     var gateway = new ToolGateway(json, runtime, new AtomicReference<>());
     var scopeRan = new AtomicBoolean();
@@ -56,16 +56,16 @@ class ToolGatewayValidationSplitTest {
 
     assertEquals("REJECTED", read(output).path("status").asText());
     assertEquals("DENY", status(runtime, "ARGUMENT_SCHEMA"));
-    assertEquals("SKIP", status(runtime, "PATH_WHITELIST"));
-    assertEquals("SKIP", status(runtime, "CANCEL_STATE"));
-    assertFalse(scopeRan.get(), "参数 Schema 未通过时不应先跑路径白名单");
+    assertEquals("PASS", status(runtime, "PATH_WHITELIST"));
+    assertEquals("PASS", status(runtime, "CANCEL_STATE"));
+    assertTrue(scopeRan.get(), "M2 门序要求路径白名单先于参数 Schema 执行");
     assertFalse(
         detail(runtime, "PATH_WHITELIST").contains("缺少 content"),
         "参数错误不得写进路径门：" + detail(runtime, "PATH_WHITELIST"));
   }
 
   @Test
-  void pathFailureOnlyBlamesPathWhitelistAfterSchemaPasses() {
+  void pathFailureOnlyBlamesPathWhitelistAndNeverRunsSchema() {
     var runtime = new RecordingRuntime();
     var gateway = new ToolGateway(json, runtime, new AtomicReference<>());
     var schemaRan = new AtomicBoolean();
@@ -91,10 +91,10 @@ class ToolGatewayValidationSplitTest {
             () -> "不应执行");
 
     assertEquals("REJECTED", read(output).path("status").asText());
-    assertTrue(schemaRan.get(), "参数格式合法时应先通过 Schema 校验再进入路径门");
-    assertEquals("PASS", status(runtime, "ARGUMENT_SCHEMA"));
+    assertFalse(schemaRan.get(), "路径校验拒绝后不得再执行参数 Schema");
+    assertEquals("SKIP", status(runtime, "ARGUMENT_SCHEMA"));
     assertEquals("DENY", status(runtime, "PATH_WHITELIST"));
-    assertEquals("SKIP", status(runtime, "CANCEL_STATE"));
+    assertEquals("PASS", status(runtime, "CANCEL_STATE"));
     assertFalse(read(output).toString().contains("不应执行"));
   }
 

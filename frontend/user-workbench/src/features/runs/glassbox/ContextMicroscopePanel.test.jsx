@@ -116,6 +116,42 @@ describe('ContextMicroscopePanel', () => {
     expect(screen.getByTestId('microscope-l3')).toHaveTextContent('call-2');
   });
 
+  it('分阶段展示 L1 与 L1+L2 减负；旧快照缺字段时诚实显示 —', () => {
+    const detail = {
+      offloads: [],
+      mergedFrom: -1,
+      mergedTo: -1,
+      mergedMessageCount: 0,
+      protectedToolCallIds: []
+    };
+    const { unmount } = renderPanel({
+      models: [
+        {
+          id: 'm-staged',
+          name: 'deepseek-flash',
+          payload: {
+            context: contextOf({ detail: { ...detail, tokensAfterL1: 700, tokensAfterL2: 500 } })
+          }
+        }
+      ]
+    });
+    expect(screen.getByTestId('tokens-after-l1')).toHaveTextContent('900 → 700');
+    expect(screen.getByTestId('tokens-after-l2')).toHaveTextContent('900 → 500');
+    unmount();
+
+    renderPanel({
+      models: [
+        {
+          id: 'm-legacy',
+          name: 'deepseek-flash',
+          payload: { context: contextOf({ detail }) }
+        }
+      ]
+    });
+    expect(screen.getByTestId('tokens-after-l1')).toHaveTextContent('—');
+    expect(screen.getByTestId('tokens-after-l2')).toHaveTextContent('—');
+  });
+
   it('点击产物引用时按引用拉取真实原文', async () => {
     const spy = vi
       .spyOn(contextArtifactsApi, 'read')

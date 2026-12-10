@@ -1,19 +1,37 @@
 import { useState } from 'react';
-import { Alert, Box, Chip, Stack, Typography } from '@mui/material';
+import { Alert, Box, Chip, IconButton, Stack, Typography } from '@mui/material';
+import BiotechOutlined from '@mui/icons-material/BiotechOutlined';
 import { TraceSection, Readout } from '../../../components/WorkbenchDialog';
 import EmptyState from '../../../components/EmptyState';
 import GatePipeline, { defaultGateIndex } from './GatePipeline';
+import { gatewayCheckProjection } from './gatewayCheckProjection';
 import { toolNameLabel } from '../../../constants/labels';
 import { duration } from '../../../utils/format';
 import { googleTokens } from '../../../theme/googleTheme';
 import { useI18n } from '../../../i18n/I18nProvider';
 
-function ToolCallCard({ call, index }) {
+function ToolCallCard({ call, index, onOpenMicroscope }) {
   const { t, locale } = useI18n();
   const trace = call.trace;
   const checks = trace?.gatewayChecks ?? [];
   const failed = call.status === 'FAILED';
-  const [selectedGate, setSelectedGate] = useState(() => defaultGateIndex(checks));
+  // 从真实 fullResult 读取 toolId/effect/status，供 07/08 非文件写工具诚实不适用判定。
+  const toolContext = (() => {
+    try {
+      const result = trace?.fullResult ? JSON.parse(trace.fullResult) : null;
+      return result
+        ? {
+            toolKind: result.toolId,
+            effect: result.effect,
+            resultStatus: result.status
+          }
+        : {};
+    } catch {
+      return {};
+    }
+  })();
+  const projection = gatewayCheckProjection(checks, toolContext);
+  const [selectedGate, setSelectedGate] = useState(() => defaultGateIndex(projection.pipeline));
 
   return (
     <Box
@@ -38,7 +56,18 @@ function ToolCallCard({ call, index }) {
           #{index + 1} · {toolNameLabel(call.name, locale)}
           {call.version != null ? ` v${call.version}` : ''}
         </Typography>
-        <Stack direction="row" spacing={0.5}>
+        <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+          {onOpenMicroscope && (
+            <IconButton
+              size="small"
+              aria-label={t('gateway.openMicroscope', { tool: call.name })}
+              title={t('gateway.openMicroscope', { tool: call.name })}
+              data-testid={`tool-open-microscope-${call.id}`}
+              onClick={event => onOpenMicroscope(call, event.currentTarget)}
+            >
+              <BiotechOutlined fontSize="small" />
+            </IconButton>
+          )}
           <Chip
             size="small"
             label={call.status}
@@ -65,8 +94,13 @@ function ToolCallCard({ call, index }) {
         {t('gateway.checksTitle')}
       </Typography>
       <Box sx={{ mt: 0.45, mb: 1.25 }}>
-        {/* 横向过检流水线：一眼看出停在第几道门，点击关卡展开该关的判定与原理。 */}
-        <GatePipeline checks={checks} selected={selectedGate} onSelect={setSelectedGate} />
+        {/* 前置系统守卫与规范门号由 GatePipeline 按投影上下文统一渲染。 */}
+        <GatePipeline
+          checks={checks}
+          context={toolContext}
+          selected={selectedGate}
+          onSelect={setSelectedGate}
+        />
       </Box>
 
       <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
@@ -96,7 +130,7 @@ function ToolCallCard({ call, index }) {
 }
 
 /** 玻璃盒面板三：ToolGateway 三段式透明卡片（入参 JSON → 安检门与判定依据 → 完整返回值与回执）。 */
-export default function ToolGatewayPanel({ tools }) {
+export default function ToolGatewayPanel({ tools, onOpenMicroscope = null }) {
   const { t } = useI18n();
   if (!tools || tools.length === 0) {
     return (
@@ -111,7 +145,7 @@ export default function ToolGatewayPanel({ tools }) {
   return (
     <Stack spacing={1.5}>
       {tools.map((call, index) => (
-        <ToolCallCard key={call.id} call={call} index={index} />
+        <ToolCallCard key={call.id} call={call} index={index} onOpenMicroscope={onOpenMicroscope} />
       ))}
     </Stack>
   );

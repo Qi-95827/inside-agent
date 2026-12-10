@@ -80,6 +80,52 @@ class WorkspaceServiceTest {
   }
 
   @Test
+  void writeEvidenceReportsRealBeforeAndAfterDiskDigestsAndConflictActual() throws Exception {
+    Path repo = Files.createDirectory(temp.resolve("repo-evidence"));
+    git(repo, "init", "-b", "main");
+    git(repo, "config", "user.email", "test@example.invalid");
+    git(repo, "config", "user.name", "Test");
+    Files.writeString(repo.resolve("demo.txt"), "原始内容", StandardCharsets.UTF_8);
+    git(repo, "add", "demo.txt");
+    git(repo, "commit", "-m", "initial");
+    DataSource source =
+        new DriverManagerDataSource(
+            "jdbc:h2:mem:" + java.util.UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", "");
+    JdbcTemplate db = new JdbcTemplate(source);
+    db.execute(
+        "CREATE TABLE workspaces (id VARCHAR(36) PRIMARY KEY, repository_path VARCHAR(2000),"
+            + " workspace_path VARCHAR(2000), base_branch VARCHAR(500), base_commit VARCHAR(64),"
+            + " branch_name VARCHAR(500), created_at VARCHAR(40))");
+    db.execute(
+        "CREATE TABLE approvals (id VARCHAR(36) PRIMARY KEY, workspace_id VARCHAR(36), fingerprint"
+            + " VARCHAR(64), status VARCHAR(30), created_at VARCHAR(40), updated_at VARCHAR(40))");
+    db.execute(
+        "CREATE TABLE workspace_declared_files (workspace_id VARCHAR(36), path VARCHAR(200),"
+            + " sha256 VARCHAR(64), source VARCHAR(30), created_at VARCHAR(40),"
+            + " PRIMARY KEY(workspace_id,path))");
+    TestJpa jpa = new TestJpa(source);
+    WorkspaceService service = workspaceService(jpa, temp.resolve("workspaces-evidence").toString());
+    var workspace = service.create(repo.toString(), "main");
+    var before = service.read(workspace.id(), "demo.txt");
+
+    var outcome = service.writeWithEvidence(workspace.id(), "demo.txt", before.sha256(), "新内容");
+    assertEquals(before.sha256(), outcome.beforeSha256());
+    var diskAfter = service.read(workspace.id(), "demo.txt");
+    assertEquals(diskAfter.sha256(), outcome.afterSha256());
+    // 写后同次读盘的正文与摘要必须同源：绝不把提交入参正文拼到另一次读盘摘要上。
+    assertEquals(diskAfter.content(), outcome.file().content());
+    assertEquals(diskAfter.sha256(), outcome.file().sha256());
+    assertEquals(true, outcome.postWriteSampled());
+    assertEquals(outcome.afterSha256(), outcome.expectedWrittenSha256());
+    assertEquals(true, outcome.matchesWrittenContent());
+    var conflict =
+        assertThrows(
+            dev.workbench.domain.WorkspaceVersionConflict.class,
+            () -> service.write(workspace.id(), "demo.txt", before.sha256(), "覆盖"));
+    assertEquals(outcome.afterSha256(), conflict.actualSha256());
+  }
+
+  @Test
   void symbolicLinksAreRejectedWhenHostCanCreateThem() throws Exception {
     Path root = Files.createDirectory(temp.resolve("workspace"));
     Path target = Files.writeString(temp.resolve("outside.txt"), "外部内容", StandardCharsets.UTF_8);

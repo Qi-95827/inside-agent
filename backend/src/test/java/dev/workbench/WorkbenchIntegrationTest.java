@@ -869,7 +869,7 @@ class WorkbenchIntegrationTest {
                         && request.definitionRef().id().equals("workspace-edit")));
     org.mockito.Mockito.doThrow(new IllegalStateException("模拟写入已发生但结果未知"))
         .when(workspaces)
-        .write(
+        .writeWithEvidence(
             org.mockito.ArgumentMatchers.eq(workspace.id()),
             org.mockito.ArgumentMatchers.eq("authorized.txt"),
             org.mockito.ArgumentMatchers.anyString(),

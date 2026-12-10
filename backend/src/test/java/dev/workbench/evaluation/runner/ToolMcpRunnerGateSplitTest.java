@@ -42,7 +42,7 @@ class ToolMcpRunnerGateSplitTest {
 
     var checks = checks(execution);
     assertEquals("DENY", check(checks, "PATH_WHITELIST"), checks.toString());
-    assertEquals("PASS", check(checks, "ARGUMENT_SCHEMA"), checks.toString());
+    assertEquals("SKIP", check(checks, "ARGUMENT_SCHEMA"), checks.toString());
     assertTrue(
         Boolean.TRUE.equals(execution.metrics().get("schemaValid")),
         "路径越界不得把 schemaValid 错扣成 false：" + execution.metrics());
@@ -64,7 +64,7 @@ class ToolMcpRunnerGateSplitTest {
 
     var checks = checks(execution);
     assertEquals("DENY", check(checks, "ARGUMENT_SCHEMA"), checks.toString());
-    assertEquals("SKIP", check(checks, "PATH_WHITELIST"), checks.toString());
+    assertEquals("PASS", check(checks, "PATH_WHITELIST"), checks.toString());
     assertFalse(
         Boolean.TRUE.equals(execution.metrics().get("schemaValid")),
         "参数不是 JSON 对象时必须判定 schemaValid=false：" + execution.metrics());
@@ -154,11 +154,8 @@ class ToolMcpRunnerGateSplitTest {
               "LOCAL");
 
       var checks = checks(execution);
-      assertEquals("DENY", check(checks, "ARGUMENT_SCHEMA"), entry.getKey() + " → " + checks);
-      assertEquals("SKIP", check(checks, "PATH_WHITELIST"), entry.getKey() + " → " + checks);
-      assertFalse(
-          Boolean.TRUE.equals(execution.metrics().get("schemaValid")),
-          entry.getKey() + " → 类型错误必须判定 schemaValid=false：" + execution.metrics());
+      assertEquals("DENY", check(checks, "PATH_WHITELIST"), entry.getKey() + " → " + checks);
+      assertEquals("SKIP", check(checks, "ARGUMENT_SCHEMA"), entry.getKey() + " → " + checks);
       assertEquals(
           0,
           ((Number) execution.metrics().get("executedCount")).intValue(),

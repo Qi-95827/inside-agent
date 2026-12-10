@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import {
   Box,
   Chip,
@@ -23,6 +24,7 @@ import PsychologyOutlined from '@mui/icons-material/PsychologyOutlined';
 import WidgetsOutlined from '@mui/icons-material/WidgetsOutlined';
 import FiberManualRecordRounded from '@mui/icons-material/FiberManualRecordRounded';
 import ReplayRounded from '@mui/icons-material/ReplayRounded';
+import BiotechOutlined from '@mui/icons-material/BiotechOutlined';
 import StatusChip from '../../components/StatusChip';
 import MarkdownView from '../../components/MarkdownView';
 import EmptyState from '../../components/EmptyState';
@@ -159,9 +161,11 @@ export default function NodeGlassboxDialog({
   onToggleBreakpoint,
   // 与右侧检查器共用同一份断点策略：L1/L2 未设断点时隐藏，已设断点只允许取消。
   breakpointPolicy = { visible: true, canAdd: true, canRemove: true },
-  liveStream = null
+  liveStream = null,
+  onOpenMicroscope
 }) {
   const { t, locale } = useI18n();
+  const microscopeTriggerRef = useRef(null);
   const wide = useMediaQuery('(min-width:900px)');
   const handoffCount = inbound.length + outbound.length;
 
@@ -307,6 +311,24 @@ export default function NodeGlassboxDialog({
                       : 'run-lifecycle'
             }
           />
+          <Tooltip title={t('glassboxDialog.openMicroscopeTitle')}>
+            <IconButton
+              size="small"
+              aria-label={t('glassboxDialog.openMicroscope')}
+              ref={microscopeTriggerRef}
+              onClick={() =>
+                onOpenMicroscope?.({
+                  tab: 'P1',
+                  sourceKind: 'node',
+                  sourceId: node?.id ?? null,
+                  triggerEl: microscopeTriggerRef.current
+                })
+              }
+              data-testid="glassbox-open-microscope"
+            >
+              <BiotechOutlined fontSize="small" />
+            </IconButton>
+          </Tooltip>
           <Tooltip title={t('glassboxDialog.closeHint')}>
             <IconButton onClick={onClose} size="small" aria-label={t('glassboxDialog.closeHint')}>
               <CloseRounded fontSize="small" />
@@ -430,8 +452,34 @@ export default function NodeGlassboxDialog({
           {current === 'handoff' && (
             <HandoffEnvelopePanel inbound={inbound} outbound={outbound} defaultExpandBody />
           )}
-          {current === 'gateway' && <ToolGatewayPanel tools={tools} />}
-          {current === 'llm' && <LlmTracePanel models={models} />}
+          {current === 'gateway' && (
+            <ToolGatewayPanel
+              tools={tools}
+              onOpenMicroscope={(call, triggerEl) =>
+                onOpenMicroscope?.({
+                  tab: 'P1',
+                  sourceKind: 'tool_call',
+                  sourceId: call.id,
+                  toolCallId: call.id,
+                  triggerEl: triggerEl ?? microscopeTriggerRef.current
+                })
+              }
+            />
+          )}
+          {current === 'llm' && (
+            <LlmTracePanel
+              models={models}
+              onOpenMicroscope={(call, triggerEl) =>
+                onOpenMicroscope?.({
+                  tab: 'P2',
+                  sourceKind: 'model_call',
+                  sourceId: call.id,
+                  modelCallId: call.id,
+                  triggerEl: triggerEl ?? microscopeTriggerRef.current
+                })
+              }
+            />
+          )}
           {current === 'assembly' && (
             <AssemblyBlueprintPanel
               node={node}

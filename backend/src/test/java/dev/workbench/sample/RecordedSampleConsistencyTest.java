@@ -34,10 +34,10 @@ class RecordedSampleConsistencyTest {
     JsonNode sample = sample("sample_84f_bubble_sort");
     List<String> recorded = gateNames(sample.path("gatewayChecks").get(0));
     assertTrue(
-        indexOf(sourceOrder, "ARGUMENT_SCHEMA") < indexOf(sourceOrder, "PATH_WHITELIST"),
-        "现行内核参数校验先于路径校验；标本必须按真实门序记录");
+        indexOf(sourceOrder, "PATH_WHITELIST") < indexOf(sourceOrder, "ARGUMENT_SCHEMA"),
+        "M2 内核路径校验先于参数 Schema；标本必须按真实门序记录");
     assertTrue(
-        indexOf(recorded, "ARGUMENT_SCHEMA") < indexOf(recorded, "PATH_WHITELIST"),
+        indexOf(recorded, "PATH_WHITELIST") < indexOf(recorded, "ARGUMENT_SCHEMA"),
         "标本门序必须与现行内核一致");
     // 源码中 CANCEL_STATE 同时出现在「前置失败 SKIP」与「通过 PASS」两个分支，不能用首次出现位置做全序列比较；
     // 这里逐项确认标本记录的门都由现行内核真实产出，并单独锁定可证明的先后关系。
@@ -63,22 +63,27 @@ class RecordedSampleConsistencyTest {
     assertFalse(
         check.path("actionStarted").asBoolean(), "路径拒止必须发生在动作开始之前，零落盘");
     assertEquals("DENY", statusOf(check, "PATH_WHITELIST"));
-    assertEquals("SKIP", statusOf(check, "CANCEL_STATE"));
+    assertTrue(
+        indexOf(gateNames(check), "CANCEL_STATE") < indexOf(gateNames(check), "PATH_WHITELIST"),
+        "前置取消检查必须真实执行于 02 路径门之前，路径拒绝后仍保持 PASS");
+    assertEquals("PASS", statusOf(check, "CANCEL_STATE"));
     // 现行内核在前置门失败后立即短路，不会为未到达的门补写记录；旧标本里的 NOT_RECORDED 是人工占位，
     // 真实录制允许该门缺席，但一旦出现就必须诚实标为未记录。
     String risk = statusOf(check, "RISK_ASSESSMENT");
     assertTrue(
-        risk.isEmpty() || "NOT_RECORDED".equals(risk),
-        "路径拒止后风险分级要么未到达，要么显式标为 NOT_RECORDED，实际：" + risk);
-    // 现行源码在 PATH_WHITELIST 拒绝后立即写入 CANCEL_STATE SKIP 并返回。
+        risk.isEmpty() || "NOT_RECORDED".equals(risk) || "SKIP".equals(risk),
+        "路径拒止后风险分级必须未到达、显式未记录或短路跳过，实际：" + risk);
+    // 现行源码在进入 01 之前先执行前置 CANCEL_STATE 并记录真实 PASS；路径拒绝分支不再伪造 SKIP。
     String source = gatewaySource();
     Matcher denyBranch =
-        Pattern.compile("\"PATH_WHITELIST\"[\\s\\S]{0,160}?\"DENY\"", Pattern.DOTALL)
+        Pattern.compile("\"PATH_WHITELIST\"[\\s\\S]{0,400}?\"DENY\"", Pattern.DOTALL)
             .matcher(source);
     assertTrue(denyBranch.find(), "未找到 PATH_WHITELIST 的 DENY 分支，内核门序可能已变更");
-    Matcher skipBranch =
-        Pattern.compile("\"CANCEL_STATE\"[\\s\\S]{0,160}?\"SKIP\"", Pattern.DOTALL).matcher(source);
-    assertTrue(skipBranch.find(denyBranch.end()), "路径拒止后必须紧跟 CANCEL_STATE SKIP");
+    Matcher preCancel =
+        Pattern.compile("\"CANCEL_STATE\", \"取消与暂停检查\", \"PASS\"", Pattern.DOTALL)
+            .matcher(source);
+    assertTrue(preCancel.find(), "前置 CANCEL_STATE 必须在 01 之前真实记录 PASS");
+    assertTrue(preCancel.start() < denyBranch.start(), "CANCEL_STATE PASS 必须先于路径拒绝记录");
     assertEquals(
         "NOT_ENABLED",
         sample.path("capabilityStates").path("DECLARATIVE_SECURITY_HOOK").asText(),
@@ -110,7 +115,7 @@ class RecordedSampleConsistencyTest {
   }
 
   private static boolean isFutureGate(String gate) {
-    // H1 与 M2 之后的门在现行源码中尚不存在，只允许标本显式标注未启用/未记录。
+    // M2 新增门已由现行内核真实产出；保留此白名单以兼容旧标本中的诚实占位。
     return gate.equals("DECLARATIVE_SECURITY_HOOK")
         || gate.equals("WRITE_BYTE_LIMIT")
         || gate.equals("CAS_VERSION_GUARD")
@@ -121,7 +126,7 @@ class RecordedSampleConsistencyTest {
   private static List<String> gatewayCheckOrder() throws Exception {
     String source = gatewaySource();
     Matcher matcher =
-        Pattern.compile("new GatewayCheck\\(\\s*\"([A-Z_]+)\"").matcher(source);
+        Pattern.compile("(?:new GatewayCheck|gate)\\(\\s*\"([A-Z0-9_]+)\"").matcher(source);
     List<String> order = new ArrayList<>();
     while (matcher.find()) {
       if (!order.contains(matcher.group(1))) order.add(matcher.group(1));

@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { setModuleLocale } from '../../i18n';
 import { I18nProvider } from '../../i18n/I18nProvider';
 import { evaluationApi } from '../../api/evaluations';
+import { runsApi } from '../../api/runs';
 import RunDetailPage from './RunDetailPage';
 import { useAuth } from '../auth/AuthGate';
 
@@ -17,6 +18,7 @@ interface MockRunHeaderProps {
   onModeChange: (mode: string) => void;
   onTab: (tab: string) => void;
   onDiagnose?: () => void;
+  onOpenMicroscope?: () => void;
 }
 
 interface MockDiagnosticsBannerProps {
@@ -28,11 +30,21 @@ interface MockDiagnosticsBannerProps {
 interface MockHandoffDrawerProps {
   open?: boolean;
   onClose?: () => void;
+  onOpenMicroscope?: (edge: {
+    fromNodeId: string;
+    toNodeId: string;
+    receiverKind: string;
+    receiverId: string;
+  }) => void;
 }
 
 interface MockFlowGraphProps {
   showHandoffCapsule?: boolean;
   viewportKey?: unknown;
+  revisionEdges?: Array<Record<string, unknown>>;
+  restoreViewport?: unknown;
+  onViewportChange?: (viewport: unknown) => void;
+  onSelectRevisionEdge?: (edge: Record<string, unknown>) => void;
   onOpenHandoff: (edge: { fromNodeId: string; toNodeId: string }, trigger: Element | null) => void;
   onSelectNode: (id: string) => void;
 }
@@ -43,6 +55,7 @@ interface MockInspectorProps {
   breakpointPolicy?: unknown;
   onToggleBreakpoint?: () => void;
   onClose?: () => void;
+  onOpenMicroscope?: (request: Record<string, unknown>) => void;
   glassboxRequest?: { nodeId: string; section: string; nonce: number } | null;
 }
 
@@ -72,9 +85,12 @@ vi.mock('../../api/runs', () => ({
     takeHandover: vi.fn(),
     returnHandover: vi.fn(),
     recover: vi.fn(),
-    submitSupplement: vi.fn()
+    submitSupplement: vi.fn(),
+    handoffEdges: vi.fn(),
+    handoffEdgeDetail: vi.fn()
   },
-  reportUrl: () => '/api/report'
+  reportUrl: (runId: string, view?: string | null) =>
+    `/api/runs/${runId}/report${view ? `?view=${encodeURIComponent(view)}` : ''}`
 }));
 
 vi.mock('../../layout/pageChrome', () => ({ usePageChrome: () => {} }));
@@ -105,6 +121,11 @@ vi.mock('./RunHeader', () => ({
       <button type="button" data-testid="tab-compare" onClick={() => props.onTab('compare')} />
       <button type="button" data-testid="tab-output" onClick={() => props.onTab('output')} />
       <button type="button" data-testid="open-diagnose" onClick={() => props.onDiagnose?.()} />
+      <button
+        type="button"
+        data-testid="run-open-microscope"
+        onClick={() => props.onOpenMicroscope?.()}
+      />
     </div>
   )
 }));
@@ -126,21 +147,51 @@ vi.mock('./ToolApprovalDrawer', () => ({ default: () => null }));
 vi.mock('./HandoffEdgePanel', () => ({ default: () => null }));
 vi.mock('./HandoffEdgeDrawer', () => ({
   default: (props: MockHandoffDrawerProps) => (
-    <button
-      type="button"
-      data-open={String(props.open)}
-      data-testid="close-handoff"
-      onClick={props.onClose}
-    >
-      close
-    </button>
+    <>
+      <button
+        type="button"
+        data-open={String(props.open)}
+        data-testid="close-handoff"
+        onClick={props.onClose}
+      >
+        close
+      </button>
+      <button
+        type="button"
+        data-testid="handoff-open-micro"
+        onClick={() =>
+          props.onOpenMicroscope?.({
+            fromNodeId: 'write',
+            toNodeId: 'review',
+            receiverKind: 'AGENT',
+            receiverId: 'attempt-b'
+          })
+        }
+      />
+    </>
   )
 }));
 vi.mock('./TaskEntryRouteCard', () => ({ default: () => null }));
 vi.mock('./RunOutputsPanel', () => ({ default: () => null }));
 vi.mock('./RunListView', () => ({ default: () => null }));
-vi.mock('../checkpoints/ExecutionTimelinePanel', () => ({ default: () => null }));
-vi.mock('../checkpoints/CheckpointTimeTravelPanel', () => ({ default: () => null }));
+vi.mock('../checkpoints/ExecutionTimelinePanel', () => ({
+  default: (props: { onOpenMicroscope?: (spanId: string | null) => void }) => (
+    <button
+      type="button"
+      data-testid="timeline-entry"
+      onClick={() => props.onOpenMicroscope?.('span-7')}
+    />
+  )
+}));
+vi.mock('../checkpoints/CheckpointTimeTravelPanel', () => ({
+  default: (props: { onOpenMicroscope?: (checkpointId: string | null) => void }) => (
+    <button
+      type="button"
+      data-testid="checkpoint-entry"
+      onClick={() => props.onOpenMicroscope?.('ckpt-1')}
+    />
+  )
+}));
 vi.mock('../checkpoints/RunCompareDiffView', () => ({ default: () => null }));
 vi.mock('./RunReplayPanel', () => ({ default: () => null }));
 
@@ -163,17 +214,36 @@ vi.mock('../workflows/RunFlowGraph', () => ({
         data-testid="run-flow-graph"
         data-capsule={String(props.showHandoffCapsule)}
         data-viewport={viewport}
+        data-restore={props.restoreViewport ? JSON.stringify(props.restoreViewport) : 'none'}
       >
         <button
           type="button"
           data-testid="pan-zoom-canvas"
           onClick={() => setViewport('custom:120,-40,1.5')}
         />
+        <button
+          type="button"
+          data-testid="pan-zoom-callback"
+          onClick={() => props.onViewportChange?.({ x: 120, y: -40, zoom: 1.5 })}
+        />
+        {(props.revisionEdges ?? []).map((edge: Record<string, unknown>, index: number) => (
+          <button
+            key={String(edge.id ?? index)}
+            type="button"
+            data-testid={`revision-${String(edge.id ?? index)}`}
+            onClick={() => props.onSelectRevisionEdge?.(edge)}
+          />
+        ))}
         {props.showHandoffCapsule && <button type="button" data-testid="capsule-trigger" />}
         <button
           type="button"
           data-testid="node-trigger"
           onClick={() => props.onSelectNode('write')}
+        />
+        <button
+          type="button"
+          data-testid="node-other"
+          onClick={() => props.onSelectNode('other')}
         />
         <button
           type="button"
@@ -205,6 +275,42 @@ vi.mock('./NodeInspector', () => ({
       <span data-testid="inspector-node">{props.node?.id ?? 'none'}</span>
       <span data-testid="inspector-policy">{JSON.stringify(props.breakpointPolicy ?? null)}</span>
       <button type="button" data-testid="inspector-close" onClick={() => props.onClose?.()} />
+      <button
+        type="button"
+        data-testid="inspector-open-microscope"
+        onClick={() =>
+          props.onOpenMicroscope?.({
+            tab: 'P1',
+            sourceKind: 'node',
+            sourceId: props.node?.id,
+            triggerEl: document.activeElement
+          })
+        }
+      />
+      <button
+        type="button"
+        data-testid="inspector-open-tool"
+        onClick={() =>
+          props.onOpenMicroscope?.({
+            tab: 'P1',
+            sourceKind: 'tool_call',
+            sourceId: 'tool-1',
+            toolCallId: 'tool-1'
+          })
+        }
+      />
+      <button
+        type="button"
+        data-testid="inspector-open-model"
+        onClick={() =>
+          props.onOpenMicroscope?.({
+            tab: 'P2',
+            sourceKind: 'model_call',
+            sourceId: 'model-1',
+            modelCallId: 'model-1'
+          })
+        }
+      />
     </div>
   )
 }));
@@ -308,6 +414,8 @@ describe('RunDetailPage 三档视角状态机', () => {
     useRunDelivery.mockReturnValue({ data: null, isLoading: false });
     forks.mockResolvedValue({ forks: [] });
     rounds.mockResolvedValue([]);
+    vi.mocked(runsApi.handoffEdges).mockResolvedValue({ occurrences: [], latest: null });
+    vi.mocked(runsApi.handoffEdgeDetail).mockResolvedValue(null as never);
   });
 
   afterEach(() => {
@@ -536,51 +644,320 @@ describe('RunDetailPage 三档视角状态机', () => {
     expect(screen.getByTestId('node-inspector')).toHaveAttribute('data-has-toggle', 'true');
   });
 
-  it('≥1024px 时真实挂载 SplitPane 内联检查器，右侧可拖拽', async () => {
+  it('≥1024px 唯一节点检视面是画布右侧浮空片，SplitPane 不再渲染右栏', async () => {
     (
       globalThis as unknown as { __wbMedia: { set: (q: string, v: boolean) => void } }
     ).__wbMedia.set('(min-width:1024px)', true);
+    (
+      globalThis as unknown as { __wbMedia: { set: (q: string, v: boolean) => void } }
+    ).__wbMedia.set('(min-width:760px)', true);
     renderPage('/runs/r1');
     fireEvent.click(await screen.findByTestId('node-trigger'));
 
     const split = await screen.findByTestId('run-inspector-split');
-    expect(split).toHaveAttribute('data-split-mode', 'split');
-    expect(screen.getByRole('separator', { name: '调整流程画布与检查器宽度' })).toBeInTheDocument();
-    expect(screen.getByTestId('node-inspector')).toBeInTheDocument();
+    expect(split).toHaveAttribute('data-split-mode', 'single');
+    expect(screen.queryByRole('separator')).toBeNull();
+    expect(await screen.findByTestId('floating-glass-inspector-shell')).toBeInTheDocument();
+    // 有且仅有 1 个可见节点检视面：浮空片内是真实 NodeInspector，未叠加 Drawer 或右栏。
+    expect(screen.getAllByTestId('node-inspector')).toHaveLength(1);
+    expect(screen.getByTestId('floating-glass-inspector')).toContainElement(
+      screen.getByTestId('node-inspector')
+    );
+    // B5：Run 级全局入口可进入 microscope，并可从左缘轨无损返回。
+    fireEvent.click(screen.getByTestId('run-open-microscope'));
+    expect(await screen.findByTestId('microscope-overlay')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('microscope-back-rail'));
+    await waitFor(() => expect(screen.queryByTestId('microscope-overlay')).toBeNull());
   });
 
-  it('≥1024px 调整画布视口后反复开关右侧检查器，画布不重挂载且视口缩放平移保持不变', async () => {
+  it('760–1023px 同样只有浮空片，不叠加 SplitPane 右栏或 Drawer', async () => {
+    (
+      globalThis as unknown as { __wbMedia: { set: (q: string, v: boolean) => void } }
+    ).__wbMedia.set('(min-width:1024px)', false);
+    (
+      globalThis as unknown as { __wbMedia: { set: (q: string, v: boolean) => void } }
+    ).__wbMedia.set('(min-width:760px)', true);
+    renderPage('/runs/r1');
+    fireEvent.click(await screen.findByTestId('node-trigger'));
+
+    expect(await screen.findByTestId('floating-glass-inspector-shell')).toBeInTheDocument();
+    expect(screen.getByTestId('run-inspector-split')).toHaveAttribute('data-split-mode', 'single');
+    expect(screen.getAllByTestId('node-inspector')).toHaveLength(1);
+  });
+
+  it('≥1024px 调整画布视口后反复开关浮空检查器，画布不重挂载且视口保持可恢复', async () => {
     (
       globalThis as unknown as { __wbMedia: { set: (q: string, v: boolean) => void } }
     ).__wbMedia.set('(min-width:1024px)', true);
+    (
+      globalThis as unknown as { __wbMedia: { set: (q: string, v: boolean) => void } }
+    ).__wbMedia.set('(min-width:760px)', true);
     renderPage('/runs/r1');
     const graph = await screen.findByTestId('run-flow-graph');
     expect(flowMountCount).toBe(1);
     const fitsAfterMount = flowFitViewCount;
 
-    // 模拟用户缩放并平移画布。
+    // 模拟用户缩放并平移画布，宿主记录真实视口供显微镜关闭后恢复。
     fireEvent.click(screen.getByTestId('pan-zoom-canvas'));
+    fireEvent.click(screen.getByTestId('pan-zoom-callback'));
     expect(graph).toHaveAttribute('data-viewport', 'custom:120,-40,1.5');
 
-    // 打开右侧检查器（single → split）：画布实例不变、不重新 fitView、自定义视口完整保留。
     fireEvent.click(screen.getByTestId('node-trigger'));
     await waitFor(() =>
-      expect(screen.getByTestId('run-inspector-split')).toHaveAttribute('data-split-mode', 'split')
+      expect(screen.getByTestId('floating-glass-inspector-shell')).toBeInTheDocument()
     );
     expect(flowMountCount).toBe(1);
     expect(flowFitViewCount).toBe(fitsAfterMount);
     expect(screen.getByTestId('run-flow-graph')).toBe(graph);
-    expect(graph).toHaveAttribute('data-viewport', 'custom:120,-40,1.5');
 
-    // 关闭右侧检查器（split → single）：画布仍为同一实例且视口不变。
+    // 打开显微镜再返回：宿主按冻结视口恢复，画布仍为同一实例且不重新 fitView。
+    fireEvent.click(screen.getByTestId('inspector-open-microscope'));
+    await screen.findByTestId('microscope-overlay');
+    fireEvent.click(screen.getByTestId('microscope-back-rail'));
+    await waitFor(() => expect(screen.queryByTestId('microscope-overlay')).toBeNull());
+    expect(flowMountCount).toBe(1);
+    expect(flowFitViewCount).toBe(fitsAfterMount);
+    expect(screen.getByTestId('run-flow-graph')).toBe(graph);
+    expect(graph.getAttribute('data-restore')).toContain('"zoom":1.5');
+
+    // 关闭浮空检查器：画布实例与用户视口都不被重置。
     fireEvent.click(screen.getByTestId('inspector-close'));
-    await waitFor(() =>
-      expect(screen.getByTestId('run-inspector-split')).toHaveAttribute('data-split-mode', 'single')
-    );
+    await waitFor(() => expect(screen.queryByTestId('floating-glass-inspector-shell')).toBeNull());
     expect(flowMountCount).toBe(1);
     expect(flowFitViewCount).toBe(fitsAfterMount);
     expect(screen.getByTestId('run-flow-graph')).toBe(graph);
     expect(graph).toHaveAttribute('data-viewport', 'custom:120,-40,1.5');
+  });
+
+  it('参数化 7 类真实入口：sourceKind/sourceId/原语 Tab 全部准确', async () => {
+    (
+      globalThis as unknown as { __wbMedia: { set: (q: string, v: boolean) => void } }
+    ).__wbMedia.set('(min-width:1024px)', true);
+    (
+      globalThis as unknown as { __wbMedia: { set: (q: string, v: boolean) => void } }
+    ).__wbMedia.set('(min-width:760px)', true);
+    const revisionEdges = [
+      {
+        id: 'rev-A',
+        reviewerNodeId: 'review',
+        targetNodeId: 'write',
+        maxRevisions: 1,
+        revisionCount: 1
+      },
+      {
+        id: 'rev-B',
+        reviewerNodeId: 'write',
+        targetNodeId: 'review',
+        maxRevisions: 3,
+        revisionCount: 0
+      }
+    ];
+    useRunExecution.mockReturnValue(executionState({ view: { ...view, revisionEdges } }));
+    renderPage('/runs/r1');
+    fireEvent.click(await screen.findByTestId('node-trigger'));
+
+    const expectOverlay = async (sourceKind: string, sourceId: string, tab: string) => {
+      const overlay = await screen.findByTestId('microscope-overlay');
+      expect(overlay).toHaveAttribute('data-source-kind', sourceKind);
+      expect(overlay).toHaveAttribute('data-source-id', sourceId);
+      expect(overlay).toHaveAttribute('data-initial-tab', tab);
+      fireEvent.click(screen.getByTestId('microscope-back-rail'));
+      await waitFor(() => expect(screen.queryByTestId('microscope-overlay')).toBeNull());
+    };
+
+    fireEvent.click(screen.getByTestId('inspector-open-microscope'));
+    await expectOverlay('node', 'write', 'P1');
+
+    fireEvent.click(screen.getByTestId('inspector-open-tool'));
+    await expectOverlay('tool_call', 'tool-1', 'P1');
+
+    fireEvent.click(screen.getByTestId('inspector-open-model'));
+    await expectOverlay('model_call', 'model-1', 'P2');
+
+    fireEvent.click(screen.getByTestId('revision-rev-A'));
+    fireEvent.click(await screen.findByTestId('revision-open-microscope'));
+    await expectOverlay('revision_edge', 'rev-A', 'P5');
+
+    fireEvent.click(screen.getByTestId('open-handoff'));
+    fireEvent.click(screen.getByTestId('handoff-open-micro'));
+    await expectOverlay('handoff_edge', 'write->review', 'P5');
+    fireEvent.click(screen.getByTestId('close-handoff'));
+
+    fireEvent.click(screen.getByTestId('tab-timeline'));
+    await waitFor(() => expect(screen.getByTestId('header-tab')).toHaveTextContent('timeline'));
+    fireEvent.click(screen.getByTestId('timeline-entry'));
+    await expectOverlay('timeline_span', 'span-7', 'P6');
+    fireEvent.click(screen.getByTestId('checkpoint-entry'));
+    await expectOverlay('checkpoint', 'ckpt-1', 'P6');
+
+    fireEvent.click(screen.getByTestId('run-open-microscope'));
+    await expectOverlay('run', 'r1', 'P6');
+  });
+
+  it('两条不同修订回边进入 P5 各自展示唯一边标识、起止节点与上限', async () => {
+    (
+      globalThis as unknown as { __wbMedia: { set: (q: string, v: boolean) => void } }
+    ).__wbMedia.set('(min-width:1024px)', true);
+    (
+      globalThis as unknown as { __wbMedia: { set: (q: string, v: boolean) => void } }
+    ).__wbMedia.set('(min-width:760px)', true);
+    const revisionEdges = [
+      {
+        id: 'rev-A',
+        reviewerNodeId: 'review',
+        targetNodeId: 'write',
+        maxRevisions: 1,
+        revisionCount: 1
+      },
+      {
+        id: 'rev-B',
+        reviewerNodeId: 'write',
+        targetNodeId: 'review',
+        maxRevisions: 3,
+        revisionCount: 0
+      }
+    ];
+    useRunExecution.mockReturnValue(executionState({ view: { ...view, revisionEdges } }));
+    renderPage('/runs/r1');
+    fireEvent.click(await screen.findByTestId('node-trigger'));
+
+    fireEvent.click(screen.getByTestId('revision-rev-A'));
+    fireEvent.click(await screen.findByTestId('revision-open-microscope'));
+    expect(await screen.findByTestId('microscope-p5-revision')).toHaveTextContent('rev-A');
+    expect(screen.getByTestId('microscope-p5-revision')).toHaveTextContent('上限 1');
+    expect(screen.getByTestId('microscope-p5-revision')).toHaveTextContent('审查');
+    fireEvent.click(screen.getByTestId('microscope-back-rail'));
+    await waitFor(() => expect(screen.queryByTestId('microscope-overlay')).toBeNull());
+
+    fireEvent.click(screen.getByTestId('revision-rev-B'));
+    fireEvent.click(await screen.findByTestId('revision-open-microscope'));
+    expect(await screen.findByTestId('microscope-p5-revision')).toHaveTextContent('rev-B');
+    expect(screen.getByTestId('microscope-p5-revision')).toHaveTextContent('上限 3');
+    expect(screen.getByTestId('microscope-p5-revision')).toHaveTextContent('修改');
+  });
+
+  it('P5 交接正文绑定所点 A→B 边与接收者，不读取当前无关节点 C 的 inbound', async () => {
+    (
+      globalThis as unknown as { __wbMedia: { set: (q: string, v: boolean) => void } }
+    ).__wbMedia.set('(min-width:760px)', true);
+    const occurrence = {
+      receiverKind: 'AGENT',
+      receiverId: 'attempt-b',
+      receiverAttemptNo: 1,
+      sourceKind: 'AGENT',
+      sourceRunId: 'run-1',
+      acceptedAt: '2026-01-01T00:00:00Z'
+    };
+    vi.mocked(runsApi.handoffEdges).mockResolvedValue({
+      occurrences: [occurrence],
+      latest: occurrence
+    } as never);
+    vi.mocked(runsApi.handoffEdgeDetail).mockResolvedValue({
+      occurrence,
+      upstream: { values: {}, notes: ['A→B 真实交接正文证据'] },
+      platform: { values: {}, notes: [] },
+      receiver: { values: {}, notes: [] },
+      notes: ['A→B 交接备注']
+    } as never);
+    useRunExecution.mockReturnValue(
+      executionState({
+        view: {
+          ...view,
+          nodes: [...view.nodes, { id: 'other', label: '无关节点C', status: 'PENDING' }]
+        }
+      })
+    );
+    useNodeDetail.mockReturnValue({
+      data: {
+        attempts: [],
+        dependencies: [],
+        inboundHandoffs: [{ sourceResult: '节点C无关证据' }],
+        outboundHandoffs: [],
+        checks: [],
+        nodeEvents: []
+      },
+      isLoading: false,
+      error: null
+    });
+    renderPage('/runs/r1');
+    fireEvent.click(await screen.findByTestId('node-other'));
+    expect(screen.getByTestId('inspector-node')).toHaveTextContent('other');
+
+    fireEvent.click(screen.getByTestId('open-handoff'));
+    fireEvent.click(screen.getByTestId('handoff-open-micro'));
+    const panel = await screen.findByTestId('microscope-handoff-edge');
+    await waitFor(() => expect(panel).toHaveTextContent('A→B 真实交接正文证据'));
+    expect(panel).toHaveTextContent('修改');
+    expect(panel).toHaveTextContent('审查');
+    expect(panel).toHaveTextContent('A→B 交接备注');
+    expect(panel).not.toHaveTextContent('节点C无关证据');
+    expect(screen.getByTestId('microscope-overlay')).toHaveAttribute(
+      'data-source-id',
+      'write->review'
+    );
+  });
+
+  it('P6 提供指向真实 REDACTED 报告的离线脱敏导出入口', async () => {
+    (
+      globalThis as unknown as { __wbMedia: { set: (q: string, v: boolean) => void } }
+    ).__wbMedia.set('(min-width:760px)', true);
+    renderPage('/runs/r1');
+    fireEvent.click(await screen.findByTestId('run-open-microscope'));
+    expect(await screen.findByTestId('microscope-p6-report')).toHaveAttribute(
+      'href',
+      '/api/runs/r1/report?view=REDACTED'
+    );
+  });
+
+  it('真实对象往返：SSE 刷新不覆写冻结快照，Esc 返回恢复选中、视口与触发元素焦点', async () => {
+    (
+      globalThis as unknown as { __wbMedia: { set: (q: string, v: boolean) => void } }
+    ).__wbMedia.set('(min-width:760px)', true);
+    const { rerenderSame } = renderPage('/runs/r1');
+    const nodeTrigger = await screen.findByTestId('node-trigger');
+    nodeTrigger.focus();
+    fireEvent.click(nodeTrigger);
+    fireEvent.click(screen.getByTestId('pan-zoom-callback'));
+    const microTrigger = await screen.findByTestId('inspector-open-microscope');
+    microTrigger.focus();
+    fireEvent.click(microTrigger);
+    expect(await screen.findByTestId('microscope-overlay')).toHaveAttribute(
+      'data-selected-node',
+      'write'
+    );
+
+    // 打开期间 SSE 刷新带来全新 view 对象：冻结快照仍必须停留在打开时的节点。
+    useRunExecution.mockReturnValue(
+      executionState({
+        view: { ...view, nodes: [...view.nodes], generatedAt: '2026-01-01T00:00:09Z' }
+      })
+    );
+    rerenderSame();
+    expect(screen.getByTestId('microscope-overlay')).toHaveAttribute('data-selected-node', 'write');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('microscope-overlay')).toBeNull());
+    expect(screen.getByTestId('inspector-node')).toHaveTextContent('write');
+    expect(screen.getByTestId('run-flow-graph').getAttribute('data-restore')).toContain(
+      '"zoom":1.5'
+    );
+    await waitFor(() => expect(microTrigger).toHaveFocus());
+  });
+
+  it('点击左缘轨返回同样还原选中对象并把焦点还给真实触发元素', async () => {
+    (
+      globalThis as unknown as { __wbMedia: { set: (q: string, v: boolean) => void } }
+    ).__wbMedia.set('(min-width:760px)', true);
+    renderPage('/runs/r1');
+    fireEvent.click(await screen.findByTestId('node-trigger'));
+    const trigger = screen.getByTestId('run-open-microscope');
+    trigger.focus();
+    fireEvent.click(trigger);
+    await screen.findByTestId('microscope-overlay');
+    fireEvent.click(screen.getByTestId('microscope-back-rail'));
+    await waitFor(() => expect(screen.queryByTestId('microscope-overlay')).toBeNull());
+    expect(screen.getByTestId('inspector-node')).toHaveTextContent('write');
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
   it('<1024px 保持 Drawer 抽屉，从检查器内关闭按钮关闭后把焦点还给触发元素', async () => {
@@ -638,6 +1015,8 @@ describe('RunDetailPage 深链后退状态机', () => {
     useRunDelivery.mockReturnValue({ data: null, isLoading: false });
     forks.mockResolvedValue({ forks: [] });
     rounds.mockResolvedValue([]);
+    vi.mocked(runsApi.handoffEdges).mockResolvedValue({ occurrences: [], latest: null });
+    vi.mocked(runsApi.handoffEdgeDetail).mockResolvedValue(null as never);
   });
 
   afterEach(() => {

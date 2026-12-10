@@ -79,6 +79,40 @@ class GlassboxTraceStoreTruncationTest {
   }
 
   @Test
+  void nestedEvidenceStringsAreMaskedRecursively() {
+    String runId = UUID.randomUUID().toString();
+    String callId = UUID.randomUUID().toString();
+    String secret = "sk-" + "a".repeat(24);
+    var evidence = new java.util.LinkedHashMap<String, Object>();
+    evidence.put("targetPaths", List.of(secret, "demo/a.txt"));
+    evidence.put("nested", java.util.Map.of("token", "Bearer " + "b".repeat(16)));
+    traces.recordToolTrace(
+        runId,
+        callId,
+        new GlassboxModels.ToolCallTrace(
+            "{}",
+            List.of(
+                new GlassboxModels.GatewayCheck(
+                    "CAS_VERSION_GUARD", "CAS 版本守卫", "DENY", "冲突", null, evidence)),
+            "{}",
+            false));
+
+    var stored = traces.toolTracesByRun(runId).get(callId);
+    var cas =
+        stored.gatewayChecks().stream()
+            .filter(check -> "CAS_VERSION_GUARD".equals(check.gate()))
+            .findFirst()
+            .orElseThrow();
+    @SuppressWarnings("unchecked")
+    var paths = (List<Object>) cas.evidence().get("targetPaths");
+    assertEquals("demo/a.txt", paths.get(1), "非敏感字符串原样保留");
+    assertFalse(String.valueOf(paths.get(0)).contains("sk-aaaa"), "嵌套列表字符串必须脱敏");
+    @SuppressWarnings("unchecked")
+    var nested = (java.util.Map<String, Object>) cas.evidence().get("nested");
+    assertFalse(String.valueOf(nested.get("token")).contains("bbbbbbbb"), "嵌套 Map 字符串必须脱敏");
+  }
+
+  @Test
   void ordinaryPayloadRoundTripsUnchanged() {
     String runId = UUID.randomUUID().toString();
     String callId = UUID.randomUUID().toString();

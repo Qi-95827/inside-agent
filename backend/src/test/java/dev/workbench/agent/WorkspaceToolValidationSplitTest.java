@@ -78,37 +78,38 @@ class WorkspaceToolValidationSplitTest {
   }
 
   @Test
-  void realToolkitChainAttributesBlankPathAndInvalidShaToSchemaNotWhitelist() {
+  void realToolkitChainAttributesBlankPathToPathWhitelistAndInvalidShaToSchema() {
     var readRuntime = new RecordingRuntime();
     invokeRealToolkit(readRuntime, "read_authorized_file", Map.of("path", "   "));
-    assertEquals("DENY", gateStatus(readRuntime, "ARGUMENT_SCHEMA"), "空白路径应判为 Schema 失败");
-    assertEquals("SKIP", gateStatus(readRuntime, "PATH_WHITELIST"), "空白路径不应误报路径越界");
+    // M2 门序：02 路径沙箱先于 03 参数 Schema；空白路径由路径门先拒绝。
+    assertEquals("DENY", gateStatus(readRuntime, "PATH_WHITELIST"), "空白路径应判为路径失败");
+    assertEquals("SKIP", gateStatus(readRuntime, "ARGUMENT_SCHEMA"), "路径拒绝后 Schema 记为短路跳过");
 
     var writeRuntime = new RecordingRuntime();
     invokeRealToolkit(
         writeRuntime,
         "write_authorized_file",
         Map.of("path", "src/app.js", "expectedSha256", "not-a-sha", "content", "text"));
+    assertEquals("PASS", gateStatus(writeRuntime, "PATH_WHITELIST"), "合法路径先通过路径门");
     assertEquals("DENY", gateStatus(writeRuntime, "ARGUMENT_SCHEMA"), "非法 SHA 应判为 Schema 失败");
-    assertEquals("SKIP", gateStatus(writeRuntime, "PATH_WHITELIST"), "参数校验失败不应进入路径白名单");
   }
 
   @Test
-  void realGatewayAdapterAttributesNonStringAndMissingPathToSchemaNotWhitelist() {
+  void realGatewayAdapterAttributesNonStringAndMissingPathToPathWhitelist() {
     for (var badInput : List.<Map<String, Object>>of(Map.of("path", 123), Map.of())) {
       var runtime = new RecordingRuntime();
       invokeRealToolDirect(runtime, "read_authorized_file", badInput);
-      assertEquals("DENY", gateStatus(runtime, "ARGUMENT_SCHEMA"), "输入 " + badInput + " 应判为 Schema 失败");
-      assertEquals("SKIP", gateStatus(runtime, "PATH_WHITELIST"), "输入 " + badInput + " 不应误报路径越界");
+      assertEquals("DENY", gateStatus(runtime, "PATH_WHITELIST"), "输入 " + badInput + " 应判为路径失败");
+      assertEquals("SKIP", gateStatus(runtime, "ARGUMENT_SCHEMA"), "路径拒绝后 Schema 记为短路跳过");
     }
   }
 
   @Test
-  void realGatewayChainPassesSchemaAndBlamesPathWhitelistForOutOfScopePath() {
+  void realGatewayChainBlamesPathWhitelistForOutOfScopePath() {
     var runtime = new RecordingRuntime();
     invokeRealToolkit(runtime, "read_authorized_file", Map.of("path", "../etc/passwd"));
-    assertEquals("PASS", gateStatus(runtime, "ARGUMENT_SCHEMA"));
     assertEquals("DENY", gateStatus(runtime, "PATH_WHITELIST"));
+    assertEquals("SKIP", gateStatus(runtime, "ARGUMENT_SCHEMA"));
   }
 
   private io.agentscope.core.tool.Toolkit assembleRealToolkit(

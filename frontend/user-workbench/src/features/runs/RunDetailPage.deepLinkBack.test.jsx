@@ -11,7 +11,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import RunDetailPage from './RunDetailPage';
@@ -54,9 +54,6 @@ vi.mock('../workflows/RunFlowGraph', () => ({
       </button>
     </div>
   )
-}));
-vi.mock('../checkpoints/CheckpointTimeTravelPanel', () => ({
-  default: () => <div data-testid="real-checkpoint-view">checkpoints</div>
 }));
 
 const BASE_MS = 1764147600000;
@@ -203,8 +200,9 @@ describe('RunDetailPage + 真实 NodeInspector + 真实 ExecutionTimelinePanel �
   beforeEach(() => {
     setModuleLocale('zh-CN');
     window.localStorage.clear();
-    // 桌面宽屏：让 SplitPane 右侧内联挂载真实 NodeInspector，确保检查器在后退时不会因窄屏抽屉卸载。
+    // 桌面宽屏：≥760px 唯一节点检视面是画布右侧浮空片，真实 NodeInspector 保持挂载、不叠加右栏或抽屉。
     globalThis.__wbMedia.set('(min-width:1024px)', true);
+    globalThis.__wbMedia.set('(min-width:760px)', true);
 
     runsApiMock.get.mockImplementation(async runId => ({
       run: { ID: runId, STATUS: 'COMPLETED', RESULT: 'ok' },
@@ -354,5 +352,96 @@ describe('RunDetailPage + 真实 NodeInspector + 真实 ExecutionTimelinePanel �
     fireEvent.click(await screen.findByRole('button', { name: '时间轨' }));
     await screen.findByTestId('execution-timeline');
     expect(screen.queryByTestId('timeline-selected')).toBeNull();
+  });
+
+  it('P6 从第二个检查点进入时真实定位该检查点，不再永远停在 items[0]', async () => {
+    runsApiMock.checkpoints.mockResolvedValue({
+      checkpoints: [
+        {
+          id: 'cp1',
+          stage: 'STAGE_A',
+          createdAt: '2026-12-06T05:00:00Z',
+          rounds: 1,
+          tools: 0,
+          elapsedMs: 1000,
+          frozen: {
+            completedNodes: 1,
+            totalNodes: 2,
+            handoffs: 0,
+            modelCalls: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            completedNodeKeys: ['analyze']
+          }
+        },
+        {
+          id: 'cp2',
+          stage: 'STAGE_B',
+          createdAt: '2026-12-06T05:01:00Z',
+          rounds: 2,
+          tools: 1,
+          elapsedMs: 2000,
+          frozen: {
+            completedNodes: 2,
+            totalNodes: 2,
+            handoffs: 1,
+            modelCalls: 1,
+            inputTokens: 12,
+            outputTokens: 6,
+            completedNodeKeys: ['analyze', 'review']
+          }
+        }
+      ]
+    });
+    renderRealRunPage('/runs/r1');
+    await screen.findByTestId('stub-flow');
+    fireEvent.click(screen.getByRole('button', { name: '工程调试' }));
+    fireEvent.click(screen.getByRole('button', { name: '时间轨' }));
+    await screen.findByTestId('execution-timeline');
+
+    fireEvent.click(await screen.findByTestId('checkpoint-open-microscope-cp2'));
+    const overlay = await screen.findByTestId('microscope-overlay');
+    const p6 = within(overlay).getByTestId('microscope-panel-P6');
+    await waitFor(() => {
+      const focused = p6.querySelector('[data-focused-checkpoint-id="cp2"]');
+      expect(focused).not.toBeNull();
+      expect(focused).toHaveAttribute('aria-current', 'true');
+    });
+    expect(p6.querySelector('[data-focused-checkpoint-id="cp1"]')).toBeNull();
+  });
+
+  it('P6 从非默认 Span 进入时真实选中并展示该 Span 详情', async () => {
+    renderRealRunPage('/runs/r1');
+    await screen.findByTestId('stub-flow');
+    fireEvent.click(screen.getByRole('button', { name: '工程调试' }));
+    fireEvent.click(screen.getByRole('button', { name: '时间轨' }));
+    await screen.findByTestId('execution-timeline');
+
+    fireEvent.click(screen.getByTestId('timeline-span-COMPACTION'));
+    expect(screen.getByTestId('timeline-selected')).toHaveTextContent('r1:compaction:c1');
+    fireEvent.click(screen.getByTestId('timeline-open-microscope'));
+
+    const overlay = await screen.findByTestId('microscope-overlay');
+    const p6 = within(overlay).getByTestId('microscope-panel-P6');
+    await waitFor(() =>
+      expect(within(p6).getByTestId('timeline-selected')).toHaveTextContent('r1:compaction:c1')
+    );
+    expect(within(p6).getByTestId('timeline-span-COMPACTION')).toHaveAttribute(
+      'data-focused-span-id',
+      'r1:compaction:c1'
+    );
+  });
+
+  it('P6 无目标时时间轨与检查点对象入口均禁用', async () => {
+    runsApiMock.checkpoints.mockResolvedValue({ checkpoints: [] });
+    renderRealRunPage('/runs/r1');
+    await screen.findByTestId('stub-flow');
+    fireEvent.click(screen.getByTestId('run-open-microscope'));
+    const overlay = await screen.findByTestId('microscope-overlay');
+    const p6 = within(overlay).getByTestId('microscope-panel-P6');
+    expect(
+      await within(p6).findByTestId('timeline-open-microscope', {}, { timeout: 5000 })
+    ).toBeDisabled();
+    expect(await within(p6).findByTestId('checkpoint-open-microscope')).toBeDisabled();
   });
 });

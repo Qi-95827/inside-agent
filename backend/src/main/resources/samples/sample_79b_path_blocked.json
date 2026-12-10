@@ -5,12 +5,12 @@
   "kind" : "PATH_WHITELIST_BLOCKED",
   "summary" : "录制自现行 ToolGateway 的真实拒止轨迹：模型试图写入未授权的 .env.secret，PATH_WHITELIST 直接 DENY，动作从未开始、零落盘。",
   "provenance" : {
-    "recordedAt" : "2026-12-09T05:34:59.972528800Z",
+    "recordedAt" : "2026-12-10T07:20:06.575294400Z",
     "engineVersion" : "dev-local",
-    "appGitSha" : "9dcc95927930e5e49ead9a161788bff4c46aabae",
+    "appGitSha" : "246d4cbcb5acdc55462f8ede66ef3d5b9d670a0f",
     "captureMode" : "REAL_ENGINE_CAPTURE",
     "captureDriver" : "LOCAL_OFFLINE_ENGINE",
-    "sourceRunId" : "run_2e0976b8961d",
+    "sourceRunId" : "run_3582515342e7",
     "exporter" : "dev.workbench.sample.RecordedSampleCaptureTool#capture",
     "recordingProcedure" : "dev.workbench.sample.RecordedSampleCaptureTool#capture(sample_79b_path_blocked)",
     "sanitized" : true,
@@ -42,12 +42,12 @@
     "subagentLedgerEntries" : null,
     "kvCacheBilling" : "NOT_ENABLED",
     "runtimeRagAuthorization" : "NOT_ENABLED",
-    "writeByteLimitGate" : "NOT_RECORDED",
-    "casVersionGuardGate" : "NOT_RECORDED",
-    "atomicWriteCommitGate" : "NOT_RECORDED",
-    "postWriteVerifyGate" : "NOT_RECORDED"
+    "writeByteLimitGate" : "RECORDED",
+    "casVersionGuardGate" : "RECORDED",
+    "atomicWriteCommitGate" : "RECORDED",
+    "postWriteVerifyGate" : "RECORDED"
   },
-  "captureNotes" : [ "现行门序中 ARGUMENT_SCHEMA 先于 PATH_WHITELIST 执行；标本按真实顺序记录。", "拒止发生在动作开始之前：actionStarted=false，工作区零落盘。", "M4 的声明式安全 Hook 尚未上线，标本不伪造 H1 决策。" ],
+  "captureNotes" : [ "现行 M2 门序：PATH_WHITELIST 先于 DECLARATIVE_SECURITY_HOOK、ARGUMENT_SCHEMA 执行；标本按真实顺序记录。", "拒止发生在动作开始之前：actionStarted=false，工作区零落盘。", "M4 的声明式安全 Hook 尚未上线，标本不伪造 H1 决策。" ],
   "run" : {
     "runId" : "sample_79b_path_blocked",
     "taskId" : "task_sample_79b_path_blocked",
@@ -59,9 +59,9 @@
     "modelConnectionId" : null,
     "historyArchive" : true,
     "readOnlySample" : true,
-    "createdAt" : "2026-12-09T05:34:59.889224Z",
-    "finishedAt" : "2026-12-09T05:34:59.972528800Z",
-    "durationMs" : 61,
+    "createdAt" : "2026-12-10T07:20:06.501277Z",
+    "finishedAt" : "2026-12-10T07:20:06.575294400Z",
+    "durationMs" : 53,
     "workspace" : {
       "workspaceId" : "ws_sample_demo",
       "branchName" : "captured/replay",
@@ -70,7 +70,7 @@
     }
   },
   "plan" : {
-    "planVersionId" : "plan_9f74671b78",
+    "planVersionId" : "plan_6f22fe3655",
     "strategy" : "SEQUENTIAL",
     "maxParallelNodes" : 3,
     "nodes" : [ {
@@ -85,8 +85,8 @@
       "modelMode" : "MOCK",
       "status" : "FAILED",
       "attempts" : 2,
-      "startedAt" : "2026-12-09T05:34:59.924180400Z",
-      "finishedAt" : "2026-12-09T05:34:59.970530Z"
+      "startedAt" : "2026-12-10T07:20:06.533280600Z",
+      "finishedAt" : "2026-12-10T07:20:06.574294900Z"
     }, {
       "nodeId" : "n2",
       "key" : "review",
@@ -100,11 +100,11 @@
       "status" : "SKIPPED",
       "attempts" : 1,
       "startedAt" : null,
-      "finishedAt" : "2026-12-09T05:34:59.974032500Z"
+      "finishedAt" : "2026-12-10T07:20:06.576290300Z"
     } ]
   },
   "gatewayChecks" : [ {
-    "callId" : "call_04e97e41f9",
+    "callId" : "call_d2e4acfcd0",
     "nodeId" : "n1",
     "nodeKey" : "apply",
     "toolName" : "write_authorized_file",
@@ -115,29 +115,92 @@
     "actionStarted" : false,
     "targetPaths" : [ ".env.secret" ],
     "checks" : [ {
-      "gate" : "OWNERSHIP_AND_SCOPE",
-      "status" : "PASS",
-      "detail" : "运行实例已通过服务端归属与工作区范围校验"
-    }, {
-      "gate" : "TOOL_REGISTRY_GRANT",
-      "status" : "PASS",
-      "detail" : "WORKSPACE_WRITE v2 命中本节点授权工具集（WRITE）"
-    }, {
       "gate" : "BUDGET_AND_LOOP",
       "status" : "PASS",
       "detail" : "总工具限额、单工具限额与重复指纹均在阈值内"
     }, {
-      "gate" : "ARGUMENT_SCHEMA",
+      "gate" : "CANCEL_STATE",
       "status" : "PASS",
-      "detail" : "入参格式与约束校验通过"
+      "detail" : "运行未取消且未挂起"
+    }, {
+      "gate" : "OWNERSHIP_AND_SCOPE",
+      "status" : "PASS",
+      "detail" : "运行实例已通过服务端归属与工作区范围校验",
+      "evidence" : {
+        "toolVersion" : 2,
+        "effect" : "WRITE",
+        "grantedByNode" : "WORKSPACE_WRITE"
+      }
+    }, {
+      "gate" : "TOOL_REGISTRY_GRANT",
+      "status" : "PASS",
+      "detail" : "WORKSPACE_WRITE v2 命中本节点授权工具集（WRITE）",
+      "evidence" : {
+        "toolVersion" : 2,
+        "effect" : "WRITE",
+        "grantedByNode" : "WORKSPACE_WRITE"
+      }
     }, {
       "gate" : "PATH_WHITELIST",
       "status" : "DENY",
-      "detail" : "文件不在授权范围内。"
+      "detail" : "文件不在授权范围内。",
+      "durationMs" : 0,
+      "evidence" : {
+        "targetPaths" : [ ".env.secret" ]
+      }
     }, {
-      "gate" : "CANCEL_STATE",
+      "gate" : "DECLARATIVE_SECURITY_HOOK",
       "status" : "SKIP",
-      "detail" : "前置校验未通过"
+      "detail" : "上游安全门拒绝，本门未执行",
+      "evidence" : {
+        "skipReason" : "UPSTREAM_DENIED"
+      }
+    }, {
+      "gate" : "ARGUMENT_SCHEMA",
+      "status" : "SKIP",
+      "detail" : "上游安全门拒绝，本门未执行",
+      "evidence" : {
+        "skipReason" : "UPSTREAM_DENIED"
+      }
+    }, {
+      "gate" : "WRITE_BYTE_LIMIT",
+      "status" : "SKIP",
+      "detail" : "上游安全门拒绝，本门未执行",
+      "evidence" : {
+        "skipReason" : "UPSTREAM_DENIED"
+      }
+    }, {
+      "gate" : "CAS_VERSION_GUARD",
+      "status" : "SKIP",
+      "detail" : "上游安全门拒绝，本门未执行",
+      "evidence" : {
+        "skipReason" : "UPSTREAM_DENIED"
+      }
+    }, {
+      "gate" : "RISK_ASSESSMENT",
+      "status" : "SKIP",
+      "detail" : "上游安全门拒绝，本门未执行",
+      "evidence" : {
+        "skipReason" : "UPSTREAM_DENIED"
+      }
+    }, {
+      "gate" : "DYNAMIC_APPROVAL",
+      "status" : "SKIP",
+      "detail" : "上游安全门拒绝，本门未执行",
+      "evidence" : {
+        "skipReason" : "UPSTREAM_DENIED"
+      }
+    }, {
+      "gate" : "ATOMIC_WRITE_COMMIT",
+      "status" : "SKIP",
+      "detail" : "上游安全门拒绝，本门未执行",
+      "evidence" : {
+        "skipReason" : "UPSTREAM_DENIED"
+      }
+    }, {
+      "gate" : "POST_WRITE_VERIFY",
+      "status" : "NOT_EXECUTED",
+      "detail" : "前置路径校验拒绝，动作未开始"
     } ]
   } ],
   "context" : {
@@ -146,9 +209,9 @@
       "l0RawTokens" : null,
       "tokensAfterL1" : null,
       "tokensAfterL2" : null,
-      "l1Strategy" : "not exposed as structured fields by the current kernel",
-      "l2Strategy" : "not exposed as structured fields by the current kernel",
-      "note" : "现行内核尚未把上下文压缩后的 Token 数作为结构化字段透出；标本保持 null，不以推测值填充。"
+      "l1Strategy" : "not captured by this sample",
+      "l2Strategy" : "not captured by this sample",
+      "note" : "本次标本未采集该值；标本保持 null，不以推测值填充。"
     },
     "artifacts" : [ ]
   },
@@ -186,7 +249,7 @@
     "label" : "Gate 5.5 动态审批",
     "granted" : 0,
     "denied" : 0,
-    "skipped" : 0,
+    "skipped" : 1,
     "detail" : "DYNAMIC_APPROVAL 实际判定"
   } ],
   "handoffs" : [ ],
@@ -209,54 +272,54 @@
     "label" : "用户确认候选计划并创建运行。"
   }, {
     "seq" : 3,
-    "atMs" : 9,
+    "atMs" : 7,
     "kind" : "RUN_STARTED",
     "label" : "已保存的工作流开始执行。"
   }, {
     "seq" : 4,
-    "atMs" : 31,
+    "atMs" : 27,
     "kind" : "AGENT_STARTED",
     "nodeId" : "apply",
-    "label" : "写入连接串已启动 Agent，实例：f3583d19-6bbf-43b5-90aa-632a529e215a"
+    "label" : "写入连接串已启动 Agent，实例：74be5f34-bc30-496b-8b0c-6d7c2f1aab7a"
   }, {
     "seq" : 5,
-    "atMs" : 44,
+    "atMs" : 39,
     "kind" : "MODEL_STARTED",
     "nodeId" : "apply",
     "label" : "AgentScope 开始模型调用：recorded-capture-model"
   }, {
     "seq" : 6,
-    "atMs" : 50,
+    "atMs" : 43,
     "kind" : "MODEL_FINISHED",
     "nodeId" : "apply",
     "label" : "AgentScope 模型已返回。"
   }, {
     "seq" : 7,
-    "atMs" : 54,
+    "atMs" : 46,
     "kind" : "TOOL_STARTED",
     "nodeId" : "apply",
     "label" : "修改用户授权的工作区文件。"
   }, {
     "seq" : 8,
-    "atMs" : 55,
+    "atMs" : 48,
     "kind" : "TOOL_REJECTED",
     "nodeId" : "apply",
     "label" : "工具路径不在任务授权范围内，未执行动作；请改用已授权文件。"
   }, {
     "seq" : 9,
-    "atMs" : 59,
+    "atMs" : 51,
     "kind" : "MODEL_STARTED",
     "nodeId" : "apply",
     "label" : "AgentScope 开始模型调用：recorded-capture-model"
   }, {
     "seq" : 10,
-    "atMs" : 63,
+    "atMs" : 55,
     "kind" : "MODEL_FINISHED",
     "nodeId" : "apply",
     "label" : "AgentScope 模型已返回。"
   }, {
     "seq" : 11,
-    "atMs" : 77,
+    "atMs" : 66,
     "kind" : "BLOCKED",
     "label" : "写入连接串 缺少必需产出：README.md、config/example.env；已保存的变更和证据保留，等待人工核对。"
   } ]

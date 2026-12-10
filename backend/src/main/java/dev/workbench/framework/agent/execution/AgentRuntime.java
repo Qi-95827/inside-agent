@@ -90,8 +90,33 @@ public interface AgentRuntime {
     return approvalDecision(toolName, version, argsJson, risk);
   }
 
+  /**
+   * 携带改参同步预检器的审批入口。
+   *
+   * <p>运行控制器在审批单落库后以审批单 ID 登记 {@code editedValidate}，供审批接口在受理前同步复用；
+   * 默认实现忽略预检器并退化为旧入口，保证历史桩与旧调用路径无需同步改造。
+   */
+  default ToolApprovalDecision approvalDecision(
+      String toolName,
+      int version,
+      String argsJson,
+      ToolRiskAssessment risk,
+      String specSha256,
+      java.util.function.Consumer<String> editedValidate) {
+    return approvalDecision(toolName, version, argsJson, risk, specSha256);
+  }
+
   /** 价格版本允许的单次输出上限；没有硬费用预算时为空。 */
   default Integer maxOutputTokens() {
+    return null;
+  }
+
+  /**
+   * 审批改参同步预检的活跃作用域（运行 + 节点）。
+   *
+   * <p>只有真实运行控制器能提供；测试桩返回 null 时审批接口使用持久化兜底预检。
+   */
+  default String approvalScopeKey() {
     return null;
   }
 

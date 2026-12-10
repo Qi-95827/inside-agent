@@ -23,6 +23,7 @@ import { googleTokens } from '../../theme/googleTheme';
 import { indicatorTransition } from '../../components/motionPresets';
 import { useI18n } from '../../i18n/I18nProvider';
 import ArchitectureLensButton from '../architecture/ArchitectureLensButton';
+import BiotechOutlined from '@mui/icons-material/BiotechOutlined';
 import DynamicIslandHeader from '../../layout/DynamicIslandHeader';
 import { RUN_VIEW_MODES } from './runViewMode';
 
@@ -122,6 +123,7 @@ export default function RunHeader({
   shareMenu = null,
   diagnoseVisible = false,
   onDiagnose,
+  onOpenMicroscope,
   stageBar = false
 }) {
   const { t, locale } = useI18n();
@@ -295,6 +297,17 @@ export default function RunHeader({
       )}
 
       <Stack direction="row" spacing={0.9} sx={{ flexShrink: 0, alignItems: 'center' }}>
+        {onOpenMicroscope && (
+          <IconButton
+            size="small"
+            data-testid="run-open-microscope"
+            aria-label={t('microPrimitive.title')}
+            title={t('microPrimitive.title')}
+            onClick={() => onOpenMicroscope()}
+          >
+            <BiotechOutlined fontSize="small" />
+          </IconButton>
+        )}
         <ArchitectureLensButton topic="run-lifecycle" />
         {stageBar && extraTabs.length > 0 && (
           <>

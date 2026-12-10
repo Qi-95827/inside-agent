@@ -60,6 +60,6 @@ public class ToolApprovalController {
   @org.springframework.web.bind.annotation.ResponseStatus(
       org.springframework.http.HttpStatus.BAD_REQUEST)
   Map<String, String> invalid(RuntimeException error) {
-    return Map.of("message", error.getMessage() == null ? "审批请求无效。" : error.getMessage());
+    return dev.workbench.framework.api.ApiErrorBodies.body(error);
   }
 }

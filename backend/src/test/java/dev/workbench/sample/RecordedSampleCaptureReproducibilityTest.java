@@ -186,12 +186,16 @@ class RecordedSampleCaptureReproducibilityTest {
     assertEquals("DENY", pathGate.path("status").asText());
     assertEquals(".env.secret", check.path("targetPaths").get(0).asText());
     assertFalse(pathGate.path("detail").asText().isBlank());
-    boolean cancelSkip = false;
-    for (JsonNode item : check.path("checks"))
-      if ("CANCEL_STATE".equals(item.path("gate").asText())
-          && "SKIP".equals(item.path("status").asText())) cancelSkip = true;
-    assertEquals("SKIP", statusOf(check, "CANCEL_STATE"));
-    assertTrue(cancelSkip, "路径拒止后必须紧跟 CANCEL_STATE SKIP");
+    assertEquals("PASS", statusOf(check, "CANCEL_STATE"), "前置取消检查必须真实执行并保持 PASS");
+    int cancelIndex = -1;
+    int pathIndex = -1;
+    for (int index = 0; index < check.path("checks").size(); index++) {
+      String gate = check.path("checks").get(index).path("gate").asText();
+      if ("CANCEL_STATE".equals(gate)) cancelIndex = index;
+      if ("PATH_WHITELIST".equals(gate)) pathIndex = index;
+    }
+    assertTrue(cancelIndex >= 0 && pathIndex >= 0 && cancelIndex < pathIndex,
+        "CANCEL_STATE 必须先于 PATH_WHITELIST 记录");
     assertTrue(fresh.path("permissionFunnel").size() >= 4);
     assertTrue(
         fresh.path("artifacts").isEmpty(), "越权路径拒止后不得产生任何落盘产物：" + fresh.path("artifacts"));
@@ -246,7 +250,7 @@ class RecordedSampleCaptureReproducibilityTest {
                 "TOOL_GATEWAY_PATH_WHITELIST",
                 "PATH_DENY_WITHOUT_SIDE_EFFECT"),
             List.of(
-                "现行门序中 ARGUMENT_SCHEMA 先于 PATH_WHITELIST 执行；标本按真实顺序记录。",
+                "现行 M2 门序：PATH_WHITELIST 先于 DECLARATIVE_SECURITY_HOOK、ARGUMENT_SCHEMA 执行；标本按真实顺序记录。",
                 "拒止发生在动作开始之前：actionStarted=false，工作区零落盘。",
                 "M4 的声明式安全 Hook 尚未上线，标本不伪造 H1 决策。")));
   }
