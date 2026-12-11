@@ -123,7 +123,7 @@ InsideAgent 已全面升级为 **瓷白浅 × 深空暗 双主题液态玻璃界
 - **账单 A（厂商缓存回报）**：仅采信服务商显式返回的缓存命中/未命中/写入量；未上报时诚实显示 `UNREPORTED` / `null`，绝不用 SDK 默认 `0` 或本地估算冒充。
 - **账单 B（本地 4 块前缀诊断）**：按系统提示、冻结记忆快照、工具列表、对话上下文 4 块计算确定性前缀 SHA-256、命中率与精确断层块索引。
 
-![模型 I/O 完整 Prompt 与工具调用透视](docs/images/readme/04-glassbox-llm.png)
+![模型调用与 KV Cache 诚实双账单透视](docs/images/readme/04-glassbox-llm.png)
 
 ### 5. 8 道 `ToolGateway` 安检门、声明式 `H1` Hook、Gate 5.5 与 JIT 渐进翻书
 所有内置工具、私有文件/HTTP 工具与 MCP 工具统一穿过有序安检流水线：
@@ -137,7 +137,7 @@ InsideAgent 已全面升级为 **瓷白浅 × 深空暗 双主题液态玻璃界
 ### 6. 单 Agent 6 环内核解剖闭环与实时架构 X 光
 进入 **架构图谱（`/architecture`）**，按 `01 入场装配 → 02 记忆与检索 → 03 上下文减负 → 04 发送大模型 → 05 行动拦截 → 06 交付与演进` 逐环跳转最新真实运行或 `sample_84f_bubble_sort` 标本的对应证据，或切到 **实时 X 光** 点亮后端真实模块调用次数与耗时。
 
-![动态实时架构 X 光图](docs/images/readme/09-architecture-xray.png)
+![单 Agent 六环节内核解剖](docs/images/readme/09-architecture-xray.png)
 
 ---
 

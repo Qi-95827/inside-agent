@@ -121,7 +121,7 @@ Inspect role-colored `SYSTEM / USER / ASSISTANT / TOOL` payloads, streaming reas
 - **Bill A (Vendor Cache Billing)**: Only displays explicit provider-reported cache hits/misses/writes; unreported providers stay honestly `UNREPORTED` / `null` (never fabricated from SDK defaults or local estimates).
 - **Bill B (Local Prefix Diagnostics)**: Deterministic 4-block prefix SHA-256 (system, frozen memory snapshot, tools, conversation) with hit ratio and exact break-block index.
 
-![Raw LLM Prompt & Tool Call Inspector](docs/images/readme/en-04-glassbox-llm.png)
+![Honest Dual-Bill KV Cache & Model Call Inspector](docs/images/readme/en-04-glassbox-llm.png)
 
 ### 5. 8-Gate `ToolGateway`, Declarative `H1` Hooks, Gate 5.5 & JIT Skills
 Every built-in, private, and MCP tool passes through the ordered security pipeline:
@@ -135,7 +135,7 @@ Every built-in, private, and MCP tool passes through the ordered security pipeli
 ### 6. Single-Agent 6-Stage Kernel Anatomy & Live Architecture X-Ray
 Switch to **Architecture (`/architecture`)** to step through the **6-Stage Kernel Anatomy** (`01 Admission → 02 Memory & RAG → 03 Context Relief → 04 Model & Cache → 05 Action Interception → 06 Delivery & Evolution`) bound to your latest run or `sample_84f_bubble_sort`, or trace real backend call counts and latency in **Live X-Ray**.
 
-![Live Architecture X-Ray](docs/images/readme/en-09-architecture-xray.png)
+![Single-Agent 6-Stage Kernel Anatomy](docs/images/readme/en-09-architecture-xray.png)
 
 ---
 
