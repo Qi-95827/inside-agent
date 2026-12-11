@@ -33,6 +33,9 @@ import ExternalTraceSection from './ExternalTraceSection';
 import ToolGatewayPanel from './glassbox/ToolGatewayPanel';
 import ContextMicroscopePanel from './glassbox/ContextMicroscopePanel';
 import AssemblyBlueprintPanel from './glassbox/AssemblyBlueprintPanel';
+import CacheBillingPanel from './glassbox/CacheBillingPanel';
+import SkillJitLedger from './glassbox/SkillJitLedger';
+import SubagentLedgerPanel from './glassbox/SubagentLedgerPanel';
 import HandoffEnvelopePanel from './glassbox/HandoffEnvelopePanel';
 import ReActSwimlane from './glassbox/ReActSwimlane';
 import HandoffEdgeMicroscopePanel from './HandoffEdgeMicroscopePanel';
@@ -94,9 +97,6 @@ function MicroscopeP3Panel({ models }) {
   const output = models.reduce((sum, call) => sum + (Number(call.outputTokens) || 0), 0);
   return (
     <Stack spacing={1.25} data-testid="microscope-p3">
-      <Typography variant="body2" color="text.secondary">
-        {t('microPrimitive.cache')}
-      </Typography>
       <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap', rowGap: 0.5 }}>
         <Chip
           size="small"
@@ -109,6 +109,7 @@ function MicroscopeP3Panel({ models }) {
           })}
         />
       </Stack>
+      <CacheBillingPanel models={models} />
     </Stack>
   );
 }
@@ -126,7 +127,9 @@ function MicroscopeP5Panel({
   nodes,
   attempts,
   inbound,
-  outbound
+  outbound,
+  openedSkillIds = null,
+  subagentLedger = null
 }) {
   const { t, locale } = useI18n();
   const labelOf = id => {
@@ -186,6 +189,8 @@ function MicroscopeP5Panel({
     <Stack spacing={1.5} data-testid="microscope-p5-default">
       <HandoffEnvelopePanel inbound={inbound} outbound={outbound} defaultExpandBody />
       <ReActSwimlane attempts={attempts} />
+      <SkillJitLedger attempts={attempts} openedSkillIds={openedSkillIds} />
+      <SubagentLedgerPanel ledger={subagentLedger} />
       <Typography variant="caption" color="text.secondary" data-testid="microscope-p5-m4">
         {t('microPrimitive.m4Slots')}
       </Typography>
@@ -1486,6 +1491,8 @@ function RunDetailInner() {
               node={node}
               attempts={microscopeAttempts}
               toolFunnel={nodeDetail.data?.toolFunnel ?? null}
+              openedSkillIds={nodeDetail.data?.openedSkillIds ?? null}
+              subagentLedger={nodeDetail.data?.subagentLedger ?? null}
             />
           </Stack>
         }
@@ -1499,6 +1506,8 @@ function RunDetailInner() {
             attempts={microscopeAttempts}
             inbound={microscopeInbound}
             outbound={microscopeOutbound}
+            openedSkillIds={nodeDetail.data?.openedSkillIds ?? null}
+            subagentLedger={nodeDetail.data?.subagentLedger ?? null}
           />
         }
         panelP6={

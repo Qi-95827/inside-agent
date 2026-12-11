@@ -158,6 +158,58 @@ describe('Glassbox inspector panels', () => {
     expect(screen.getByText(/准备搜索代码/)).toBeInTheDocument();
   });
 
+  it('模型调用逐次展示缓存双账单 chips：厂商 A 与本地 B 分开，未上报不伪造', () => {
+    const payload = {
+      requestMessages: [],
+      requestTools: [],
+      responseToolCalls: [],
+      truncated: false
+    };
+    render(
+      <LlmTracePanel
+        models={[
+          {
+            id: 'mc-a',
+            name: 'deepseek-chat',
+            durationMs: 12,
+            inputTokens: 120,
+            outputTokens: 20,
+            cacheBillingSource: 'VENDOR_API_DEEPSEEK',
+            vendorCacheHitTokens: 90,
+            vendorCacheMissTokens: 30,
+            prefixSha256: 'a'.repeat(64),
+            localPrefixHitRatio: 0.5,
+            prefixBreakBlockIndex: 2,
+            payload
+          },
+          {
+            id: 'mc-b',
+            name: 'gateway-chat',
+            durationMs: 8,
+            inputTokens: 40,
+            outputTokens: 10,
+            cacheBillingSource: 'UNREPORTED',
+            prefixSha256: 'b'.repeat(64),
+            localPrefixHitRatio: null,
+            prefixBreakBlockIndex: null,
+            payload
+          }
+        ]}
+      />
+    );
+
+    // 账单 A：实报来源与命中数；账单 B：另一枚独立标签，绝不串到 A 上。
+    expect(screen.getByTestId('llm-vendor-cache-mc-a')).toHaveTextContent(
+      'VENDOR_API_DEEPSEEK · 90'
+    );
+    expect(screen.getByTestId('llm-prefix-cache-mc-a')).toHaveTextContent('前缀命中 50%');
+    // 未上报调用只标未上报；首轮不写 0%。
+    expect(screen.getByTestId('llm-vendor-cache-mc-b')).toHaveTextContent('未上报缓存账单');
+    expect(screen.getByTestId('llm-vendor-cache-mc-b')).not.toHaveTextContent('前缀命中');
+    expect(screen.getByTestId('llm-prefix-cache-mc-b')).toHaveTextContent('首轮');
+    expect(screen.getByTestId('llm-prefix-cache-mc-b')).not.toHaveTextContent('0%');
+  });
+
   it('展示结构化交接信封的结论、产物与校验清单', () => {
     render(
       <HandoffEnvelopePanel

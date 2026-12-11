@@ -7,6 +7,7 @@ import { duration } from '../../../utils/format';
 import { googleTokens } from '../../../theme/googleTheme';
 import { useI18n } from '../../../i18n/I18nProvider';
 import ContextMeterBar from './ContextMeterBar';
+import { CacheBillingChips } from './CacheBillingPanel';
 
 const roleStyle = role => {
   const upper = String(role || '').toUpperCase();
@@ -72,6 +73,7 @@ export default function LlmTracePanel({ models, onOpenMicroscope = null }) {
                   size="small"
                   label={`In ${call.inputTokens ?? '—'} / Out ${call.outputTokens ?? '—'}`}
                 />
+                <CacheBillingChips call={call} />
               </Stack>
             </Stack>
 

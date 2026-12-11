@@ -485,6 +485,8 @@ export default function NodeGlassboxDialog({
               node={node}
               attempts={attempts}
               toolFunnel={detail?.toolFunnel ?? null}
+              openedSkillIds={detail?.openedSkillIds ?? null}
+              subagentLedger={detail?.subagentLedger ?? null}
             />
           )}
         </Box>

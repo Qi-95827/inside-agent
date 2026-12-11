@@ -564,6 +564,13 @@ export interface ModelCallView {
   updatedAt: string | null;
   errorMessage: string | null;
   payload?: unknown;
+  vendorCacheHitTokens?: number | null;
+  vendorCacheMissTokens?: number | null;
+  vendorCacheWriteTokens?: number | null;
+  cacheBillingSource?: string | null;
+  prefixSha256?: string | null;
+  localPrefixHitRatio?: number | null;
+  prefixBreakBlockIndex?: number | null;
 }
 
 /** 单次工具调用的玻璃盒追踪；内部结构未逐个核对，保留 unknown。 */
@@ -700,6 +707,28 @@ export interface NodeDetail {
   result: string | null;
   /** 工具权限漏斗；缺装配证据时为 null（历史运行）。 */
   toolFunnel: ToolFunnelView | null;
+  /** 本节点真实派发过的只读子分队账本行；空数组表示「未派出」，缺失表示「未记录」。 */
+  subagentLedger?: SubagentLedgerView[];
+}
+
+/**
+ * 一条只读子分队派发事实。
+ *
+ * <p>`parentSavedTokensEst` 是本地估算的主窗减负，其余三个是子分队真实用量；两者并列展示，
+ * 任何一边为 null 都表示「未上报」，不得填 0。
+ */
+export interface SubagentLedgerView {
+  id: string;
+  subagentCallId: string;
+  purpose: string;
+  depth: number;
+  toolCalls: number;
+  parentSavedTokensEst: number | null;
+  subagentInputTokens: number | null;
+  subagentOutputTokens: number | null;
+  subagentCostMicros: number | null;
+  status: string;
+  createdAt: string;
 }
 
 // ───────────────────────────── 工具权限漏斗 ─────────────────────────────

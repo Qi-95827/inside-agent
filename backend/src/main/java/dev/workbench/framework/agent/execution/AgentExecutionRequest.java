@@ -30,7 +30,112 @@ public record AgentExecutionRequest(
     String locale,
     List<dev.workbench.framework.agent.assembly.AgentAssemblySnapshot.MemoryMatchView>
         resolvedMemories,
-    boolean runtimeRagEnabled) {
+    boolean runtimeRagEnabled,
+    /**
+     * 本实例的派生深度：主节点为 0，只读子分队为 1。
+     *
+     * <p>深度是服务端事实，不由模型参数决定；{@link #MAX_DELEGATION_DEPTH} 之上的请求在构造期即被拒绝，
+     * 保证「深度=1」是结构约束而不是运行期约定。
+     */
+    int delegationDepth,
+    /**
+     * 调度器已冻结的记忆召回正文；只用于 Prompt 前缀的稳定块，不参与工具授权。
+     *
+     * <p>空值表示本次运行没有召回记忆（或记忆功能关闭）。冻结正文必须与装配快照使用同一批
+     * 记忆证据，执行器不得再按 runId 二次查库。
+     */
+    String memorySection) {
+  /** 允许的最大派生深度：只读子分队自身绝不能再派发。 */
+  public static final int MAX_DELEGATION_DEPTH = 1;
+
+  /** 兼容旧调用：没有冻结记忆正文时按空块处理。 */
+  public AgentExecutionRequest(
+      AgentRole role,
+      String agentId,
+      AgentInput context,
+      String workspaceId,
+      List<String> fileScopes,
+      boolean writeEnabled,
+      Scenario scenario,
+      ModelMode modelMode,
+      CheckpointStage stage,
+      String previous,
+      AgentRuntime runtime,
+      AgentDefinitionRef definitionRef,
+      String expectedDefinitionSha256,
+      List<String> writeFiles,
+      String modelConnectionId,
+      String locale,
+      List<dev.workbench.framework.agent.assembly.AgentAssemblySnapshot.MemoryMatchView>
+          resolvedMemories,
+      boolean runtimeRagEnabled,
+      int delegationDepth) {
+    this(
+        role,
+        agentId,
+        context,
+        workspaceId,
+        fileScopes,
+        writeEnabled,
+        scenario,
+        modelMode,
+        stage,
+        previous,
+        runtime,
+        definitionRef,
+        expectedDefinitionSha256,
+        writeFiles,
+        modelConnectionId,
+        locale,
+        resolvedMemories,
+        runtimeRagEnabled,
+        delegationDepth,
+        null);
+  }
+
+  /** 兼容未携带派生深度的旧调用：一律视为主节点（深度 0）。 */
+  public AgentExecutionRequest(
+      AgentRole role,
+      String agentId,
+      AgentInput context,
+      String workspaceId,
+      List<String> fileScopes,
+      boolean writeEnabled,
+      Scenario scenario,
+      ModelMode modelMode,
+      CheckpointStage stage,
+      String previous,
+      AgentRuntime runtime,
+      AgentDefinitionRef definitionRef,
+      String expectedDefinitionSha256,
+      List<String> writeFiles,
+      String modelConnectionId,
+      String locale,
+      List<dev.workbench.framework.agent.assembly.AgentAssemblySnapshot.MemoryMatchView>
+          resolvedMemories,
+      boolean runtimeRagEnabled) {
+    this(
+        role,
+        agentId,
+        context,
+        workspaceId,
+        fileScopes,
+        writeEnabled,
+        scenario,
+        modelMode,
+        stage,
+        previous,
+        runtime,
+        definitionRef,
+        expectedDefinitionSha256,
+        writeFiles,
+        modelConnectionId,
+        locale,
+        resolvedMemories,
+        runtimeRagEnabled,
+        0);
+  }
+
   /** 兼容未携带运行期 RAG 授权的旧调用：默认关闭。 */
   public AgentExecutionRequest(
       AgentRole role,
@@ -323,7 +428,9 @@ public record AgentExecutionRequest(
         modelMode == ModelMode.USER ? modelConnectionId : null,
         locale,
         resolvedMemories,
-        runtimeRagEnabled);
+        runtimeRagEnabled,
+        delegationDepth,
+        memorySection);
   }
 
   /** 把调度器一次性解析出的记忆证据挂到请求上；执行器不再二次查库。 */
@@ -347,7 +454,9 @@ public record AgentExecutionRequest(
         modelConnectionId,
         locale,
         memories,
-        runtimeRagEnabled);
+        runtimeRagEnabled,
+        delegationDepth,
+        memorySection);
   }
 
   public AgentExecutionRequest withModelConnection(String connectionId) {
@@ -370,7 +479,9 @@ public record AgentExecutionRequest(
         connectionId,
         locale,
         resolvedMemories,
-        runtimeRagEnabled);
+        runtimeRagEnabled,
+        delegationDepth,
+        memorySection);
   }
 
   /** 任务语言随执行请求向下传递；Prompt 与工具描述按此选择语言。 */
@@ -393,7 +504,9 @@ public record AgentExecutionRequest(
         modelConnectionId,
         value,
         resolvedMemories,
-        runtimeRagEnabled);
+        runtimeRagEnabled,
+        delegationDepth,
+        memorySection);
   }
 
   /** M3：把任务级运行期 RAG 授权带到工具装配点。 */
@@ -417,7 +530,70 @@ public record AgentExecutionRequest(
         modelConnectionId,
         locale,
         resolvedMemories,
+        value,
+        delegationDepth,
+        memorySection);
+  }
+
+  /**
+   * 挂上调度器冻结的记忆召回正文。
+   *
+   * <p>只更新前缀稳定块，不改变记忆证据（{@link #resolvedMemories}）；两者必须来自同一次召回。
+   */
+  public AgentExecutionRequest withMemorySection(String value) {
+    String normalized = value == null || value.isBlank() ? null : value;
+    if (java.util.Objects.equals(memorySection, normalized)) return this;
+    return new AgentExecutionRequest(
+        role,
+        agentId,
+        context,
+        workspaceId,
+        fileScopes,
+        writeEnabled,
+        scenario,
+        modelMode,
+        stage,
+        previous,
+        runtime,
+        definitionRef,
+        expectedDefinitionSha256,
+        writeFiles,
+        modelConnectionId,
+        locale,
+        resolvedMemories,
+        runtimeRagEnabled,
+        delegationDepth,
         value);
+  }
+
+  /**
+   * 派生深度只能由服务端在派发子分队时设置，且不得超过 {@link #MAX_DELEGATION_DEPTH}。
+   *
+   * <p>超过上限的请求在构造期即被拒绝，而不是等到运行期再判断——「深度=1」是结构约束。
+   */
+  public AgentExecutionRequest withDelegationDepth(int depth) {
+    if (depth == delegationDepth) return this;
+    return new AgentExecutionRequest(
+        role,
+        agentId,
+        context,
+        workspaceId,
+        fileScopes,
+        writeEnabled,
+        scenario,
+        modelMode,
+        stage,
+        previous,
+        runtime,
+        definitionRef,
+        expectedDefinitionSha256,
+        writeFiles,
+        modelConnectionId,
+        locale,
+        resolvedMemories,
+        runtimeRagEnabled,
+        depth,
+        memorySection);
   }
 
   public AgentExecutionRequest {
@@ -453,5 +629,9 @@ public record AgentExecutionRequest(
                 ? "en-US"
                 : "zh-CN";
     resolvedMemories = resolvedMemories == null ? null : List.copyOf(resolvedMemories);
+    memorySection = memorySection == null || memorySection.isBlank() ? null : memorySection;
+    if (delegationDepth < 0 || delegationDepth > MAX_DELEGATION_DEPTH)
+      throw new IllegalArgumentException(
+          "DEPTH_LIMIT_EXCEEDED：派生深度只能是 0 或 1，实际为 " + delegationDepth + "。");
   }
 }

@@ -298,7 +298,72 @@ public class ExecutionViewService {
       List<CheckReceiptView> checkReceipts,
       List<NodeEventView> nodeEvents,
       String result,
-      ToolFunnelView toolFunnel) {}
+      ToolFunnelView toolFunnel,
+      List<String> openedSkillIds,
+      /**
+       * 本节点真实派发过的只读子分队账本行，按派发时间正序。
+       *
+       * <p>空列表是「未派出」的诚实空态，绝不补造行；Token/费用为 null 表示供应方未上报。
+       */
+      List<SubagentLedgerView> subagentLedger) {
+    public NodeDetail {
+      subagentLedger = subagentLedger == null ? List.of() : List.copyOf(subagentLedger);
+    }
+
+    /** 兼容未携带子分队账本的旧投影调用。 */
+    public NodeDetail(
+        int schemaVersion,
+        String generatedAt,
+        String runId,
+        NodeView node,
+        List<DependencyView> dependencies,
+        List<AttemptView> attempts,
+        List<CheckView> checks,
+        List<HandoffView> inboundHandoffs,
+        List<HandoffView> outboundHandoffs,
+        List<CheckReceiptView> checkReceipts,
+        List<NodeEventView> nodeEvents,
+        String result,
+        ToolFunnelView toolFunnel,
+        List<String> openedSkillIds) {
+      this(
+          schemaVersion,
+          generatedAt,
+          runId,
+          node,
+          dependencies,
+          attempts,
+          checks,
+          inboundHandoffs,
+          outboundHandoffs,
+          checkReceipts,
+          nodeEvents,
+          result,
+          toolFunnel,
+          openedSkillIds,
+          List.of());
+    }
+  }
+
+  /**
+   * 一条只读子分队派发事实。
+   *
+   * <p>{@code parentSavedTokensEst} 是本地估算的「主窗减负」，{@code subagentInputTokens} /
+   * {@code subagentOutputTokens} / {@code subagentCostMicros} 是子分队真实用量；两者必须并列展示，
+   * 不允许互相填补。
+   */
+  public record SubagentLedgerView(
+      String id,
+      String subagentCallId,
+      String purpose,
+      int depth,
+      int toolCalls,
+      Integer parentSavedTokensEst,
+      Integer subagentInputTokens,
+      Integer subagentOutputTokens,
+      Long subagentCostMicros,
+      String status,
+      String createdAt) {}
 
   /**
    * 节点工具权限漏斗：{@code granted} 是装配时真正授予的工具，{@code filtered} 是被平台裁剪掉的真实工具与原因编码。
@@ -368,7 +433,14 @@ public class ExecutionViewService {
       String createdAt,
       String updatedAt,
       String errorMessage,
-      dev.workbench.framework.trace.GlassboxModels.ModelCallPayload payload) {
+      dev.workbench.framework.trace.GlassboxModels.ModelCallPayload payload,
+      Integer vendorCacheHitTokens,
+      Integer vendorCacheMissTokens,
+      Integer vendorCacheWriteTokens,
+      String cacheBillingSource,
+      String prefixSha256,
+      Double localPrefixHitRatio,
+      Integer prefixBreakBlockIndex) {
     public ModelCallView(
         String id,
         String name,
@@ -379,7 +451,24 @@ public class ExecutionViewService {
         String createdAt,
         String updatedAt,
         String errorMessage) {
-      this(id, name, status, inputTokens, outputTokens, durationMs, createdAt, updatedAt, errorMessage, null);
+      this(
+          id,
+          name,
+          status,
+          inputTokens,
+          outputTokens,
+          durationMs,
+          createdAt,
+          updatedAt,
+          errorMessage,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null);
     }
   }
 

@@ -54,9 +54,9 @@ public interface ToolApprovalRequestRepository
   @org.springframework.data.jpa.repository.Query(
       "update ToolApprovalRequestEntity r set r.status = :next, r.decisionAction = :action,"
           + " r.editedArgsJson = :editedArgs, r.decisionReason = :reason, r.decidedAt = :decidedAt,"
-          + " r.finalArgsSha256 = :finalArgsSha256"
+          + " r.finalArgsSha256 = :finalArgsSha256, r.hookRuleSetSha256 = :hookRuleSetSha256"
           + " where r.id = :id and r.runId = :runId and r.status = :expected")
-  int decideIfPendingWithDigest(
+  int decideIfPendingWithDigestAndHook(
       @org.springframework.data.repository.query.Param("id") String id,
       @org.springframework.data.repository.query.Param("runId") String runId,
       @org.springframework.data.repository.query.Param("expected") ToolApprovalStatus expected,
@@ -65,7 +65,23 @@ public interface ToolApprovalRequestRepository
       @org.springframework.data.repository.query.Param("editedArgs") String editedArgs,
       @org.springframework.data.repository.query.Param("reason") String reason,
       @org.springframework.data.repository.query.Param("decidedAt") String decidedAt,
-      @org.springframework.data.repository.query.Param("finalArgsSha256") String finalArgsSha256);
+      @org.springframework.data.repository.query.Param("finalArgsSha256") String finalArgsSha256,
+      @org.springframework.data.repository.query.Param("hookRuleSetSha256") String hookRuleSetSha256);
+
+  /** 旧调用兼容：M2/M3 路径没有 H1 规则集摘要，落 NULL 并在执行期按缺失处理。 */
+  default int decideIfPendingWithDigest(
+      String id,
+      String runId,
+      ToolApprovalStatus expected,
+      ToolApprovalStatus next,
+      String action,
+      String editedArgs,
+      String reason,
+      String decidedAt,
+      String finalArgsSha256) {
+    return decideIfPendingWithDigestAndHook(
+        id, runId, expected, next, action, editedArgs, reason, decidedAt, finalArgsSha256, null);
+  }
 
   /** 级联作废某运行的遗留待审批单（取消、超时、重启清理）。 */
   @org.springframework.data.jpa.repository.Modifying(

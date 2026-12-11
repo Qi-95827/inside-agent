@@ -3,7 +3,9 @@ import LockOutlined from '@mui/icons-material/LockOutlined';
 import CheckCircleOutlineRounded from '@mui/icons-material/CheckCircleOutlineRounded';
 import { TraceSection, Readout } from '../../../components/WorkbenchDialog';
 import { latestAssemblyAttempt } from './assemblyAttempt';
-import { modelLabel, toolNameLabel } from '../../../constants/labels';
+import { jitEvidence } from './skillJit';
+import SubagentLedgerPanel from './SubagentLedgerPanel';
+import { modelLabel, skillNameLabel, toolNameLabel } from '../../../constants/labels';
 import { googleTokens } from '../../../theme/googleTheme';
 import { useI18n } from '../../../i18n/I18nProvider';
 
@@ -30,7 +32,13 @@ const MCP_REASON_KEY = {
  * <p>漏斗以服务端 {@code toolFunnel} 为唯一真相：已授予与被裁剪的工具都来自真实装配快照与 Agent 定义；
  * 服务端没有给出漏斗时只展示「无装配证据」，绝不再用硬编码工具清单反推裁剪结果。
  */
-export default function AssemblyBlueprintPanel({ node, attempts, toolFunnel = null }) {
+export default function AssemblyBlueprintPanel({
+  node,
+  attempts,
+  toolFunnel = null,
+  openedSkillIds = null,
+  subagentLedger = null
+}) {
   const { t, locale } = useI18n();
   // attempts 按 attemptNo 升序返回；与后端 toolFunnel 口径保持一致，取最新一次带装配快照的尝试。
   const latest = latestAssemblyAttempt(attempts);
@@ -44,6 +52,8 @@ export default function AssemblyBlueprintPanel({ node, attempts, toolFunnel = nu
   const memoryMatches = components?.memoryMatches ?? [];
   // 逐 MCP 工具准入优先取服务端漏斗投影，历史数据回退到装配快照原字段。
   const mcpDecisions = toolFunnel?.mcpDecisions ?? components?.mcpToolDecisions ?? [];
+  // JIT：索引卡与度量来自装配快照，翻阅清单只认服务端 openedSkillIds。
+  const jit = jitEvidence(attempts, openedSkillIds);
 
   const filterReason = reason =>
     FILTER_REASON_KEY[reason] ? t(FILTER_REASON_KEY[reason]) : reason || t('assembly.notAssembled');
@@ -103,6 +113,130 @@ export default function AssemblyBlueprintPanel({ node, attempts, toolFunnel = nu
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75 }}>
             {t('assembly.reason', { reason: node.agentReason })}
           </Typography>
+        )}
+      </Box>
+
+      <Box
+        data-testid="assembly-jit"
+        sx={{
+          p: 1.5,
+          borderRadius: 3,
+          bgcolor: 'var(--wb-surface)',
+          border: `1px solid ${googleTokens.outline}`
+        }}
+      >
+        <Typography variant="subtitle2" sx={{ mb: 0.75 }}>
+          {t('assembly.jitTitle')}
+        </Typography>
+        {!jit.recorded ? (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            data-testid="assembly-jit-unrecorded"
+          >
+            {t('assembly.jitNotRecorded')}
+          </Typography>
+        ) : (
+          <Stack spacing={0.75}>
+            <Stack direction="row" spacing={0.6} sx={{ flexWrap: 'wrap', rowGap: 0.6 }}>
+              <Chip
+                size="small"
+                data-testid="assembly-jit-cards"
+                label={t('assembly.jitCards', { count: jit.cards.length })}
+              />
+              {jit.durationMs != null && (
+                <Chip
+                  size="small"
+                  data-testid="assembly-jit-ms"
+                  label={t('assembly.jitAssemblyMs', { ms: jit.durationMs })}
+                />
+              )}
+              {jit.savedTokens != null && (
+                <Chip
+                  size="small"
+                  data-testid="assembly-jit-saved"
+                  label={t('assembly.jitSavedTokens', { tokens: jit.savedTokens })}
+                />
+              )}
+            </Stack>
+            {jit.cards.map(card => (
+              <Stack
+                key={card.skillId}
+                data-testid={`assembly-jit-card-${card.skillId}`}
+                spacing={0.25}
+                sx={{ px: 1, py: 0.55, borderRadius: 2, bgcolor: 'var(--wb-canvas)' }}
+              >
+                <Stack
+                  direction="row"
+                  spacing={0.6}
+                  sx={{ alignItems: 'center', flexWrap: 'wrap' }}
+                >
+                  <Typography variant="caption" sx={{ fontWeight: 600 }}>
+                    {card.name}
+                  </Typography>
+                  <Chip
+                    size="small"
+                    label={
+                      card.source === 'PRIVATE'
+                        ? t('assembly.jitSource.PRIVATE')
+                        : t('assembly.jitSource.BUILTIN')
+                    }
+                    sx={{ height: 18, fontSize: 10 }}
+                  />
+                  <Typography variant="caption" color="text.secondary">
+                    {card.skillId}
+                  </Typography>
+                </Stack>
+                <Typography variant="caption" color="text.secondary">
+                  {card.summary}
+                </Typography>
+              </Stack>
+            ))}
+            {jit.opened == null ? (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                data-testid="assembly-jit-opened-unknown"
+              >
+                {t('assembly.jitOpenedUnknown')}
+              </Typography>
+            ) : (
+              <>
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  data-testid="assembly-jit-opened-title"
+                >
+                  {t('assembly.jitOpened', { count: jit.opened.length })}
+                </Typography>
+                {jit.opened.length === 0 ? (
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    data-testid="assembly-jit-not-opened"
+                  >
+                    {t('assembly.jitNotOpened')}
+                  </Typography>
+                ) : (
+                  <Stack
+                    direction="row"
+                    spacing={0.5}
+                    sx={{ flexWrap: 'wrap', rowGap: 0.5 }}
+                    data-testid="assembly-jit-opened"
+                  >
+                    {jit.opened.map(id => (
+                      <Chip
+                        key={id}
+                        size="small"
+                        label={skillNameLabel(id, locale)}
+                        sx={{ bgcolor: googleTokens.infoBg, color: googleTokens.infoFg }}
+                      />
+                    ))}
+                  </Stack>
+                )}
+              </>
+            )}
+          </Stack>
         )}
       </Box>
 
@@ -337,6 +471,13 @@ export default function AssemblyBlueprintPanel({ node, attempts, toolFunnel = nu
           <Readout mono maxHeight={220}>
             {JSON.stringify(latest.assembly, null, 2)}
           </Readout>
+        </TraceSection>
+      )}
+
+      {/* P5 双账本：只在服务端真的给出账本投影时展示行，未派出/未记录分别如实标注。 */}
+      {subagentLedger != null && (
+        <TraceSection title={t('subagentLedger.title')} dense>
+          <SubagentLedgerPanel ledger={subagentLedger} />
         </TraceSection>
       )}
     </Stack>

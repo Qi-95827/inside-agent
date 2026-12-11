@@ -80,6 +80,6 @@ class ControlledModelReservationReleaseTest {
     model().stream(messages(), List.of(), null).collectList().block();
 
     verify(runtime, never()).modelFailed();
-    verify(runtime).modelResult(any(), any());
+    verify(runtime).modelResult(any(), any(), any());
   }
 }

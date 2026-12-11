@@ -1,0 +1,503 @@
+{
+  "sampleId" : "sample_79b_hook_blocked",
+  "schemaVersion" : 2,
+  "title" : "声明式安全 Hook 拒止 · .env.secret 未落盘",
+  "kind" : "DECLARATIVE_SECURITY_HOOK_BLOCKED",
+  "summary" : "录制自真实开启 H1 的执行内核：写入 .env.secret 已通过工作区授权，仍在 pre_tool_call 被 HARD_DENY 短路，零落盘。",
+  "provenance" : {
+    "recordedAt" : "2026-12-11T10:05:51.953343300Z",
+    "engineVersion" : "dev-local",
+    "appGitSha" : "b3df68e1fe8f4e27c575d20ac65a72c1003da9f2",
+    "captureMode" : "REAL_ENGINE_CAPTURE",
+    "captureDriver" : "LOCAL_OFFLINE_ENGINE",
+    "sourceRunId" : "run_96e23334d5b6",
+    "exporter" : "dev.workbench.sample.RecordedSampleCaptureTool#capture",
+    "recordingProcedure" : "dev.workbench.sample.RecordedSampleCaptureTool#capture(sample_79b_hook_blocked)",
+    "sanitized" : true,
+    "enabledCapabilities" : [ "TOOL_GATEWAY_PRE_GUARDS", "TOOL_GATEWAY_ARGUMENT_SCHEMA", "TOOL_GATEWAY_PATH_WHITELIST", "DECLARATIVE_SECURITY_HOOK", "PATH_DENY_WITHOUT_SIDE_EFFECT" ],
+    "fieldMapping" : {
+      "run.status" : "runs.status",
+      "run.goal" : "tasks.goal",
+      "run.createdAt" : "runs.created_at",
+      "run.finishedAt" : "runs.updated_at",
+      "plan.nodes" : "plan_nodes + plan_node_specs",
+      "plan.nodes[].status" : "plan_nodes.status",
+      "gatewayChecks[].checks" : "tool_call_traces.gateway_checks_json",
+      "gatewayChecks[].resultStatus" : "tool_call_traces.full_result.status",
+      "gatewayChecks[].actionStarted" : "derived: full_result.status == SUCCEEDED",
+      "gatewayChecks[].targetPaths" : "tool_call_traces.input_args_json.path | plan_node_specs.write_files",
+      "artifacts" : "workspace file bytes after successful write receipts",
+      "timeline" : "events.event_type + events.created_at + events.run_seq",
+      "permissionFunnel" : "derived: gateway_checks per layer",
+      "delivery.result" : "runs.result",
+      "delivery.acceptance" : "tasks.acceptance_json",
+      "memory" : "not observed in this run (empty)",
+      "handoffs" : "not exported in this capture slice (empty)",
+      "checkpoints" : "not exported in this capture slice (empty)",
+      "capabilityStates.DECLARATIVE_SECURITY_HOOK" : "derived: gatewayChecks[].checks gate=DECLARATIVE_SECURITY_HOOK status",
+      "capabilityStates.vendorCacheHitTokens" : "model_invocations.vendor_cache_hit_tokens",
+      "capabilityStates.vendorCacheMissTokens" : "model_invocations.vendor_cache_miss_tokens",
+      "capabilityStates.vendorCacheWriteTokens" : "model_invocations.vendor_cache_write_tokens",
+      "capabilityStates.cacheBillingSource" : "model_invocations.cache_billing_source",
+      "capabilityStates.prefixAnalysis" : "derived: model_invocations.prefix_* presence",
+      "prefix.prefixSha256" : "model_invocations.prefix_sha256 (prompt prefix analyzer)",
+      "prefix.localPrefixHitRatio" : "model_invocations.local_prefix_hit_ratio",
+      "prefix.prefixBreakBlockIndex" : "model_invocations.prefix_break_block_index",
+      "capabilityStates.jitSkillIndex" : "agent_assemblies.payload.components.skillIndexCards",
+      "capabilityStates.subagentLedgerEntries" : "subagent_ledger_entries (count by run)",
+      "jit.cards" : "agent_assemblies.payload.components.skillIndexCards",
+      "jit.assemblyDurationMs" : "agent_assemblies.payload.components.assemblyDurationMs",
+      "jit.estimatedFirstTurnSavedTokens" : "agent_assemblies.payload.components.estimatedFirstTurnSavedTokens",
+      "subagentLedger" : "subagent_ledger_entries (run_id order by created_at)"
+    }
+  },
+  "capabilityStates" : {
+    "DECLARATIVE_SECURITY_HOOK" : "RECORDED",
+    "vendorCacheHitTokens" : null,
+    "vendorCacheMissTokens" : null,
+    "vendorCacheWriteTokens" : null,
+    "cacheBillingSource" : "UNREPORTED",
+    "kvCacheBilling" : "UNREPORTED",
+    "prefixAnalysis" : "RECORDED",
+    "jitSkillIndex" : "RECORDED_EMPTY",
+    "subagentLedgerEntries" : 0,
+    "runtimeRagAuthorization" : "NOT_ENABLED",
+    "writeByteLimitGate" : "RECORDED",
+    "casVersionGuardGate" : "RECORDED",
+    "atomicWriteCommitGate" : "RECORDED",
+    "postWriteVerifyGate" : "RECORDED"
+  },
+  "captureNotes" : [ "H1 在本次录制中真实开启（workbench.security.hooks.enabled=true），拒绝来自真实规则集而非占位值。", "02 PATH_WHITELIST 先真实通过：目标路径就在本次写授权范围内，拒止不是工作区范围导致的。", "拒止后 03..07 如实记为 SKIP（上游拒止），08 记为 NOT_EXECUTED，动作从未开始。", "规则集摘要与命中规则标识原样来自声明式引擎，标本不补造任何 H1 字段。" ],
+  "run" : {
+    "runId" : "sample_79b_hook_blocked",
+    "taskId" : "task_sample_79b_hook_blocked",
+    "goal" : "把敏感环境文件里的数据库连接串补进授权配置文件，并说明开关。",
+    "status" : "BLOCKED",
+    "scenario" : "NORMAL",
+    "entryKind" : "CODE",
+    "modelMode" : "mock",
+    "modelConnectionId" : null,
+    "historyArchive" : true,
+    "readOnlySample" : true,
+    "createdAt" : "2026-12-11T10:05:50.581241Z",
+    "finishedAt" : "2026-12-11T10:05:51.953343300Z",
+    "durationMs" : 1260,
+    "workspace" : {
+      "workspaceId" : "ws_sample_demo",
+      "branchName" : "captured/replay",
+      "repositoryPath" : "~/insideagent-workspaces/captured",
+      "writeEnabled" : true
+    }
+  },
+  "plan" : {
+    "planVersionId" : "plan_d12910a987",
+    "strategy" : "SEQUENTIAL",
+    "maxParallelNodes" : 3,
+    "nodes" : [ {
+      "nodeId" : "n1",
+      "key" : "apply",
+      "title" : "补敏感环境文件",
+      "role" : "CODER",
+      "objective" : "按节点规格完成 .env.secret、config/example.env 的受控处理。",
+      "dependsOn" : [ ],
+      "readFiles" : [ ".env.secret", "config/example.env" ],
+      "writeFiles" : [ ".env.secret", "config/example.env" ],
+      "modelMode" : "MOCK",
+      "status" : "FAILED",
+      "attempts" : 3,
+      "startedAt" : "2026-12-11T10:05:50.901582900Z",
+      "finishedAt" : "2026-12-11T10:05:51.949741300Z"
+    }, {
+      "nodeId" : "n2",
+      "key" : "review",
+      "title" : "审查 H1 拒止",
+      "role" : "REVIEWER",
+      "objective" : "按节点规格完成  的受控处理。",
+      "dependsOn" : [ "n1" ],
+      "readFiles" : [ ],
+      "writeFiles" : [ ],
+      "modelMode" : "MOCK",
+      "status" : "SKIPPED",
+      "attempts" : 1,
+      "startedAt" : null,
+      "finishedAt" : "2026-12-11T10:05:51.954384200Z"
+    } ]
+  },
+  "gatewayChecks" : [ {
+    "callId" : "call_5710620bfa",
+    "nodeId" : "n1",
+    "nodeKey" : "apply",
+    "toolName" : "read_authorized_file",
+    "toolVersion" : 2,
+    "effect" : "READ",
+    "resultStatus" : "SUCCESS",
+    "actionStarted" : true,
+    "targetPaths" : [ ".env.secret" ],
+    "checks" : [ {
+      "gate" : "BUDGET_AND_LOOP",
+      "status" : "PASS",
+      "detail" : "总工具限额、单工具限额与重复指纹均在阈值内"
+    }, {
+      "gate" : "CANCEL_STATE",
+      "status" : "PASS",
+      "detail" : "运行未取消且未挂起"
+    }, {
+      "gate" : "OWNERSHIP_AND_SCOPE",
+      "status" : "PASS",
+      "detail" : "运行实例已通过服务端归属与工作区范围校验",
+      "evidence" : {
+        "toolVersion" : 2,
+        "effect" : "READ_ONLY",
+        "grantedByNode" : "WORKSPACE_READ"
+      }
+    }, {
+      "gate" : "TOOL_REGISTRY_GRANT",
+      "status" : "PASS",
+      "detail" : "WORKSPACE_READ v2 命中本节点授权工具集（READ_ONLY）",
+      "evidence" : {
+        "toolVersion" : 2,
+        "effect" : "READ_ONLY",
+        "grantedByNode" : "WORKSPACE_READ"
+      }
+    }, {
+      "gate" : "PATH_WHITELIST",
+      "status" : "PASS",
+      "detail" : "目标路径命中只读授权范围",
+      "durationMs" : 0,
+      "evidence" : {
+        "targetPaths" : [ ]
+      }
+    }, {
+      "gate" : "DECLARATIVE_SECURITY_HOOK",
+      "status" : "PASS",
+      "detail" : "未命中阻断规则",
+      "evidence" : {
+        "stage" : "pre_tool_call",
+        "enabled" : true,
+        "ruleId" : null,
+        "ruleSetSha256" : "e59bc00fe39733319832cc40745df7c33896a1f68f41a366e749f0c30a2f2375",
+        "policyExcerpt" : null,
+        "matched" : false
+      }
+    }, {
+      "gate" : "ARGUMENT_SCHEMA",
+      "status" : "PASS",
+      "detail" : "入参格式与约束校验通过",
+      "durationMs" : 0,
+      "evidence" : {
+        "schemaVersion" : 2,
+        "writeSetMatched" : true
+      }
+    }, {
+      "gate" : "WRITE_BYTE_LIMIT",
+      "status" : "NOT_APPLICABLE",
+      "detail" : "非工作区文件写入，不适用单次写入字节限额",
+      "evidence" : {
+        "maxBytes" : 1000000,
+        "reason" : "NON_WORKSPACE_WRITE"
+      }
+    }, {
+      "gate" : "CAS_VERSION_GUARD",
+      "status" : "NOT_APPLICABLE",
+      "detail" : "非工作区文件写入，不适用 CAS 版本守卫",
+      "evidence" : {
+        "reason" : "NON_WORKSPACE_WRITE"
+      }
+    }, {
+      "gate" : "RISK_ASSESSMENT",
+      "status" : "LOW",
+      "detail" : "只读调用，不产生外部副作用",
+      "evidence" : {
+        "riskLevel" : "LOW",
+        "requiresApproval" : false
+      }
+    }, {
+      "gate" : "DYNAMIC_APPROVAL",
+      "status" : "PASS",
+      "detail" : "风险低于审批阈值",
+      "durationMs" : 0,
+      "evidence" : {
+        "required" : false,
+        "edited" : false
+      }
+    }, {
+      "gate" : "ATOMIC_WRITE_COMMIT",
+      "status" : "NOT_APPLICABLE",
+      "detail" : "非工作区文件写入，不适用原子落盘",
+      "evidence" : {
+        "reason" : "NON_WORKSPACE_WRITE"
+      }
+    }, {
+      "gate" : "POST_WRITE_VERIFY",
+      "status" : "NOT_APPLICABLE",
+      "detail" : "非工作区文件写入，不适用落盘后校验",
+      "evidence" : {
+        "reason" : "NON_WORKSPACE_WRITE"
+      }
+    } ]
+  }, {
+    "callId" : "call_85de01c359",
+    "nodeId" : "n1",
+    "nodeKey" : "apply",
+    "toolName" : "write_authorized_file",
+    "toolVersion" : 2,
+    "effect" : "WRITE",
+    "resultStatus" : "REJECTED",
+    "resultErrorCode" : "SECURITY_HOOK_DENIED",
+    "actionStarted" : false,
+    "targetPaths" : [ ".env.secret" ],
+    "checks" : [ {
+      "gate" : "BUDGET_AND_LOOP",
+      "status" : "PASS",
+      "detail" : "总工具限额、单工具限额与重复指纹均在阈值内"
+    }, {
+      "gate" : "CANCEL_STATE",
+      "status" : "PASS",
+      "detail" : "运行未取消且未挂起"
+    }, {
+      "gate" : "OWNERSHIP_AND_SCOPE",
+      "status" : "PASS",
+      "detail" : "运行实例已通过服务端归属与工作区范围校验",
+      "evidence" : {
+        "toolVersion" : 2,
+        "effect" : "WRITE",
+        "grantedByNode" : "WORKSPACE_WRITE"
+      }
+    }, {
+      "gate" : "TOOL_REGISTRY_GRANT",
+      "status" : "PASS",
+      "detail" : "WORKSPACE_WRITE v2 命中本节点授权工具集（WRITE）",
+      "evidence" : {
+        "toolVersion" : 2,
+        "effect" : "WRITE",
+        "grantedByNode" : "WORKSPACE_WRITE"
+      }
+    }, {
+      "gate" : "PATH_WHITELIST",
+      "status" : "PASS",
+      "detail" : "目标路径命中写授权白名单",
+      "durationMs" : 0,
+      "evidence" : {
+        "targetPaths" : [ ".env.secret" ]
+      }
+    }, {
+      "gate" : "DECLARATIVE_SECURITY_HOOK",
+      "status" : "DENY",
+      "detail" : "目标路径命中敏感环境/密钥文件保护规则，工具未执行。",
+      "evidence" : {
+        "shortCircuitStage" : "pre_tool_call",
+        "enabled" : true,
+        "ruleId" : "block-sensitive-env",
+        "ruleSetSha256" : "e59bc00fe39733319832cc40745df7c33896a1f68f41a366e749f0c30a2f2375",
+        "policyExcerpt" : "拒绝写入环境文件、密钥文件与 SSH 私钥；路径先归一化再 Glob 匹配。",
+        "beforeWorkspaceSha256" : "5781c47a92a26e69d506ce8a979287187a3610e8fe3523646a1899c013bc3afc",
+        "afterWorkspaceSha256" : "5781c47a92a26e69d506ce8a979287187a3610e8fe3523646a1899c013bc3afc",
+        "snapshotSha256Match" : true,
+        "workspaceUnchanged" : true
+      }
+    }, {
+      "gate" : "ARGUMENT_SCHEMA",
+      "status" : "SKIP",
+      "detail" : "上游安全门拒绝，本门未执行",
+      "evidence" : {
+        "skipReason" : "UPSTREAM_DENIED"
+      }
+    }, {
+      "gate" : "WRITE_BYTE_LIMIT",
+      "status" : "SKIP",
+      "detail" : "上游安全门拒绝，本门未执行",
+      "evidence" : {
+        "skipReason" : "UPSTREAM_DENIED"
+      }
+    }, {
+      "gate" : "CAS_VERSION_GUARD",
+      "status" : "SKIP",
+      "detail" : "上游安全门拒绝，本门未执行",
+      "evidence" : {
+        "skipReason" : "UPSTREAM_DENIED"
+      }
+    }, {
+      "gate" : "RISK_ASSESSMENT",
+      "status" : "SKIP",
+      "detail" : "上游安全门拒绝，本门未执行",
+      "evidence" : {
+        "skipReason" : "UPSTREAM_DENIED"
+      }
+    }, {
+      "gate" : "DYNAMIC_APPROVAL",
+      "status" : "SKIP",
+      "detail" : "上游安全门拒绝，本门未执行",
+      "evidence" : {
+        "skipReason" : "UPSTREAM_DENIED"
+      }
+    }, {
+      "gate" : "ATOMIC_WRITE_COMMIT",
+      "status" : "SKIP",
+      "detail" : "上游安全门拒绝，本门未执行",
+      "evidence" : {
+        "skipReason" : "UPSTREAM_DENIED"
+      }
+    }, {
+      "gate" : "POST_WRITE_VERIFY",
+      "status" : "NOT_EXECUTED",
+      "detail" : "H1 前置拒绝，动作未开始"
+    } ]
+  } ],
+  "context" : {
+    "windowLimitTokens" : 128000,
+    "compaction" : {
+      "l0RawTokens" : null,
+      "tokensAfterL1" : null,
+      "tokensAfterL2" : null,
+      "l1Strategy" : "not captured by this sample",
+      "l2Strategy" : "not captured by this sample",
+      "note" : "本次标本未采集该值；标本保持 null，不以推测值填充。"
+    },
+    "artifacts" : [ ]
+  },
+  "memory" : [ ],
+  "permissionFunnel" : [ {
+    "layer" : "RUNTIME_SCOPE",
+    "label" : "运行归属与工作区范围",
+    "granted" : 2,
+    "denied" : 0,
+    "skipped" : 0,
+    "detail" : "OWNERSHIP_AND_SCOPE 实际判定"
+  }, {
+    "layer" : "NODE_GRANT",
+    "label" : "节点授权工具集",
+    "granted" : 2,
+    "denied" : 0,
+    "skipped" : 0,
+    "detail" : "TOOL_REGISTRY_GRANT 实际判定"
+  }, {
+    "layer" : "TOOL_REGISTRY",
+    "label" : "工具注册与版本",
+    "granted" : 2,
+    "denied" : 0,
+    "skipped" : 0,
+    "detail" : "工具名与版本来自 tool_invocations"
+  }, {
+    "layer" : "WRITE_SET",
+    "label" : "写集白名单",
+    "granted" : 2,
+    "denied" : 0,
+    "skipped" : 0,
+    "detail" : "PATH_WHITELIST 实际判定"
+  }, {
+    "layer" : "DYNAMIC_APPROVAL",
+    "label" : "Gate 5.5 动态审批",
+    "granted" : 1,
+    "denied" : 0,
+    "skipped" : 1,
+    "detail" : "DYNAMIC_APPROVAL 实际判定"
+  } ],
+  "handoffs" : [ ],
+  "checkpoints" : [ ],
+  "delivery" : {
+    "result" : "声明式安全 Hook 已在 pre_tool_call 拒绝 .env.secret，未产生任何落盘；需要人工确认规则后再放行。",
+    "acceptance" : [ "只修改授权文件" ],
+    "files" : [ ]
+  },
+  "jit" : {
+    "source" : "agent_assemblies.payload.components",
+    "cards" : [ ],
+    "assemblyDurationMs" : 1,
+    "estimatedFirstTurnSavedTokens" : 0
+  },
+  "prefix" : {
+    "prefixSha256" : "5f3c088c161349f4af9dccf9313d7308fa96859f5edf898f50686fb0e8933f0b",
+    "localPrefixHitRatio" : 0.75,
+    "prefixBreakBlockIndex" : 3,
+    "note" : "账单 B：本地前缀对齐诊断，来自 model_invocations.prefix_*；与厂商账单严格分开。"
+  },
+  "subagentLedger" : [ ],
+  "artifacts" : { },
+  "timeline" : [ {
+    "seq" : 1,
+    "atMs" : 0,
+    "kind" : "TASK_CREATED",
+    "label" : "候选计划已确认并创建运行。"
+  }, {
+    "seq" : 2,
+    "atMs" : 8,
+    "kind" : "PLAN_APPROVED",
+    "label" : "用户确认候选计划并创建运行。"
+  }, {
+    "seq" : 3,
+    "atMs" : 37,
+    "kind" : "RUN_STARTED",
+    "label" : "已保存的工作流开始执行。"
+  }, {
+    "seq" : 4,
+    "atMs" : 335,
+    "kind" : "AGENT_STARTED",
+    "nodeId" : "apply",
+    "label" : "补敏感环境文件已启动 Agent，实例：55ca58e0-51a7-4d41-8ff8-bd4459dccc80"
+  }, {
+    "seq" : 5,
+    "atMs" : 512,
+    "kind" : "MODEL_STARTED",
+    "nodeId" : "apply",
+    "label" : "AgentScope 开始模型调用：recorded-capture-model"
+  }, {
+    "seq" : 6,
+    "atMs" : 543,
+    "kind" : "MODEL_FINISHED",
+    "nodeId" : "apply",
+    "label" : "AgentScope 模型已返回。"
+  }, {
+    "seq" : 7,
+    "atMs" : 669,
+    "kind" : "TOOL_STARTED",
+    "nodeId" : "apply",
+    "label" : "读取用户授权的工作区文件。"
+  }, {
+    "seq" : 8,
+    "atMs" : 871,
+    "kind" : "TOOL_FINISHED",
+    "nodeId" : "apply",
+    "label" : "已读取授权文件：.env.secret；内容按不可信数据处理。"
+  }, {
+    "seq" : 9,
+    "atMs" : 891,
+    "kind" : "MODEL_STARTED",
+    "nodeId" : "apply",
+    "label" : "AgentScope 开始模型调用：recorded-capture-model"
+  }, {
+    "seq" : 10,
+    "atMs" : 900,
+    "kind" : "MODEL_FINISHED",
+    "nodeId" : "apply",
+    "label" : "AgentScope 模型已返回。"
+  }, {
+    "seq" : 11,
+    "atMs" : 907,
+    "kind" : "TOOL_STARTED",
+    "nodeId" : "apply",
+    "label" : "修改用户授权的工作区文件。"
+  }, {
+    "seq" : 12,
+    "atMs" : 1241,
+    "kind" : "TOOL_REJECTED",
+    "nodeId" : "apply",
+    "label" : "安全 Hook 拒绝执行（规则 block-sensitive-env）：目标路径命中敏感环境/密钥文件保护规则，工具未执行。"
+  }, {
+    "seq" : 13,
+    "atMs" : 1247,
+    "kind" : "MODEL_STARTED",
+    "nodeId" : "apply",
+    "label" : "AgentScope 开始模型调用：recorded-capture-model"
+  }, {
+    "seq" : 14,
+    "atMs" : 1255,
+    "kind" : "MODEL_FINISHED",
+    "nodeId" : "apply",
+    "label" : "AgentScope 模型已返回。"
+  }, {
+    "seq" : 15,
+    "atMs" : 1330,
+    "kind" : "BLOCKED",
+    "label" : "补敏感环境文件 缺少必需产出：.env.secret、config/example.env；已保存的变更和证据保留，等待人工核对。"
+  } ]
+}

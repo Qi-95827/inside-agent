@@ -53,7 +53,17 @@ final class McpAgentTool extends ToolBase {
     String argsJson = JSON.writeValueAsString(input == null ? Map.of() : input);
     ToolEffect effect =
         "HIGH".equals(binding.riskLevel()) ? ToolEffect.WRITE : ToolEffect.READ_ONLY;
-    var gateway = new ToolGateway(context.json(), context.runtime(), context.failure());
+    // H1：必须与 GatewayAgentTool 使用同一 7 参构造器传入 H1 端口与工作区标识；
+    // 否则启用声明式 Hook 后 MCP 工具仍会拿到 null 端口，被判定为 NOT_ENABLED 而绕过安全规则。
+    var gateway =
+        new ToolGateway(
+            context.json(),
+            context.runtime(),
+            context.failure(),
+            new dev.workbench.framework.tool.ConservativeToolRiskPolicy(),
+            context.securityHooks(),
+            context.workspaceSnapshots(),
+            context.workspaceId());
     // 必须使用带 toolName 的重载：否则网关拿到的是枚举名 "MCP"，风险策略的 mcp:: 前缀判定失效。
     // 同时把**实时**规格摘要与最低风险传入：schema 漂移会强制升为 HIGH 并触发重新审批。
     var minimumRisk =

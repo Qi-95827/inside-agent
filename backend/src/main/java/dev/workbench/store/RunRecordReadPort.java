@@ -77,6 +77,22 @@ public interface RunRecordReadPort
     agentStore().recordAgentAssembly(runId, agentId, snapshot);
   }
 
+  /** 可信只读子实例专用装配通道；普通未认领实例仍必须走 {@link #recordAgentAssembly} 并失败。 */
+  default void recordSubagentAssembly(
+      String runId, String agentId, AgentAssemblySnapshot snapshot) {
+    agentStore().recordSubagentAssembly(runId, agentId, snapshot);
+  }
+
+  default AgentAssemblyRecordService.SubagentRegistration registerReadonlySubagent(
+      String runId, String agentId, AgentRole role) {
+    return agentStore().registerReadonlySubagent(runId, agentId, role);
+  }
+
+  default void unregisterReadonlySubagent(
+      AgentAssemblyRecordService.SubagentRegistration registration) {
+    agentStore().unregisterReadonlySubagent(registration);
+  }
+
   default List<AgentAssemblySnapshot.Recorded> agentAssemblies(String runId) {
     return agentStore().agentAssemblies(runId);
   }
@@ -127,6 +143,18 @@ public interface RunRecordReadPort
       String error,
       long duration) {
     agentStore().finishModel(id, status, input, output, error, duration);
+  }
+
+  /** M4 观测值透传；历史调用仍走旧重载。 */
+  default void finishModel(
+      String id,
+      InvocationStatus status,
+      Integer input,
+      Integer output,
+      String error,
+      long duration,
+      dev.workbench.framework.control.ModelCallObservation observation) {
+    agentStore().finishModel(id, status, input, output, error, duration, observation);
   }
 
   default void startTool(String id, String runId, String agentId, String toolName) {

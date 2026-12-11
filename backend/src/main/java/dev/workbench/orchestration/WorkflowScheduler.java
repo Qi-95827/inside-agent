@@ -698,6 +698,8 @@ class WorkflowScheduler {
             .withModelConnection(effectiveConnectionId)
             .withLocale(task.locale())
             .withRuntimeRagEnabled(task.runtimeRagEnabled())
+            // 冻结记忆正文与记忆证据同源：装配快照与 Prompt 前缀块不能来自两次召回。
+            .withMemorySection(memorySection)
             // 同一次尝试的 Prompt 与装配快照必须使用同一批记忆证据，避免两次查库之间被删除导致矛盾。
             .withResolvedMemories(loadedMemory.matches());
     // 交给执行器的是完整正文；摘要与截断只发生在落库与页面展示层。

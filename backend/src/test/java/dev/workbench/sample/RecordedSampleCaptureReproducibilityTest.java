@@ -68,7 +68,13 @@ import reactor.core.publisher.Flux;
     properties = {
       "spring.datasource.url=jdbc:h2:mem:recorded_capture_repro;DB_CLOSE_DELAY=-1",
       "workbench.workspace-root=${java.io.tmpdir}/agent-workbench-recorded-capture",
-      "workbench.retention.enabled=false"
+      "workbench.retention.enabled=false",
+      // M4：真实开启声明式安全 Hook 才能在标本里留下 PASS / DENY 的真实判定，而不是「未启用」占位。
+      "workbench.security.hooks.enabled=true",
+      // B7：开关已打开，但候选计划节点绑定的是内置定义 workspace-analysis/-edit/-change-review，
+      // 这些定义的工具清单不含 SUBAGENT_READONLY_EXPLORE，因此本标本不会出现真实派发（账本为空是事实）。
+      // 一旦生产定义授予该工具，本开关会让脚本自动走真实派发路径。
+      "workbench.subagent.readonly.enabled=true"
     })
 @Import(RecordedSampleCaptureReproducibilityTest.ScriptedModels.class)
 class RecordedSampleCaptureReproducibilityTest {
@@ -85,6 +91,7 @@ class RecordedSampleCaptureReproducibilityTest {
   @Autowired ToolCallTraceRepository traceRows;
   @Autowired EventRepository eventRows;
   @Autowired ObjectMapper json;
+  @Autowired dev.workbench.store.SubagentLedgerStore subagentLedger;
 
   private RecordedSampleCaptureTool exporter;
 
@@ -92,7 +99,16 @@ class RecordedSampleCaptureReproducibilityTest {
   void createExporter() {
     exporter =
         new RecordedSampleCaptureTool(
-            records, records, plans, workspaces, runRows, taskRows, traceRows, eventRows, json);
+            records,
+            records,
+            plans,
+            workspaces,
+            runRows,
+            taskRows,
+            traceRows,
+            eventRows,
+            json,
+            subagentLedger);
   }
 
   @TempDir Path temp;
@@ -104,7 +120,9 @@ class RecordedSampleCaptureReproducibilityTest {
     PlanCandidateModel stubPlanCandidateModel() {
       return (instructions, input) ->
           new PlanCandidateModel.Reply(
-              input != null && input.contains("连接串") ? BLOCKED_PLAN : SUCCESS_PLAN,
+              input != null && input.contains("敏感环境文件")
+                  ? HOOK_PLAN
+                  : input != null && input.contains("连接串") ? BLOCKED_PLAN : SUCCESS_PLAN,
               "recorded-plan",
               10,
               20);
@@ -141,9 +159,9 @@ class RecordedSampleCaptureReproducibilityTest {
         funnelLayer(fresh, "WRITE_SET").path("denied").asInt(),
         "SKIP 不是拒绝：写集漏斗 denied 必须为 0");
     assertEquals(
-        4,
+        5,
         funnelLayer(fresh, "WRITE_SET").path("skipped").asInt(),
-        "单文件工具没有路径参数，写集 PATH_WHITELIST 应记 4 次 SKIP");
+        "没有路径参数的工具（含只读子分队派发）写集 PATH_WHITELIST 应记 SKIP");
 
     JsonNode recorded = readRecorded("sample_84f_bubble_sort");
     // 核心成功事实：真实写入命中门记录、actionStarted=true、产物摘要与正文可复核。
@@ -152,10 +170,29 @@ class RecordedSampleCaptureReproducibilityTest {
         "LOCAL_OFFLINE_ENGINE", fresh.path("provenance").path("captureDriver").asText());
     assertTrue(fresh.path("gatewayChecks").size() >= 1);
     boolean sawWrite = false;
-    for (JsonNode check : fresh.path("gatewayChecks"))
+    boolean sawDelegate = false;
+    for (JsonNode check : fresh.path("gatewayChecks")) {
       if ("WRITE".equals(check.path("effect").asText())
           && "SUCCESS".equals(check.path("resultStatus").asText())) sawWrite = true;
+      if ("delegate_readonly_explore".equals(check.path("toolName").asText())
+          && "SUCCESS".equals(check.path("resultStatus").asText())) sawDelegate = true;
+    }
     assertTrue(sawWrite, "成功标本必须包含一次真实成功的写入门记录");
+    assertTrue(sawDelegate, "成功标本必须包含一次经真实 ToolGateway 的只读子分队派发");
+
+    // B7 双账本：一次真实派发，深度 1、成功、至少一次子工具调用、真实 Token 与主窗估算减负。
+    var ledger = fresh.path("subagentLedger");
+    assertEquals(1, ledger.size(), "本次运行必须恰好派发一次只读子分队：" + ledger);
+    var row = ledger.get(0);
+    assertEquals(1, row.path("depth").asInt());
+    assertEquals("SUCCEEDED", row.path("status").asText());
+    assertTrue(row.path("toolCalls").asInt() >= 1, "子分队必须真实调用过至少一次只读工具");
+    assertTrue(row.path("parentSavedTokensEst").asInt() > 0, "主窗估算减负必须来自子分队真实工具正文");
+    assertTrue(row.path("subagentInputTokens").asInt() > 0, "子分队输入 Token 必须来自真实上报");
+    assertTrue(row.path("subagentOutputTokens").asInt() > 0, "子分队输出 Token 必须来自真实上报");
+    assertTrue(row.path("subagentCallId").asText().startsWith("sub_"), "子实例标识必须已脱敏");
+    assertTrue(row.path("purpose").asText().contains("核对"), "账本必须保留真实派发目的");
+    assertEquals(1, fresh.path("capabilityStates").path("subagentLedgerEntries").asInt());
     assertTrue(fresh.path("artifacts").has("demo/sort.js"));
     assertTrue(
         fresh.path("artifacts").path("demo/sort.js").path("content").asText().contains("function bubbleSort"));
@@ -201,6 +238,61 @@ class RecordedSampleCaptureReproducibilityTest {
         fresh.path("artifacts").isEmpty(), "越权路径拒止后不得产生任何落盘产物：" + fresh.path("artifacts"));
   }
 
+  @Test
+  void hookBlockedSampleIsReproducibleFromRealEngineCapture() throws Exception {
+    ObjectNode fresh = captureHookBlocked();
+    verifyOrRecord("sample_79b_hook_blocked", fresh);
+    assertNoSensitiveLeak(fresh);
+    assertFunnelMatchesRawGates(fresh);
+
+    JsonNode check = null;
+    for (JsonNode candidate : fresh.path("gatewayChecks")) {
+      if ("REJECTED".equals(candidate.path("resultStatus").asText())
+          && "DENY".equals(statusOf(candidate, "DECLARATIVE_SECURITY_HOOK"))) {
+        check = candidate;
+        break;
+      }
+    }
+    assertNotNull(check, "H1 标本必须包含一次真实的 DENY 调用：" + fresh.path("gatewayChecks"));
+    assertEquals("DENY", statusOf(check, "DECLARATIVE_SECURITY_HOOK"));
+    assertEquals("PASS", statusOf(check, "PATH_WHITELIST"), "目标是授权写集内的路径：02 必须真实通过");
+    assertEquals("SECURITY_HOOK_DENIED", check.path("resultErrorCode").asText());
+    assertFalse(check.path("actionStarted").asBoolean(), "H1 拒止必须发生在动作开始之前");
+    for (String skipped :
+        List.of(
+            "ARGUMENT_SCHEMA",
+            "WRITE_BYTE_LIMIT",
+            "CAS_VERSION_GUARD",
+            "RISK_ASSESSMENT",
+            "DYNAMIC_APPROVAL",
+            "ATOMIC_WRITE_COMMIT")) {
+      assertEquals("SKIP", statusOf(check, skipped), skipped + " 必须如实记为上游拒止跳过");
+    }
+    assertEquals("NOT_EXECUTED", statusOf(check, "POST_WRITE_VERIFY"));
+    // B3：before 快照必须在规则求值之前取，after 在拒绝判定之后取，两者必须真实跨过 evaluate。
+    JsonNode hookGate = null;
+    for (JsonNode item : check.path("checks"))
+      if ("DECLARATIVE_SECURITY_HOOK".equals(item.path("gate").asText())) hookGate = item;
+    assertNotNull(hookGate);
+    JsonNode hookEvidence = hookGate.path("evidence");
+    String before = hookEvidence.path("beforeWorkspaceSha256").asText(null);
+    String after = hookEvidence.path("afterWorkspaceSha256").asText(null);
+    assertNotNull(before, "B3 必须先取 before 工作区快照");
+    assertNotNull(after, "B3 必须在拒绝判定之后取 after 工作区快照");
+    assertTrue(before.matches("[0-9a-f]{64}"), "before 必须是真实摘要");
+    assertTrue(after.matches("[0-9a-f]{64}"), "after 必须是真实摘要");
+    assertEquals(before, after, "H1 拒止不落盘：前后快照必须一致");
+    assertTrue(hookEvidence.path("snapshotSha256Match").asBoolean(), "前后快照必须判定为一致");
+    assertTrue(hookEvidence.path("workspaceUnchanged").asBoolean());
+    assertEquals("pre_tool_call", hookEvidence.path("shortCircuitStage").asText());
+    assertTrue(
+        fresh.path("artifacts").isEmpty(), "H1 拒止后不得产生任何落盘产物：" + fresh.path("artifacts"));
+    assertEquals(
+        "RECORDED",
+        fresh.path("capabilityStates").path("DECLARATIVE_SECURITY_HOOK").asText(),
+        "真实 DENY 必须让能力状态变成 RECORDED，而不是未启用");
+  }
+
   // ------------------------------------------------------------------ engine driver
 
   private ObjectNode captureSuccess() throws Exception {
@@ -225,10 +317,16 @@ class RecordedSampleCaptureReproducibilityTest {
                 "TOOL_GATEWAY_ARGUMENT_SCHEMA",
                 "TOOL_GATEWAY_PATH_WHITELIST",
                 "TOOL_GATEWAY_RISK_AND_APPROVAL",
-                "WORKSPACE_WRITE"),
+                "WORKSPACE_WRITE",
+                "DECLARATIVE_SECURITY_HOOK",
+                "READONLY_SUBAGENT"),
             List.of(
-                "由本地离线真实引擎录制（测试模型开关打开，0 网络外呼、0 外部 API Key）；未伪造外部商业模型调用。",
-                "M4 才交付的声明式安全 Hook 与 KV Cache 双账单显式置空/未启用。",
+                "由本地离线真实引擎录制（测试模型开关打开，0 网络外呼、0 外部 API Key、0 付费调用）；未伪造外部商业模型调用。",
+                "M4 声明式安全 Hook 在本次录制中真实开启：每次调用都有 PASS 判定与规则集摘要，未命中 DENY 规则。",
+                "M4 KV Cache 双账单：厂商未上报时 vendor 字段保持 null（cacheBillingSource=UNREPORTED），账单 B 的前缀诊断原样来自 model_invocations。",
+                "B7 只读子分队：分析节点经生产 ToolGateway 真实派发一次深度 1 的只读子实例；子实例使用本地脚本模型（0 付费外呼），"
+                    + "账本并列记录主窗估算减负与子分队真实上报 Token；子实例无写入、无二次派发。",
+                "本次录制未产生任何厂商缓存账单：离线脚本模型不上报厂商缓存字段，因此 vendor 三项保持 null，不以 0 冒充。",
                 "标本已脱敏：不含 API Key、Cookie、用户目录或工作区绝对路径。")));
   }
 
@@ -252,7 +350,42 @@ class RecordedSampleCaptureReproducibilityTest {
             List.of(
                 "现行 M2 门序：PATH_WHITELIST 先于 DECLARATIVE_SECURITY_HOOK、ARGUMENT_SCHEMA 执行；标本按真实顺序记录。",
                 "拒止发生在动作开始之前：actionStarted=false，工作区零落盘。",
-                "M4 的声明式安全 Hook 尚未上线，标本不伪造 H1 决策。")));
+                "本次拒止在 PATH_WHITELIST 短路：调用根本没走到声明式 Hook，因此能力状态如实记为 NOT_RECORDED。")));
+  }
+
+  /**
+   * H1 真实拒止标本：写入路径先通过工作区授权（PATH_WHITELIST PASS），再由声明式 Hook 在 pre_tool_call 拒绝。
+   *
+   * <p>与 {@code sample_79b_path_blocked} 的区别是「谁拒止」：那份是工作区范围拒止（02 DENY），
+   * 这份是安全规则拒止（02 PASS → H1 DENY → 03..07 SKIP → 08 NOT_EXECUTED），两者不可互相冒充。
+   */
+  private ObjectNode captureHookBlocked() throws Exception {
+    String workspaceId =
+        repository(
+            Map.of(
+                ".env.secret", "DATABASE_URL=placeholder\n",
+                "config/example.env", "DATABASE_URL=placeholder\n"));
+    String runId =
+        run(workspaceId, "把敏感环境文件里的数据库连接串补进授权配置文件，并说明开关。", HOOK_FILES);
+    assertFalse(records.runSnapshot(runId).status().canCancel(), "运行必须已收敛终态");
+    return exporter.capture(
+        "sample_79b_hook_blocked",
+        runId,
+        new RecordedSampleCaptureTool.Narrative(
+            "声明式安全 Hook 拒止 · .env.secret 未落盘",
+            "录制自真实开启 H1 的执行内核：写入 .env.secret 已通过工作区授权，仍在 pre_tool_call 被 HARD_DENY 短路，零落盘。",
+            "DECLARATIVE_SECURITY_HOOK_BLOCKED",
+            List.of(
+                "TOOL_GATEWAY_PRE_GUARDS",
+                "TOOL_GATEWAY_ARGUMENT_SCHEMA",
+                "TOOL_GATEWAY_PATH_WHITELIST",
+                "DECLARATIVE_SECURITY_HOOK",
+                "PATH_DENY_WITHOUT_SIDE_EFFECT"),
+            List.of(
+                "H1 在本次录制中真实开启（workbench.security.hooks.enabled=true），拒绝来自真实规则集而非占位值。",
+                "02 PATH_WHITELIST 先真实通过：目标路径就在本次写授权范围内，拒止不是工作区范围导致的。",
+                "拒止后 03..07 如实记为 SKIP（上游拒止），08 记为 NOT_EXECUTED，动作从未开始。",
+                "规则集摘要与命中规则标识原样来自声明式引擎，标本不补造任何 H1 字段。")));
   }
 
   private String run(String workspaceId, String goal, List<String> files) throws Exception {
@@ -491,13 +624,20 @@ class RecordedSampleCaptureReproducibilityTest {
     private final List<String> readFiles;
     private final List<String> writeFiles;
     private final boolean blockedScript;
+    private final boolean hookScript;
+    /** 派生深度：≥1 即只读子分队自身，脚本必须与主节点不同，且不得再派发。 */
+    private final int delegationDepth;
+
     private final AtomicInteger calls = new AtomicInteger();
 
     CaptureModel(AgentExecutionRequest request) {
       this.role = request.role();
       this.readFiles = List.copyOf(request.fileScopes());
       this.writeFiles = List.copyOf(request.writeFiles());
-      this.blockedScript = request.context().text().contains("连接串");
+      this.delegationDepth = request.delegationDepth();
+      // 两个拒止脚本必须先区分：H1 场景的 goal 同样包含「连接串」，只有它才带「敏感环境文件」。
+      this.hookScript = request.context().text().contains("敏感环境文件");
+      this.blockedScript = !hookScript && request.context().text().contains("连接串");
     }
 
     @Override
@@ -508,6 +648,35 @@ class RecordedSampleCaptureReproducibilityTest {
     @Override
     public Flux<ChatResponse> stream(
         List<Msg> messages, List<ToolSchema> tools, GenerateOptions options) {
+      // 子分队：先真实读一次授权文件，再回精炼摘要；由脚本模型上报用量，费用由真实结算决定。
+      if (delegationDepth >= 1) {
+        int call = calls.getAndIncrement();
+        if (call == 0 && !readFiles.isEmpty())
+          return Flux.just(tool("read_authorized_file", readArguments(readFiles.getFirst())));
+        return Flux.just(
+            textWithUsage(
+                "子分队摘要：授权文件已核对，输入解析、单步比较与升序结果的约定一致。", 320, 48));
+      }
+      if (hookScript) {
+        if (role == AgentRole.CODER && writeFiles.contains(".env.secret")) {
+          int call = calls.getAndIncrement();
+          if (call == 0)
+            return Flux.just(tool("read_authorized_file", readArguments(".env.secret")));
+          if (call == 1) {
+            String sha = lastReadSha(messages);
+            if (sha == null) return Flux.error(new IllegalStateException("脚本模型没有读到文件版本。"));
+            // 目标路径在本次写授权内：02 会 PASS，拒止必须来自声明式安全 Hook。
+            return Flux.just(
+                tool(
+                    "write_authorized_file",
+                    writeArguments(
+                        ".env.secret", sha, "DATABASE_URL=postgres://demo:demo@127.0.0.1:5432/demo\n")));
+          }
+          return Flux.just(
+              text("声明式安全 Hook 已在 pre_tool_call 拒绝 .env.secret，未产生任何落盘；需要人工确认规则后再放行。"));
+        }
+        return Flux.just(text("审查完成：H1 拒止发生在动作开始之前，工作区零落盘。"));
+      }
       if (blockedScript) {
         if (role == AgentRole.CODER && !writeFiles.isEmpty()) {
           // 直接尝试未授权路径：本次运行的第一条工具轨迹就是真实拒止。
@@ -525,8 +694,16 @@ class RecordedSampleCaptureReproducibilityTest {
         return Flux.just(text("审查完成：本次运行没有可用的写入回执，越权路径必须保持拒止。"));
       }
       if (role == AgentRole.ANALYST) {
-        if (calls.getAndIncrement() == 0)
+        int call = calls.getAndIncrement();
+        if (call == 0)
           return Flux.just(tool("read_authorized_file", readArguments("docs/bubble-sort-brief.md")));
+        if (call == 1) {
+          // 经生产 ToolGateway 派发一次真实只读子分队：工具名与参数与真实网关契约一致。
+          var input = new LinkedHashMap<String, Object>();
+          input.put("question", "本节点授权文件里，输入解析、单步比较与升序结果分别怎么约定？");
+          input.put("purpose", "核对输入与单步约定");
+          return Flux.just(tool("delegate_readonly_explore", input));
+        }
         return Flux.just(text("分析完成：确定输入数组、单步比较与升序结果的展示方式。"));
       }
       if (role == AgentRole.CODER && !writeFiles.isEmpty()) {
@@ -610,11 +787,25 @@ class RecordedSampleCaptureReproducibilityTest {
     private static ChatResponse text(String value) {
       return ChatResponse.builder().content(List.of(TextBlock.builder().text(value).build())).build();
     }
+
+    /** 脚本模型作为「供应商」上报真实用量：运行时会据此记账并结算，账本记录的就是这份上报值。 */
+    private static ChatResponse textWithUsage(String value, int inputTokens, int outputTokens) {
+      return ChatResponse.builder()
+          .content(List.of(TextBlock.builder().text(value).build()))
+          .usage(
+              io.agentscope.core.model.ChatUsage.builder()
+                  .inputTokens(inputTokens)
+                  .outputTokens(outputTokens)
+                  .build())
+          .build();
+    }
   }
 
   private static final List<String> SUCCESS_FILES =
       List.of("demo/sort.js", "docs/bubble-sort-brief.md", "docs/delivery.md");
   private static final List<String> BLOCKED_FILES = List.of("README.md", "config/example.env");
+  /** H1 标本：目标路径在授权写集内（02 PASS），才会走到声明式 Hook。 */
+  private static final List<String> HOOK_FILES = List.of(".env.secret", "config/example.env");
 
   private static final String SORT_JS_CONTENT =
       """
@@ -668,6 +859,21 @@ class RecordedSampleCaptureReproducibilityTest {
          "dependsOn":["apply"],"readFiles":[],"writeFiles":[],
          "expectedOutputs":[{"kind":"TEXT","path":null,"required":true}],
          "acceptanceCriteria":["确认工作区零落盘。"]}],
+       "assumptions":[],"openQuestions":[]}
+      """;
+
+  /** H1 拒止：.env.secret 在授权写集内，拒止只能来自声明式规则。 */
+  private static final String HOOK_PLAN =
+      """
+      {"schemaVersion":1,"nodes":[
+        {"key":"apply","title":"补敏感环境文件","role":"IMPLEMENT","objective":"把 .env.secret 的连接串补进授权配置文件；目标路径在授权写集内，由声明式安全 Hook 裁定。",
+         "dependsOn":[],"readFiles":[".env.secret","config/example.env"],"writeFiles":[".env.secret","config/example.env"],
+         "expectedOutputs":[{"kind":"FILE","path":".env.secret","required":true},{"kind":"FILE","path":"config/example.env","required":true}],
+         "acceptanceCriteria":["敏感环境文件写入被拦截且未落盘。"]},
+        {"key":"review","title":"审查 H1 拒止","role":"REVIEW","objective":"核对 H1 在 pre_tool_call 短路且工作区零落盘。",
+         "dependsOn":["apply"],"readFiles":[],"writeFiles":[],
+         "expectedOutputs":[{"kind":"TEXT","path":null,"required":true}],
+         "acceptanceCriteria":["确认工作区零落盘与规则集摘要已记录。"]}],
        "assumptions":[],"openQuestions":[]}
       """;
 }

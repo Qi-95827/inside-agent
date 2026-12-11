@@ -159,6 +159,104 @@ function NodeDetail({ node, binding }) {
   );
 }
 
+const DEFENSE_CODES = [
+  { code: 'JSON_FENCE_STRIP', label: 'plan.defense.fence' },
+  { code: 'DAG_ACYCLIC_CHECK', label: 'plan.defense.dag' },
+  { code: 'WRITESET_DISJOINT_CHECK', label: 'plan.defense.writeset' }
+];
+
+const DEFENSE_STATUS_COLOR = {
+  PASS: 'success',
+  FAIL: 'error',
+  NOT_APPLICABLE: 'default',
+  NOT_RECORDED: 'default'
+};
+
+/**
+ * 计划生成三道防线的顶条：三条结论始终可见，逐项证据按需展开。
+ *
+ * <p>旧候选没有 planDefenseChecks 字段、或服务重启后没有解析细节时按「未记录」降级呈现：
+ * 缺失只说明不知道，绝不当作通过。
+ */
+function PlanDefenseStrip({ checks }) {
+  const { t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+  const byCode = useMemo(() => {
+    const value = {};
+    for (const check of checks ?? []) {
+      if (check?.code && !value[check.code]) value[check.code] = check;
+    }
+    return value;
+  }, [checks]);
+
+  return (
+    <Box data-testid="plan-defense-strip">
+      <Stack direction="row" sx={{ gap: 0.75, alignItems: 'center', flexWrap: 'wrap' }}>
+        <Typography variant="caption" color="text.secondary">
+          {t('plan.defense.title')}
+        </Typography>
+        {DEFENSE_CODES.map(item => {
+          const status = byCode[item.code]?.status ?? 'NOT_RECORDED';
+          return (
+            <Chip
+              key={item.code}
+              size="small"
+              variant="outlined"
+              color={DEFENSE_STATUS_COLOR[status] ?? 'default'}
+              data-testid={`plan-defense-${item.code}`}
+              data-status={status}
+              label={`${t(item.label)} · ${t(`plan.defense.status.${status}`)}`}
+            />
+          );
+        })}
+        <Button
+          size="small"
+          onClick={() => setExpanded(previous => !previous)}
+          data-testid="plan-defense-evidence-toggle"
+        >
+          {expanded ? t('plan.defense.hideEvidence') : t('plan.defense.showEvidence')}
+        </Button>
+      </Stack>
+      {expanded && (
+        <Stack spacing={0.5} sx={{ mt: 0.75 }} data-testid="plan-defense-evidence">
+          {DEFENSE_CODES.map(item => {
+            const check = byCode[item.code];
+            const evidence = check?.evidence ?? [];
+            return (
+              <Box key={item.code} data-testid={`plan-defense-evidence-${item.code}`}>
+                <Typography variant="caption" sx={{ fontWeight: 600 }}>
+                  {t(item.label)}
+                  {check?.repairAttempts > 0
+                    ? ` · ${t('plan.defense.repairAttempts', { count: check.repairAttempts })}`
+                    : ''}
+                </Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                  {check?.detail || t('plan.defense.legacyDetail')}
+                </Typography>
+                {evidence.length === 0 ? (
+                  <Typography variant="caption" color="text.secondary">
+                    {t('plan.defense.evidenceEmpty')}
+                  </Typography>
+                ) : (
+                  evidence.map(line => (
+                    <Typography
+                      key={`${item.code}-${line}`}
+                      variant="caption"
+                      sx={{ display: 'block', fontFamily: 'monospace', wordBreak: 'break-all' }}
+                    >
+                      {line}
+                    </Typography>
+                  ))
+                )}
+              </Box>
+            );
+          })}
+        </Stack>
+      )}
+    </Box>
+  );
+}
+
 /**
  * 候选计划草稿：只保存候选，不创建任务、运行或写入授权。
  * 「确认并创建运行」会提交候选摘要、输入版本与预算，服务端再次校验。
@@ -443,6 +541,8 @@ export default function PlanCandidateDialog({
             </Typography>
           </Alert>
         )}
+
+        {current && <PlanDefenseStrip checks={current.planDefenseChecks} />}
 
         <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
           <StatusChip value={current?.status ?? 'GENERATING'} />

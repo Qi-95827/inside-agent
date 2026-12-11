@@ -29,6 +29,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** Agent 实例、实际装配、定义/技能/工具授权和模型与工具调用记录。 */
 @Service
 public class AgentAssemblyRecordService {
+  /**
+   * 运行期可信只读子实例登记表（0 DDL）。
+   *
+   * <p>唯一登记点是 {@code ReadOnlySubagentRunner.launch} 在子实例行插入成功之后；注销必须使用同一
+   * {@link SubagentRegistration} 凭证，避免旧派发误删后来者。该表不跨进程/重启持久化，重启后只能重新派发。
+   */
+  private final Map<RegistrationKey, SubagentRegistration> trustedReadonlySubagents =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
   private final AgentConfigurationRepository agentConfiguration;
   private final HandoffRepository handoffRows;
   private final TransactionTemplate tx;
@@ -67,8 +76,7 @@ public class AgentAssemblyRecordService {
   /** 读取真实实例所认领节点的定义；历史节点没有记录时返回空。 */
   public PlannedDefinition plannedDefinitionForAgent(String runId, String agentId) {
     UUID instanceId = UUID.fromString(agentId);
-    var matching =
-        plans.find(runId).stream().filter(node -> instanceId.equals(node.agentId())).toList();
+    var matching = matchingNodes(runId, instanceId);
     if (matching.size() != 1) throw new IllegalStateException("Agent 与计划节点的归属不一致。");
     var node = matching.getFirst();
     if (node.definitionRef() != null && node.definitionSha256() == null) {
@@ -79,6 +87,80 @@ public class AgentAssemblyRecordService {
 
   /** 历史计划引用和摘要可同时为空；不根据当前定义伪造历史摘要。 */
   public record PlannedDefinition(AgentDefinitionRef reference, String sha256) {}
+
+  /** 可信只读子实例的不可变登记凭证；注销按同一实例精确配对。 */
+  public record SubagentRegistration(
+      String runId, String agentId, AgentRole role, UUID token) {}
+
+  private record RegistrationKey(String runId, String agentId) {}
+
+  /**
+   * 登记运行期可信只读子实例。调用方必须是唯一真实派发器，且只能在此前成功插入子实例行后调用。
+   */
+  public SubagentRegistration registerReadonlySubagent(
+      String runId, String agentId, AgentRole role) {
+    if (runId == null || agentId == null || role == null)
+      throw new IllegalArgumentException("只读子实例登记参数无效。");
+    var registration = new SubagentRegistration(runId, agentId, role, UUID.randomUUID());
+    trustedReadonlySubagents.put(new RegistrationKey(runId, agentId), registration);
+    return registration;
+  }
+
+  /** 仅注销同一凭证；旧派发不得删除后来者的登记。 */
+  public void unregisterReadonlySubagent(SubagentRegistration registration) {
+    if (registration == null) return;
+    trustedReadonlySubagents.remove(
+        new RegistrationKey(registration.runId(), registration.agentId()), registration);
+  }
+
+  /**
+   * 可信只读子实例的装配落库通道（0 DDL）。
+   *
+   * <p>必须同时满足：命中活跃登记、未认领任何计划节点、角色与登记/数据库一致、工具快照不含写工具与
+   * 二次派发工具。任一失败都在任何定义/技能/工具/装配写入之前抛出，且整个事务回滚。
+   */
+  public void recordSubagentAssembly(
+      String runId, String agentId, AgentAssemblySnapshot snapshot) {
+    tx.executeWithoutResult(
+        ignored -> {
+          var selected = snapshot.components();
+          var registration =
+              trustedReadonlySubagents.get(new RegistrationKey(runId, agentId));
+          if (registration == null)
+            throw new IllegalStateException("只读子实例缺少可信派生登记，不能记录装配。");
+          UUID instanceId = UUID.fromString(agentId);
+          if (!matchingNodes(runId, instanceId).isEmpty())
+            throw new IllegalStateException("只读子实例不得认领计划节点。");
+          AgentRole actualRole = tasks.agentRole(runId, agentId);
+          if (actualRole != registration.role()
+              || actualRole != selected.authorization().profile())
+            throw new IllegalStateException("只读子实例角色与可信登记或装配快照不一致。");
+          boolean writeGranted =
+              selected.tools().entrySet().stream()
+                  .anyMatch(
+                      entry ->
+                          entry.getKey() == null
+                              || entry.getKey() == ToolKind.SUBAGENT_READONLY_EXPLORE
+                              || dev.workbench.framework.tool.ToolContracts.effectFor(entry.getKey())
+                                  == dev.workbench.framework.tool.ToolEffect.WRITE);
+          if (writeGranted)
+            throw new IllegalStateException("只读子实例不得携带写工具或二次派发工具。");
+          recordAgentDefinition(runId, agentId, selected.definition(), selected.definitionSha256());
+          recordAgentSkills(agentId, selected.skills());
+          recordAgentVersionedToolGrants(agentId, selected.tools());
+          try {
+            agentConfiguration.insertAssembly(
+                agentId, RecordSupport.now(), json.writeValueAsString(snapshot));
+          } catch (JsonProcessingException e) {
+            throw new IllegalStateException("只读子实例装配快照无法保存。", e);
+          }
+        });
+  }
+
+  private List<dev.workbench.framework.workflow.plan.PlanNode> matchingNodes(
+      String runId, UUID instanceId) {
+    return plans.find(runId).stream().filter(node -> instanceId.equals(node.agentId())).toList();
+  }
 
   /** 完整装配及兼容查询所需投影在同一事务内发布。 */
   public void recordAgentAssembly(String runId, String agentId, AgentAssemblySnapshot snapshot) {
@@ -204,7 +286,37 @@ public class AgentAssemblyRecordService {
       Integer output,
       String error,
       long duration) {
-    invocationRows.finishModel(id, status, input, output, error, duration, RecordSupport.now());
+    finishModel(id, status, input, output, error, duration, null);
+  }
+
+  /** M4：把厂商缓存账单与本地前缀诊断随结算一起写入，历史调用保持 null + UNREPORTED。 */
+  public void finishModel(
+      String id,
+      InvocationStatus status,
+      Integer input,
+      Integer output,
+      String error,
+      long duration,
+      dev.workbench.framework.control.ModelCallObservation observation) {
+    var value =
+        observation == null
+            ? dev.workbench.framework.control.ModelCallObservation.EMPTY
+            : observation;
+    invocationRows.finishModel(
+        id,
+        status,
+        input,
+        output,
+        error,
+        duration,
+        RecordSupport.now(),
+        value.vendorCacheHitTokens(),
+        value.vendorCacheMissTokens(),
+        value.vendorCacheWriteTokens(),
+        value.cacheBillingSource(),
+        value.prefixSha256(),
+        value.localPrefixHitRatio(),
+        value.prefixBreakBlockIndex());
   }
 
   public void startTool(String id, String runId, String agentId, String toolName) {

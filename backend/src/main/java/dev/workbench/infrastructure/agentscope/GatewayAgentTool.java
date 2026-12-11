@@ -46,7 +46,15 @@ final class GatewayAgentTool<T> extends ToolBase {
     this.effect = grant == null ? ToolContracts.effectFor(kind) : grant.effect();
     this.spec = spec;
     this.context = context;
-    this.gateway = new ToolGateway(context.json(), context.runtime(), context.failure());
+    this.gateway =
+        new ToolGateway(
+            context.json(),
+            context.runtime(),
+            context.failure(),
+            new ConservativeToolRiskPolicy(),
+            context.securityHooks(),
+            context.workspaceSnapshots(),
+            context.workspaceId());
     this.grant = grant;
   }
 

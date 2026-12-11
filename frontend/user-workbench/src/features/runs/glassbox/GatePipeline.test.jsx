@@ -69,4 +69,129 @@ describe('GatePipeline', () => {
     expect(screen.queryByTestId('gate-pipeline')).toBeNull();
     expect(screen.getByText('历史运行未采集网关逐项检查明细。')).toBeInTheDocument();
   });
+
+  it('H1 DENY 展开后展示规则、短路阶段与前后快照一致性证据', () => {
+    setModuleLocale('zh-CN');
+    const h1Checks = [
+      { gate: 'OWNERSHIP_AND_SCOPE', label: '身份', status: 'PASS', detail: '' },
+      { gate: 'TOOL_REGISTRY_GRANT', label: '注册', status: 'PASS', detail: '' },
+      { gate: 'PATH_WHITELIST', label: '路径', status: 'PASS', detail: '' },
+      {
+        gate: 'DECLARATIVE_SECURITY_HOOK',
+        label: '声明式安全 Hook',
+        status: 'DENY',
+        detail: '命中敏感文件规则',
+        evidence: {
+          shortCircuitStage: 'pre_tool_call',
+          ruleId: 'block-sensitive-env',
+          ruleSetSha256: 'a'.repeat(64),
+          beforeWorkspaceSha256: 'same-sha',
+          afterWorkspaceSha256: 'same-sha',
+          workspaceUnchanged: true
+        }
+      }
+    ];
+    render(
+      <GatePipeline
+        checks={h1Checks}
+        selected={-1}
+        context={{ toolKind: 'WORKSPACE_WRITE', effect: 'WRITE', resultStatus: 'REJECTED' }}
+      />
+    );
+    const evidence = screen.getByTestId('gate-hook-evidence');
+    expect(evidence).toHaveTextContent('block-sensitive-env');
+    expect(evidence).toHaveTextContent('pre_tool_call');
+    expect(evidence).toHaveTextContent('same-sha');
+    expect(evidence).toHaveTextContent('一致（未发生写入）');
+  });
+
+  it('H1 snapshots differ -> shows mismatched, never claims matched', () => {
+    setModuleLocale('en-US');
+    const h1Checks = [
+      { gate: 'PATH_WHITELIST', label: 'path', status: 'PASS', detail: '' },
+      {
+        gate: 'DECLARATIVE_SECURITY_HOOK',
+        label: 'hook',
+        status: 'DENY',
+        detail: 'blocked',
+        evidence: {
+          shortCircuitStage: 'pre_tool_call',
+          ruleId: 'block-sensitive-env',
+          beforeWorkspaceSha256: 'before-sha',
+          afterWorkspaceSha256: 'after-sha',
+          workspaceUnchanged: false
+        }
+      }
+    ];
+    render(
+      <GatePipeline
+        checks={h1Checks}
+        selected={-1}
+        context={{ toolKind: 'WORKSPACE_WRITE', effect: 'WRITE', resultStatus: 'REJECTED' }}
+      />
+    );
+    const evidence = screen.getByTestId('gate-hook-evidence');
+    expect(evidence).toHaveTextContent('before-sha');
+    expect(evidence).toHaveTextContent('after-sha');
+    expect(evidence).toHaveTextContent('Mismatched (difference observed)');
+    expect(evidence).not.toHaveTextContent('Matched (no write occurred)');
+  });
+
+  it('H1 disabled -> expanded evidence only says not recorded', () => {
+    setModuleLocale('en-US');
+    const h1Checks = [
+      { gate: 'PATH_WHITELIST', label: 'path', status: 'PASS', detail: '' },
+      {
+        gate: 'DECLARATIVE_SECURITY_HOOK',
+        label: 'hook',
+        status: 'NOT_ENABLED',
+        detail: 'hooks disabled',
+        evidence: { stage: 'pre_tool_call', enabled: false }
+      }
+    ];
+    render(
+      <GatePipeline
+        checks={h1Checks}
+        selected={-1}
+        context={{ toolKind: 'WORKSPACE_WRITE', effect: 'WRITE', resultStatus: 'SUCCEEDED' }}
+      />
+    );
+    expect(screen.getByTestId('gate-group-H1')).toHaveAttribute('data-status', 'NOT_ENABLED');
+    fireEvent.click(screen.getByTestId('gate-group-H1'));
+    const evidence = screen.getByTestId('gate-hook-evidence');
+    expect(evidence).toHaveTextContent('Not recorded');
+    expect(evidence).not.toHaveTextContent('Matched (no write occurred)');
+    expect(evidence).not.toHaveTextContent('block-sensitive-env');
+  });
+
+  it('H1 require approval -> warning status with honest missing short-circuit stage', () => {
+    setModuleLocale('en-US');
+    const h1Checks = [
+      { gate: 'PATH_WHITELIST', label: 'path', status: 'PASS', detail: '' },
+      {
+        gate: 'DECLARATIVE_SECURITY_HOOK',
+        label: 'hook',
+        status: 'REQUIRE_APPROVAL',
+        detail: 'needs human approval',
+        evidence: {
+          stage: 'pre_tool_call',
+          ruleId: 'approve-sensitive-write',
+          ruleSetSha256: 'd'.repeat(64),
+          matched: true
+        }
+      }
+    ];
+    render(
+      <GatePipeline
+        checks={h1Checks}
+        selected={-1}
+        context={{ toolKind: 'WORKSPACE_WRITE', effect: 'WRITE', resultStatus: 'SUCCEEDED' }}
+      />
+    );
+    expect(screen.getByTestId('gate-group-H1')).toHaveAttribute('data-status', 'REQUIRE_APPROVAL');
+    fireEvent.click(screen.getByTestId('gate-group-H1'));
+    const evidence = screen.getByTestId('gate-hook-evidence');
+    expect(evidence).toHaveTextContent('approve-sensitive-write');
+    expect(evidence).toHaveTextContent('Not recorded');
+  });
 });

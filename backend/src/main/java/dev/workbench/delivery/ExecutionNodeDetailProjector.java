@@ -1,5 +1,6 @@
 package dev.workbench.delivery;
 
+import static dev.workbench.delivery.ExecutionViewSupport.doubleValue;
 import static dev.workbench.delivery.ExecutionViewSupport.integer;
 import static dev.workbench.delivery.ExecutionViewSupport.label;
 import static dev.workbench.delivery.ExecutionViewSupport.longValue;
@@ -32,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /** 单节点详情与尝试、模型、工具、检查、交接和事件证据投影。 */
@@ -46,6 +48,8 @@ final class ExecutionNodeDetailProjector {
   private final dev.workbench.ownership.OwnershipService ownership;
   private final dev.workbench.store.GlassboxTraceStore traces;
   private final dev.workbench.framework.agent.definition.AgentDefinitionCatalog definitions;
+  /** 只读子分队双账本；独立验证装配没有该存储时按「未派出」投影。 */
+  private final dev.workbench.store.SubagentLedgerStore subagentLedger;
 
   ExecutionNodeDetailProjector(
       RunStateStore runs,
@@ -57,6 +61,21 @@ final class ExecutionNodeDetailProjector {
       dev.workbench.ownership.OwnershipService ownership,
       dev.workbench.store.GlassboxTraceStore traces,
       dev.workbench.framework.agent.definition.AgentDefinitionCatalog definitions) {
+    this(runs, agents, plans, workflows, events, graph, ownership, traces, definitions, null);
+  }
+
+  @Autowired
+  ExecutionNodeDetailProjector(
+      RunStateStore runs,
+      AgentAssemblyRecordService agents,
+      PlanService plans,
+      WorkflowExecutionService workflows,
+      EventRepository events,
+      ExecutionGraphProjector graph,
+      dev.workbench.ownership.OwnershipService ownership,
+      dev.workbench.store.GlassboxTraceStore traces,
+      dev.workbench.framework.agent.definition.AgentDefinitionCatalog definitions,
+      dev.workbench.store.SubagentLedgerStore subagentLedger) {
     this.runs = runs;
     this.agents = agents;
     this.plans = plans;
@@ -66,6 +85,7 @@ final class ExecutionNodeDetailProjector {
     this.ownership = ownership;
     this.traces = traces;
     this.definitions = definitions;
+    this.subagentLedger = subagentLedger;
   }
 
   NodeDetail detail(String runId, String nodeIdText) {
@@ -104,6 +124,13 @@ final class ExecutionNodeDetailProjector {
     }
     var modelPayloads = traces.modelPayloadsByIds(runId, nodeModelCallIds);
     var toolTraces = traces.toolTracesByIds(runId, nodeToolCallIds);
+    var attemptViews =
+        attempts.stream()
+            .map(
+                attempt ->
+                    attemptView(
+                        attempt, models, tools, agentRows, assemblies, modelPayloads, toolTraces))
+            .toList();
     return new NodeDetail(
         ExecutionViewService.SCHEMA_VERSION,
         Instant.now().toString(),
@@ -114,12 +141,7 @@ final class ExecutionNodeDetailProjector {
             ExecutionViewSupport.groupAttempts(allAttempts),
             ExecutionViewSupport.groupChecks(allChecks)),
         graph.dependencies(nodes, node),
-        attempts.stream()
-            .map(
-                attempt ->
-                    attemptView(
-                        attempt, models, tools, agentRows, assemblies, modelPayloads, toolTraces))
-            .toList(),
+        attemptViews,
         checks.stream().map(this::checkView).toList(),
         handoffs.stream()
             .filter(handoff -> nodeId.equals(handoff.receiverNodeId()))
@@ -145,7 +167,74 @@ final class ExecutionNodeDetailProjector {
             .toList(),
         nodeEvents(runId, nodeId),
         nodeResult(node, attempts, checks, agentRows),
-        toolFunnel(node, attempts, assemblies));
+        toolFunnel(node, attempts, assemblies),
+        // 按需翻书清单只来自真实调用记录与入参；解析不出标识就不补造。
+        openedSkillIds(attemptViews),
+        // 归属已在方法入口经 ownership.requireRun 校验，这里只读取本节点的真实派发行。
+        subagentLedger(runId, nodeId, nodeAgentIds));
+  }
+
+  /** 本节点真实派发过的只读子分队账本；没有存储或没有记录时返回空列表（未派出）。 */
+  private List<ExecutionViewService.SubagentLedgerView> subagentLedger(
+      String runId, UUID nodeId, java.util.Set<String> nodeAgentIds) {
+    if (subagentLedger == null) return List.of();
+    return subagentLedger.forNode(runId, nodeId.toString(), nodeAgentIds).stream()
+        .map(
+            entry ->
+                new ExecutionViewService.SubagentLedgerView(
+                    entry.id(),
+                    entry.subagentCallId(),
+                    entry.purpose(),
+                    entry.depth(),
+                    entry.toolCalls(),
+                    entry.parentSavedTokensEst(),
+                    entry.subagentInputTokens(),
+                    entry.subagentOutputTokens(),
+                    entry.subagentCostMicros(),
+                    entry.status(),
+                    entry.createdAt()))
+        .toList();
+  }
+
+  /** 本节点真实发生过的按需翻书技能标识；顺序按首次出现，重复翻阅只记一次。 */
+  static List<String> openedSkillIds(List<AttemptView> attempts) {
+    var opened = new java.util.LinkedHashSet<String>();
+    for (var attempt : attempts == null ? List.<AttemptView>of() : attempts) {
+      for (var tool : attempt.tools()) {
+        if (!isSkillManualCall(tool.name())) continue;
+        // 只有真实成功的调用才算「翻开过」：被拒绝/失败的调用即使留了入参也不能冒充成功阅读。
+        if (!successfulToolCall(tool)) continue;
+        String skillId = skillIdOf(tool.trace());
+        if (skillId != null && !skillId.isBlank()) opened.add(skillId);
+      }
+    }
+    return List.copyOf(opened);
+  }
+
+  /** 成功口径与调用记录一致：终态必须是 COMPLETED 且没有失败摘要。 */
+  private static boolean successfulToolCall(ToolCallView tool) {
+    return dev.workbench.domain.InvocationStatus.COMPLETED.name().equals(tool.status())
+        && (tool.errorMessage() == null || tool.errorMessage().isBlank());
+  }
+
+  /** 记录名与模型侧工具名都接受：历史记录可能只有其中之一。 */
+  private static boolean isSkillManualCall(String toolName) {
+    return dev.workbench.agent.SkillManualReadTool.TOOL_NAME.equals(toolName)
+        || dev.workbench.domain.ToolKind.SKILL_MANUAL_READ.name().equals(toolName);
+  }
+
+  /**
+   * 从工具入参里取 skillId。
+   *
+   * <p>技能标识被限制在 {@code [A-Za-z0-9._-]}，因此这里不需要完整 JSON 解析；正文里出现同样的
+   * 键也只是普通文本，不会被当成一次翻阅。入参缺失（历史载荷已清理）时返回 null。
+   */
+  private static String skillIdOf(dev.workbench.framework.trace.GlassboxModels.ToolCallTrace trace) {
+    if (trace == null || trace.inputArgs() == null || trace.inputArgs().isBlank()) return null;
+    var matcher =
+        java.util.regex.Pattern.compile("\"skillId\"\\s*:\\s*\"([A-Za-z0-9._-]{1,64})\"")
+            .matcher(trace.inputArgs());
+    return matcher.find() ? matcher.group(1) : null;
   }
 
   /**
@@ -271,7 +360,14 @@ final class ExecutionNodeDetailProjector {
         nullable(row.get("CREATED_AT")),
         nullable(row.get("UPDATED_AT")),
         nullable(row.get("ERROR_MESSAGE")),
-        id == null ? null : payloads.get(id));
+        id == null ? null : payloads.get(id),
+        integer(row.get("VENDOR_CACHE_HIT_TOKENS")),
+        integer(row.get("VENDOR_CACHE_MISS_TOKENS")),
+        integer(row.get("VENDOR_CACHE_WRITE_TOKENS")),
+        nullable(row.get("CACHE_BILLING_SOURCE")),
+        nullable(row.get("PREFIX_SHA256")),
+        doubleValue(row.get("LOCAL_PREFIX_HIT_RATIO")),
+        integer(row.get("PREFIX_BREAK_BLOCK_INDEX")));
   }
 
   private ToolCallView toolView(

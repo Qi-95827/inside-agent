@@ -218,4 +218,79 @@ describe('AssemblyBlueprintPanel 工具漏斗', () => {
 
     expect(screen.getByTestId('assembly-mcp-mcp::notes::search')).toHaveTextContent('已放行');
   });
+
+  const jitAttempts = [
+    {
+      number: 1,
+      assembly: {
+        components: {
+          model: { mode: 'MOCK', name: 'mock' },
+          tools: {},
+          input: { sources: [] },
+          memoryMatches: [],
+          skillIndexCards: [
+            {
+              skillId: 'ANALYZE_EVIDENCE',
+              name: '问题分析',
+              summary: '先拆分三类信息：目标、证据、未知。',
+              source: 'BUILTIN'
+            }
+          ],
+          assemblyDurationMs: 37,
+          estimatedFirstTurnSavedTokens: 120
+        }
+      }
+    }
+  ];
+
+  it('JIT 索引卡、装配耗时、估算节省与已翻阅清单来自服务端真实字段', () => {
+    render(
+      <AssemblyBlueprintPanel
+        node={node}
+        attempts={jitAttempts}
+        toolFunnel={null}
+        openedSkillIds={['ANALYZE_EVIDENCE']}
+      />
+    );
+
+    expect(screen.getByTestId('assembly-jit-cards')).toHaveTextContent('1');
+    expect(screen.getByTestId('assembly-jit-ms')).toHaveTextContent('37');
+    expect(screen.getByTestId('assembly-jit-saved')).toHaveTextContent('120');
+    expect(screen.getByTestId('assembly-jit-card-ANALYZE_EVIDENCE')).toHaveTextContent(
+      '先拆分三类信息'
+    );
+    expect(screen.getByTestId('assembly-jit-card-ANALYZE_EVIDENCE')).toHaveTextContent('内置');
+    expect(screen.getByTestId('assembly-jit-opened')).toHaveTextContent('问题分析');
+  });
+
+  it('有索引但本节点没翻书时明说未触发，不显示成 0 本已翻阅', () => {
+    render(
+      <AssemblyBlueprintPanel
+        node={node}
+        attempts={jitAttempts}
+        toolFunnel={null}
+        openedSkillIds={[]}
+      />
+    );
+
+    expect(screen.getByTestId('assembly-jit-opened-title')).toHaveTextContent('已按需翻书（0）');
+    expect(screen.getByTestId('assembly-jit-not-opened')).toHaveTextContent('本节点未触发按需翻书');
+    expect(screen.queryByTestId('assembly-jit-opened')).not.toBeInTheDocument();
+  });
+
+  it('节点详情未返回翻阅清单时只说明缺失，不推测翻阅记录', () => {
+    render(<AssemblyBlueprintPanel node={node} attempts={jitAttempts} toolFunnel={null} />);
+
+    expect(screen.getByTestId('assembly-jit-opened-unknown')).toHaveTextContent(
+      '服务端未返回翻阅清单'
+    );
+  });
+
+  it('旧快照没有 JIT 字段时如实标注未记录，不补造卡片或耗时', () => {
+    render(<AssemblyBlueprintPanel node={node} attempts={attempts} toolFunnel={null} />);
+
+    expect(screen.getByTestId('assembly-jit-unrecorded')).toHaveTextContent('未记录 JIT 索引');
+    expect(screen.queryByTestId('assembly-jit-ms')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('assembly-jit-cards')).not.toBeInTheDocument();
+  });
 });

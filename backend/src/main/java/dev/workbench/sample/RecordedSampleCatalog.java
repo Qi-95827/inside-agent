@@ -27,7 +27,10 @@ import org.springframework.stereotype.Service;
 public class RecordedSampleCatalog {
   /** 允许对外暴露的标本标识白名单；未知标识一律 404，不扫描目录猜测。 */
   public static final List<String> SAMPLE_IDS =
-      List.of("sample_84f_bubble_sort", "sample_79b_path_blocked");
+      List.of(
+          "sample_84f_bubble_sort",
+          "sample_79b_path_blocked",
+          "sample_79b_hook_blocked");
 
   private static final String SAMPLE_ROOT = "samples/";
 

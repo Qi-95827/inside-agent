@@ -14,7 +14,9 @@ public final class InvocationQueries {
   public static final String MODEL_CALLS =
       """
       select i.id, i.runId, cast(i.status as String), i.createdAt, i.updatedAt,
-        i.agentId, i.modelName, i.inputTokens, i.outputTokens, i.durationMs, i.errorMessage
+        i.agentId, i.modelName, i.inputTokens, i.outputTokens, i.durationMs, i.errorMessage,
+        i.vendorCacheHitTokens, i.vendorCacheMissTokens, i.vendorCacheWriteTokens,
+        i.cacheBillingSource, i.prefixSha256, i.localPrefixHitRatio, i.prefixBreakBlockIndex
       from ModelInvocationEntity i where i.runId = :runId order by i.createdAt
       """;
 
@@ -60,7 +62,14 @@ public final class InvocationQueries {
   public static final String FINISH_MODEL =
       """
       update ModelInvocationEntity i set i.status = :status, i.inputTokens = :input,
-        i.outputTokens = :output, i.durationMs = :duration, i.errorMessage = :error, i.updatedAt = :time
+        i.outputTokens = :output, i.durationMs = :duration, i.errorMessage = :error, i.updatedAt = :time,
+        i.vendorCacheHitTokens = :vendorCacheHitTokens,
+        i.vendorCacheMissTokens = :vendorCacheMissTokens,
+        i.vendorCacheWriteTokens = :vendorCacheWriteTokens,
+        i.cacheBillingSource = :cacheBillingSource,
+        i.prefixSha256 = :prefixSha256,
+        i.localPrefixHitRatio = :localPrefixHitRatio,
+        i.prefixBreakBlockIndex = :prefixBreakBlockIndex
       where i.id = :id and i.status = :running
       """;
 

@@ -87,4 +87,71 @@ class AgentScopeExecutorPromptSectionsTest {
     System.setProperty("workbench.orchestration.max-react-iters", "25");
     assertEquals(25, AgentScopeExecutor.maxReActIters());
   }
+
+  /** 真实技能目录与真实正文：不 mock 文案，断言必须建立在生产 Markdown 之上。 */
+  private static java.util.List<dev.workbench.framework.skill.SkillManual> analystManuals() {
+    var registry = new dev.workbench.framework.skill.SkillRegistry();
+    return registry.forRole(AgentRole.ANALYST).stream()
+        .map(
+            skill ->
+                new dev.workbench.framework.skill.SkillManual(
+                    skill.id().name(),
+                    skill.name(),
+                    skill.version(),
+                    registry.guidance(skill.id(), "zh-CN"),
+                    false))
+        .toList();
+  }
+
+  @Test
+  void firstTurnInjectsIndexCardsOnlyWhenTheJitToolIsGranted() {
+    var manuals = analystManuals();
+    var index = dev.workbench.framework.skill.SkillCatalogIndex.build(manuals, 7);
+
+    var section = AgentScopeExecutor.skillSection(index, manuals, true, false);
+
+    assertTrue(section.contains("read_skill_manual(skillId)"), section);
+    assertTrue(section.contains("ANALYZE_EVIDENCE"), section);
+    assertTrue(section.contains("问题分析"), section);
+    // 正文里只有第三条方法句子才会出现这段文字，索引卡不可能包含它。
+    assertFalse(section.contains("发现授权文件不足以定位问题时"), "首轮不得注入全文：" + section);
+  }
+
+  @Test
+  void withoutTheJitToolTheFullPlaybookIsKept() {
+    var manuals = analystManuals();
+    var index = dev.workbench.framework.skill.SkillCatalogIndex.build(manuals, 7);
+
+    var section = AgentScopeExecutor.skillSection(index, manuals, false, false);
+
+    assertTrue(section.contains("内置技能方法（不授予额外权限）"), section);
+    assertTrue(section.contains("发现授权文件不足以定位问题时"), "无翻书工具时必须保留全文：" + section);
+  }
+
+  @Test
+  void emptySkillSetAddsNoSection() {
+    assertEquals(
+        "",
+        AgentScopeExecutor.skillSection(
+            dev.workbench.framework.skill.SkillCatalogIndex.empty(), List.of(), true, false));
+  }
+
+  @Test
+  void fallbackToFullPlaybooksRecordsNoEstimatedFirstTurnSaving() {
+    var longManual =
+        new dev.workbench.framework.skill.SkillManual(
+            "LONG_MANUAL", "长手册", 1, "方法正文。".repeat(400), false);
+    var index = dev.workbench.framework.skill.SkillCatalogIndex.build(List.of(longManual), 7, true);
+
+    assertEquals(
+        0L,
+        AgentScopeExecutor.estimatedFirstTurnSavedTokens(index, false),
+        "全文回退模式没有首轮节省，不能把索引假设写成已发生");
+    assertEquals(0L, AgentScopeExecutor.estimatedFirstTurnSavedTokens(null, true));
+    assertTrue(index.estimatedFirstTurnSavedTokens() > 0);
+    assertEquals(
+        index.estimatedFirstTurnSavedTokens(),
+        AgentScopeExecutor.estimatedFirstTurnSavedTokens(index, true),
+        "索引卡真实生效时才允许按当前语言卡片与全文的字符差估算");
+  }
 }

@@ -30,12 +30,20 @@ class PlanCandidateGenerationService {
   private static final String DEFAULT_INSTRUCTIONS =
       dev.workbench.framework.prompt.PromptResourceLoader.load("planning/plan-candidate.md");
 
+  /** 计划正文上限：同时约束首次解析与有界修复的输入规模。 */
+  private static final int MAX_PLAN_TEXT = 200_000;
+
+  /** 修复提示回传的原文片段上限，避免把超长错误输出再喂回模型。 */
+  private static final int MAX_REPAIR_EXCERPT = 4_000;
+
   private final PlanCandidateStoreService store;
   private final PlanCandidateWorkspaceService workspaces;
   private final PlanCandidateValidator validator;
   private final PlanCandidateModel model;
+
   /** 零外呼的本地规则规划器；{@code MOCK}/{@code LOCAL} 模式只走这里。 */
   private final LocalPlanCandidatePlanner localPlanner = new LocalPlanCandidatePlanner();
+
   private final ExecutionScopeResolver scopes;
   private final dev.workbench.ownership.OwnershipService ownership;
   private final dev.workbench.privateagent.PrivateAgentCatalog privateAgents;
@@ -133,8 +141,7 @@ class PlanCandidateGenerationService {
    *
    * <p>{@code MOCK}/{@code LOCAL} 只使用零外呼的本地规则规划器；{@code USER} 必须携带并通过当前用户
    * 已启用的连接校验，失效/停用/无权使用一律直接拒绝且绝不改选其他连接；{@code DEEPSEEK} 只有显式声明
-   * 且通过宿主机密钥校验时才允许。旧客户端未声明规划模式时（即使误携带执行模型连接），一律安全降级为
-   * 本地规则并剥离连接，绝不静默外呼默认 BYOK、旧连接或宿主机全局密钥。
+   * 且通过宿主机密钥校验时才允许。旧客户端未声明规划模式时（即使误携带执行模型连接），一律安全降级为 本地规则并剥离连接，绝不静默外呼默认 BYOK、旧连接或宿主机全局密钥。
    */
   private PlanningRoute planningRoute(PlanCandidateInput input) {
     String mode = input.planningModelMode();
@@ -278,6 +285,7 @@ class PlanCandidateGenerationService {
     var row = store.findById(id).orElse(null);
     if (row == null || !PlanCandidateStatus.GENERATING.name().equals(row.getStatus())) return;
     PlanCandidateModel.Reply reply = null;
+    PlanCandidateModel.Reply usedReply = null;
     try {
       PlanningAgentSnapshot planning = store.readPlanning(row.getAgentAliasesJson());
       String instructions =
@@ -291,43 +299,361 @@ class PlanCandidateGenerationService {
               + dev.workbench.framework.prompt.PromptResourceLoader.outputLanguageDirective(
                   input.locale());
       String planningJson = planningInput(input, planning);
+      boolean local = isLocalMode(input.planningModelMode());
       reply =
-          isLocalMode(input.planningModelMode())
+          local
               ? localPlanner.propose(instructions, planningJson)
               : model.propose(instructions, planningJson, input.modelConnectionId());
-      if (reply.text() == null || reply.text().length() > 200_000)
-        throw new IllegalStateException("模型返回内容为空或超出计划容量。");
-      PlanCandidateDraft draft =
-          json.readerFor(PlanCandidateDraft.class)
-              .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-              .readValue(reply.text());
-      var result = validator.validate(draft, input, row.getOwnerScopeKey(), planning);
+      // 第 1 道防线：先剥离 Markdown 围栏/前后噪声，再反序列化；失败最多触发一次有界修复。
+      FenceOutcome outcome =
+          local
+              ? readLocalPlan(reply)
+              : readExternalPlan(id, input, instructions, planningJson, reply);
+      usedReply = outcome.reply();
+      store.rememberFence(id, outcome.check());
+      if (outcome.draft() == null) {
+        store.settle(
+            id,
+            PlanCandidateStatus.FAILED,
+            null,
+            null,
+            null,
+            List.of(unparseableMessage(outcome.check())),
+            usedReply);
+        return;
+      }
+      var result = validator.validate(outcome.draft(), input, row.getOwnerScopeKey(), planning);
       store.settle(
           id,
           result.valid() ? PlanCandidateStatus.READY : PlanCandidateStatus.INVALID,
           result.valid() ? result.candidateSha256() : null,
-          store.write(result.valid() ? result.normalized() : draft),
+          store.write(result.valid() ? result.normalized() : outcome.draft()),
           result.valid() ? bindingJson(result.nodes()) : null,
           result.errors(),
-          reply);
-    } catch (JsonProcessingException e) {
+          usedReply);
+    } catch (RuntimeException e) {
+      String reason = e.getMessage() == null ? "计划生成失败。" : e.getMessage();
+      if (reason.length() > 500) reason = reason.substring(0, 499) + "…";
       store.settle(
           id,
           PlanCandidateStatus.FAILED,
           null,
           null,
           null,
-          List.of("模型返回的计划不是可解析的 JSON。可以重试或改用固定模板。"),
-          reply);
-    } catch (RuntimeException e) {
-      String reason = e.getMessage() == null ? "计划生成失败。" : e.getMessage();
-      if (reason.length() > 500) reason = reason.substring(0, 499) + "…";
-      store.settle(id, PlanCandidateStatus.FAILED, null, null, null, List.of(reason), reply);
+          List.of(reason),
+          usedReply == null ? reply : usedReply);
     }
   }
 
   private static boolean isLocalMode(String mode) {
     return mode == null || "MOCK".equals(mode) || "LOCAL".equals(mode);
+  }
+
+  /** 一次生成实际发生的解析事实：正式草稿（可能为 null）、防线结论、真实消耗的模型回复。 */
+  private record FenceOutcome(
+      PlanCandidateDraft draft, PlanDefenseCheck check, PlanCandidateModel.Reply reply) {}
+
+  /**
+   * 本地规则规划：零外呼、输出由服务端序列化，不可能带围栏。
+   *
+   * <p>因此第 1 道防线记为 NOT_APPLICABLE 而不是伪造成「通过」；这里不做任何模型修复。
+   */
+  private FenceOutcome readLocalPlan(PlanCandidateModel.Reply reply) {
+    String text = reply == null ? null : reply.text();
+    var applicable =
+        PlanDefenseCheck.notApplicable(PlanDefenseCheck.JSON_FENCE_STRIP, "本地规则规划不经过模型文本，围栏剥离不适用。");
+    if (text == null || text.isBlank() || text.length() > MAX_PLAN_TEXT)
+      return new FenceOutcome(
+          null,
+          PlanDefenseCheck.fail(
+              PlanDefenseCheck.JSON_FENCE_STRIP,
+              "本地规则输出为空或超出计划容量（本不应发生）。",
+              0,
+              List.of("repairAttempts=0", "textLength=" + (text == null ? 0 : text.length()))),
+          reply);
+    try {
+      return new FenceOutcome(parsePlan(text), applicable, reply);
+    } catch (JsonProcessingException e) {
+      return new FenceOutcome(
+          null,
+          PlanDefenseCheck.fail(
+              PlanDefenseCheck.JSON_FENCE_STRIP,
+              "本地规则输出不是合法 JSON（本不应发生）。",
+              0,
+              fenceEvidence(false, 0, false, null, e)),
+          reply);
+    }
+  }
+
+  /**
+   * 外呼模型的解析与有界修复。
+   *
+   * <p>最多两次模型调用：首次原文（剥离围栏后）解析失败才发起一次修复；修复前必须同时满足「线程未被 取消」与「数据库仍为 GENERATING」，因此取消后绝不产生第二次外呼。修复仍失败则以
+   * FAIL 结算， 绝不无界重试。
+   */
+  private FenceOutcome readExternalPlan(
+      String id,
+      PlanCandidateInput input,
+      String instructions,
+      String planningJson,
+      PlanCandidateModel.Reply firstReply) {
+    String raw = firstReply == null ? null : firstReply.text();
+    if (raw == null || raw.isBlank() || raw.length() > MAX_PLAN_TEXT)
+      return new FenceOutcome(
+          null,
+          PlanDefenseCheck.fail(
+              PlanDefenseCheck.JSON_FENCE_STRIP,
+              "模型返回内容为空或超出计划容量，未触发有界修复。",
+              0,
+              List.of(
+                  "fenceStripped=false",
+                  "repairAttempts=0",
+                  "textLength=" + (raw == null ? 0 : raw.length()))),
+          firstReply);
+
+    var cleaned = PlanFence.strip(raw);
+    JsonProcessingException failure = null;
+    PlanCandidateDraft draft = null;
+    try {
+      draft = parsePlan(cleaned.text());
+    } catch (JsonProcessingException e) {
+      failure = e;
+    }
+    if (draft != null) {
+      var check =
+          cleaned.stripped()
+              ? PlanDefenseCheck.pass(
+                  PlanDefenseCheck.JSON_FENCE_STRIP,
+                  "已剥离 Markdown 围栏或前后噪声后解析成功，未触发模型修复。",
+                  0,
+                  fenceEvidence(true, 0, false, null, null))
+              : PlanDefenseCheck.pass(
+                  PlanDefenseCheck.JSON_FENCE_STRIP,
+                  "模型原文即为合法 JSON 对象，未触发格式修复。",
+                  fenceEvidence(false, 0, false, null, null));
+      return new FenceOutcome(draft, check, firstReply);
+    }
+    // 已取消或已结算时立刻收手：不为一份不会落库的候选烧掉第二次外呼。
+    if (!canRepair(id)) {
+      return new FenceOutcome(
+          null,
+          PlanDefenseCheck.fail(
+              PlanDefenseCheck.JSON_FENCE_STRIP,
+              "候选已取消或已结算，解析失败后未触发有界修复。",
+              0,
+              fenceEvidence(cleaned.stripped(), 0, false, failure, null)),
+          firstReply);
+    }
+    var repairReply =
+        model.propose(
+            repairInstructions(instructions),
+            repairInput(planningJson, raw, failure),
+            input.modelConnectionId());
+    var merged = mergeReplies(firstReply, repairReply);
+    var second = repairReply == null ? null : PlanFence.strip(repairReply.text());
+    PlanCandidateDraft repairedDraft = null;
+    JsonProcessingException finalFailure = failure;
+    if (second != null
+        && second.text() != null
+        && !second.text().isBlank()
+        && second.text().length() <= MAX_PLAN_TEXT) {
+      try {
+        repairedDraft = parsePlan(second.text());
+      } catch (JsonProcessingException e) {
+        finalFailure = e;
+      }
+    }
+    if (repairedDraft != null)
+      return new FenceOutcome(
+          repairedDraft,
+          PlanDefenseCheck.pass(
+              PlanDefenseCheck.JSON_FENCE_STRIP,
+              "首次解析失败，已触发 1 次有界格式修复并解析成功。",
+              PlanDefenseCheck.MAX_REPAIR_ATTEMPTS,
+              fenceEvidence(
+                  cleaned.stripped() || second.stripped(),
+                  PlanDefenseCheck.MAX_REPAIR_ATTEMPTS,
+                  true,
+                  null,
+                  failure)),
+          merged);
+    return new FenceOutcome(
+        null,
+        PlanDefenseCheck.fail(
+            PlanDefenseCheck.JSON_FENCE_STRIP,
+            "首次解析失败且 1 次有界格式修复仍未通过。",
+            PlanDefenseCheck.MAX_REPAIR_ATTEMPTS,
+            fenceEvidence(
+                cleaned.stripped(),
+                PlanDefenseCheck.MAX_REPAIR_ATTEMPTS,
+                false,
+                finalFailure,
+                failure)),
+        merged);
+  }
+
+  private PlanCandidateDraft parsePlan(String text) throws JsonProcessingException {
+    return json.readerFor(PlanCandidateDraft.class)
+        .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+        .readValue(text);
+  }
+
+  /** 第二次模型调用前的双保险：线程未被取消，且数据库仍处于生成中。 */
+  private boolean canRepair(String id) {
+    if (Thread.currentThread().isInterrupted()) return false;
+    var fresh = store.findById(id).orElse(null);
+    return fresh != null && PlanCandidateStatus.GENERATING.name().equals(fresh.getStatus());
+  }
+
+  /** 有界修复的追加指令：只要求重新输出同一个 JSON 对象，不改变业务要求。 */
+  private static String repairInstructions(String instructions) {
+    return instructions
+        + "\n\n【有界格式修复】上一次输出无法解析为单个 JSON 对象。"
+        + "请只重新输出同一个计划，并且必须是一个 JSON 对象本身："
+        + "禁止 Markdown 代码块围栏、禁止解释性文字、禁止在对象前后添加任何内容。";
+  }
+
+  /** 有界修复的输入：原始任务输入 + 解析失败位置 + 受限的原文片段。 */
+  private String repairInput(
+      String planningJson, String previousText, JsonProcessingException error) {
+    var location = error == null ? null : error.getLocation();
+    String where =
+        location == null
+            ? ""
+            : "（第 " + location.getLineNr() + " 行第 " + location.getColumnNr() + " 列）";
+    String message = error == null ? "" : abbreviate(error.getOriginalMessage(), 240);
+    return planningJson
+        + "\n\n上一次输出无法解析为单个 JSON 对象"
+        + where
+        + (message.isBlank() ? "。" : "：" + message + "。")
+        + "\n上一次输出片段：\n"
+        + excerpt(previousText)
+        + "\n\n请只输出一个合法 JSON 对象：不要 Markdown 围栏、不要解释、不要在对象前后添加任何内容。";
+  }
+
+  /** 两次外呼的用量必须相加；任何一次未知都保持未知，绝不补写成 0。 */
+  private static PlanCandidateModel.Reply mergeReplies(
+      PlanCandidateModel.Reply first, PlanCandidateModel.Reply second) {
+    if (first == null) return second;
+    if (second == null) return first;
+    String modelName = second.modelName() == null ? first.modelName() : second.modelName();
+    return new PlanCandidateModel.Reply(
+        second.text(),
+        modelName,
+        sumTokens(first.inputTokens(), second.inputTokens()),
+        sumTokens(first.outputTokens(), second.outputTokens()));
+  }
+
+  private static Integer sumTokens(Integer first, Integer second) {
+    if (first == null || second == null) return null;
+    long total = (long) first + (long) second;
+    return total > Integer.MAX_VALUE ? null : (int) total;
+  }
+
+  private static List<String> fenceEvidence(
+      boolean stripped,
+      int repairAttempts,
+      boolean repaired,
+      JsonProcessingException error,
+      JsonProcessingException firstError) {
+    var evidence = new ArrayList<String>();
+    evidence.add("fenceStripped=" + stripped);
+    evidence.add("repairAttempts=" + repairAttempts);
+    evidence.add("repaired=" + repaired);
+    appendError(evidence, "firstError", firstError);
+    appendError(evidence, "error", error);
+    return evidence;
+  }
+
+  private static void appendError(
+      List<String> evidence, String prefix, JsonProcessingException error) {
+    if (error == null) return;
+    var location = error.getLocation();
+    if (location != null) {
+      evidence.add(prefix + "Line=" + location.getLineNr());
+      evidence.add(prefix + "Column=" + location.getColumnNr());
+    }
+    evidence.add(prefix + "Message=" + abbreviate(error.getOriginalMessage(), 180));
+  }
+
+  /** 失败原因必须给出可操作的信息：是否修复过、错在第几行第几列。 */
+  private static String unparseableMessage(PlanDefenseCheck check) {
+    String line = evidenceValue(check.evidence(), "errorLine=");
+    String column = evidenceValue(check.evidence(), "errorColumn=");
+    if (line == null) {
+      line = evidenceValue(check.evidence(), "firstErrorLine=");
+      column = evidenceValue(check.evidence(), "firstErrorColumn=");
+    }
+    String where = line == null || column == null ? "" : "（第 " + line + " 行第 " + column + " 列）";
+    String repair = check.repairAttempts() > 0 ? "已尝试 1 次有界格式修复；" : "未触发格式修复；";
+    return "模型返回的计划不是可解析的 JSON" + where + "。" + repair + "可以重试或改用固定模板。";
+  }
+
+  private static String evidenceValue(List<String> evidence, String prefix) {
+    for (String item : evidence)
+      if (item.startsWith(prefix)) return item.substring(prefix.length());
+    return null;
+  }
+
+  private static String excerpt(String text) {
+    if (text == null) return "";
+    String value = text.strip();
+    return value.length() <= MAX_REPAIR_EXCERPT
+        ? value
+        : value.substring(0, MAX_REPAIR_EXCERPT) + "…";
+  }
+
+  private static String abbreviate(String value, int maximum) {
+    if (value == null) return "";
+    String text = value.strip();
+    return text.length() <= maximum ? text : text.substring(0, maximum - 1) + "…";
+  }
+
+  /** 单个 JSON 对象的确定性剥离结果；只切掉围栏与前后噪声，绝不改写正文。 */
+  record FenceStrip(String text, boolean stripped) {}
+
+  /** 围栏/散文明剥离：找首个 `{` 起、按花括号配平截断，其余交给 Jackson 精确报错。 */
+  static final class PlanFence {
+    private PlanFence() {}
+
+    static FenceStrip strip(String raw) {
+      if (raw == null) return new FenceStrip("", false);
+      String text = raw.strip();
+      int start = text.indexOf('{');
+      if (start < 0) return new FenceStrip(text, false);
+      boolean stripped = start > 0;
+      if (stripped) text = text.substring(start);
+      int end = balancedEnd(text);
+      if (end > 0 && end < text.length()) {
+        text = text.substring(0, end);
+        stripped = true;
+      }
+      return new FenceStrip(text.strip(), stripped);
+    }
+
+    /** 返回首个配平对象的结束下标（不含）；未配平返回 -1。 */
+    private static int balancedEnd(String text) {
+      if (text.isEmpty() || text.charAt(0) != '{') return -1;
+      int depth = 0;
+      boolean inString = false;
+      boolean escaped = false;
+      for (int index = 0; index < text.length(); index++) {
+        char current = text.charAt(index);
+        if (inString) {
+          if (escaped) escaped = false;
+          else if (current == '\\') escaped = true;
+          else if (current == '"') inString = false;
+          continue;
+        }
+        if (current == '"') inString = true;
+        else if (current == '{') depth++;
+        else if (current == '}') {
+          depth--;
+          if (depth == 0) return index + 1;
+        }
+      }
+      return -1;
+    }
   }
 
   private String bindingJson(List<PlanCandidateValidator.ResolvedNode> nodes) {

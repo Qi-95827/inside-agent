@@ -93,6 +93,9 @@ public record WorkflowTemplate(
      * 这三类能力）完全一致，收口包 G-2 之后由标准工作流承载同一行为。
      */
     public boolean permits(ToolKind tool) {
+      // 按需翻书只回读本节点已绑定的技能手册；只读子分队只检索父节点已授权文件，二者都不扩大模板权限。
+      if (tool == ToolKind.SKILL_MANUAL_READ || tool == ToolKind.SUBAGENT_READONLY_EXPLORE)
+        return true;
       if (hasWorkspace())
         return tool == ToolKind.WORKSPACE_READ
             || tool == ToolKind.WORKSPACE_SEARCH

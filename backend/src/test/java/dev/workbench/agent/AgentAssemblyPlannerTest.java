@@ -19,16 +19,29 @@ class AgentAssemblyPlannerTest {
   @Test
   void computesAuthorizedToolsSkillsAndProtocolVersions() {
     var isolated = planner.plan(AgentRole.ANALYST, false, 0, false);
-    assertEquals(Map.of(ToolKind.SIMULATED_INSPECTION, 1), isolated.toolVersions());
+    // JIT 按需翻书是只读工具：没有工作区也保留，首轮只给索引卡。
+    assertEquals(
+        Map.of(ToolKind.SIMULATED_INSPECTION, 1, ToolKind.SKILL_MANUAL_READ, 1),
+        isolated.toolVersions());
     assertEquals(SkillId.ANALYZE_EVIDENCE, isolated.skills().getFirst().id());
     var readOnly = planner.plan(AgentRole.CODER, true, 1, false);
     assertEquals(
-        Map.of(ToolKind.WORKSPACE_READ, 1, ToolKind.WORKSPACE_SEARCH, 1), readOnly.toolVersions());
+        Map.of(
+            ToolKind.WORKSPACE_READ, 1,
+            ToolKind.WORKSPACE_SEARCH, 1,
+            ToolKind.SKILL_MANUAL_READ, 1,
+            ToolKind.SUBAGENT_READONLY_EXPLORE, 1),
+        readOnly.toolVersions());
     var multiFile = planner.plan(AgentRole.CODER, true, 2, true);
     assertEquals(
         Map.of(
-            ToolKind.WORKSPACE_READ, 2, ToolKind.WORKSPACE_SEARCH, 1, ToolKind.WORKSPACE_WRITE, 2),
+            ToolKind.WORKSPACE_READ, 2,
+            ToolKind.WORKSPACE_SEARCH, 1,
+            ToolKind.WORKSPACE_WRITE, 2,
+            ToolKind.SKILL_MANUAL_READ, 1,
+            ToolKind.SUBAGENT_READONLY_EXPLORE, 1),
         multiFile.toolVersions());
+    // 审查角色仍为零工具：不因为没有按需翻书工具而改变其权限契约。
     assertTrue(planner.plan(AgentRole.REVIEWER, true, 2, true).toolVersions().isEmpty());
     assertThrows(UnsupportedOperationException.class, () -> multiFile.toolVersions().clear());
     assertThrows(UnsupportedOperationException.class, () -> multiFile.skills().clear());

@@ -227,6 +227,60 @@ export const BUILT_IN_TOOLS_INVENTORY: BuiltInToolInventoryItem[] = [
     },
     linkedTopicId: 'mcp-governance',
     linkedNodeId: 'provider'
+  },
+  {
+    toolKind: 'SKILL_MANUAL_READ',
+    displayName: { 'zh-CN': '按需读取技能手册', 'en-US': 'Read Skill Manual on Demand' },
+    category: 'builtin',
+    effect: 'READ_ONLY',
+    allowedRoles: ['ANALYST', 'CODER'],
+    providerBean: 'skillManualReadProvider',
+    implementationClasses: ['SkillManualReadTool', 'SkillCatalogIndex'],
+    sourcePaths: [
+      'backend/src/main/java/dev/workbench/agent/SkillManualReadTool.java',
+      'backend/src/main/java/dev/workbench/framework/skill/SkillCatalogIndex.java',
+      'backend/src/main/java/dev/workbench/agent/BuiltInToolProviders.java'
+    ],
+    securityConstraints: {
+      'zh-CN':
+        '只回读本节点已绑定的技能手册；未知、越权或他人角色手册一律在 Gate 03 拒绝，正文始终包裹为不可信数据。',
+      'en-US':
+        'Reads only manuals bound to this node; unknown, cross-role or unauthorized ids fail Gate 03 and bodies stay untrusted.'
+    },
+    compatibilityNote: {
+      'zh-CN': '首轮只注入技能索引卡；未授予该工具的节点继续使用完整手册，避免能力静默缩水。',
+      'en-US':
+        'First turn injects index cards only; nodes without the tool keep full manuals so capability never shrinks silently.'
+    },
+    linkedTopicId: 'tool-gateway',
+    linkedNodeId: 'gate1'
+  },
+  {
+    toolKind: 'SUBAGENT_READONLY_EXPLORE',
+    displayName: { 'zh-CN': '只读子分队探索', 'en-US': 'Read-Only Sub-Scout' },
+    category: 'builtin',
+    effect: 'READ_ONLY',
+    allowedRoles: ['ANALYST', 'CODER'],
+    providerBean: 'subagentReadonlyProvider',
+    implementationClasses: ['ReadOnlySubagentTool', 'ReadOnlySubagentRunner'],
+    sourcePaths: [
+      'backend/src/main/java/dev/workbench/agent/ReadOnlySubagentTool.java',
+      'backend/src/main/java/dev/workbench/orchestration/ReadOnlySubagentRunner.java',
+      'backend/src/main/java/dev/workbench/framework/tool/SubagentGrant.java'
+    ],
+    securityConstraints: {
+      'zh-CN':
+        '仅深度 0 主节点可派发一次深度 1 短窗口只读检索；子分队物理缺失写入、私有与 MCP 工具，摘要按不可信数据回传。',
+      'en-US':
+        'Only depth-0 parents may launch one depth-1 read-only scout; child toolkits physically lack write/private/MCP tools and summaries stay untrusted.'
+    },
+    compatibilityNote: {
+      'zh-CN': '默认关闭；关闭时工具在装配阶段完全消失，历史运行不显示伪造的账本行。',
+      'en-US':
+        'Off by default; when off the tool disappears at assembly and historical runs show no fabricated ledger rows.'
+    },
+    linkedTopicId: 'tool-gateway',
+    linkedNodeId: 'gate1'
   }
 ];
 

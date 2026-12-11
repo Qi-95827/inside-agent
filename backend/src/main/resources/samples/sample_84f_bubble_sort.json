@@ -1,20 +1,20 @@
 {
   "sampleId" : "sample_84f_bubble_sort",
-  "schemaVersion" : 1,
+  "schemaVersion" : 2,
   "title" : "四节点并行 DAG · 冒泡排序可视化",
   "kind" : "MULTI_AGENT_BUBBLE_SORT",
   "summary" : "录制自现行多节点并行编排内核：四节点 DAG 共用 demo/sort.js，包含真实 ToolGateway 门记录与真实写入产物。",
   "provenance" : {
-    "recordedAt" : "2026-12-10T07:20:05.922568600Z",
+    "recordedAt" : "2026-12-11T10:05:54.313415600Z",
     "engineVersion" : "dev-local",
-    "appGitSha" : "246d4cbcb5acdc55462f8ede66ef3d5b9d670a0f",
+    "appGitSha" : "b3df68e1fe8f4e27c575d20ac65a72c1003da9f2",
     "captureMode" : "REAL_ENGINE_CAPTURE",
     "captureDriver" : "LOCAL_OFFLINE_ENGINE",
-    "sourceRunId" : "run_414981eb9044",
+    "sourceRunId" : "run_7761e76e2346",
     "exporter" : "dev.workbench.sample.RecordedSampleCaptureTool#capture",
     "recordingProcedure" : "dev.workbench.sample.RecordedSampleCaptureTool#capture(sample_84f_bubble_sort)",
     "sanitized" : true,
-    "enabledCapabilities" : [ "MULTI_NODE_PARALLEL_PLAN", "TOOL_GATEWAY_PRE_GUARDS", "TOOL_GATEWAY_ARGUMENT_SCHEMA", "TOOL_GATEWAY_PATH_WHITELIST", "TOOL_GATEWAY_RISK_AND_APPROVAL", "WORKSPACE_WRITE" ],
+    "enabledCapabilities" : [ "MULTI_NODE_PARALLEL_PLAN", "TOOL_GATEWAY_PRE_GUARDS", "TOOL_GATEWAY_ARGUMENT_SCHEMA", "TOOL_GATEWAY_PATH_WHITELIST", "TOOL_GATEWAY_RISK_AND_APPROVAL", "WORKSPACE_WRITE", "DECLARATIVE_SECURITY_HOOK", "READONLY_SUBAGENT" ],
     "fieldMapping" : {
       "run.status" : "runs.status",
       "run.goal" : "tasks.goal",
@@ -33,21 +33,41 @@
       "delivery.acceptance" : "tasks.acceptance_json",
       "memory" : "not observed in this run (empty)",
       "handoffs" : "not exported in this capture slice (empty)",
-      "checkpoints" : "not exported in this capture slice (empty)"
+      "checkpoints" : "not exported in this capture slice (empty)",
+      "capabilityStates.DECLARATIVE_SECURITY_HOOK" : "derived: gatewayChecks[].checks gate=DECLARATIVE_SECURITY_HOOK status",
+      "capabilityStates.vendorCacheHitTokens" : "model_invocations.vendor_cache_hit_tokens",
+      "capabilityStates.vendorCacheMissTokens" : "model_invocations.vendor_cache_miss_tokens",
+      "capabilityStates.vendorCacheWriteTokens" : "model_invocations.vendor_cache_write_tokens",
+      "capabilityStates.cacheBillingSource" : "model_invocations.cache_billing_source",
+      "capabilityStates.prefixAnalysis" : "derived: model_invocations.prefix_* presence",
+      "prefix.prefixSha256" : "model_invocations.prefix_sha256 (prompt prefix analyzer)",
+      "prefix.localPrefixHitRatio" : "model_invocations.local_prefix_hit_ratio",
+      "prefix.prefixBreakBlockIndex" : "model_invocations.prefix_break_block_index",
+      "capabilityStates.jitSkillIndex" : "agent_assemblies.payload.components.skillIndexCards",
+      "capabilityStates.subagentLedgerEntries" : "subagent_ledger_entries (count by run)",
+      "jit.cards" : "agent_assemblies.payload.components.skillIndexCards",
+      "jit.assemblyDurationMs" : "agent_assemblies.payload.components.assemblyDurationMs",
+      "jit.estimatedFirstTurnSavedTokens" : "agent_assemblies.payload.components.estimatedFirstTurnSavedTokens",
+      "subagentLedger" : "subagent_ledger_entries (run_id order by created_at)"
     }
   },
   "capabilityStates" : {
-    "DECLARATIVE_SECURITY_HOOK" : "NOT_ENABLED",
+    "DECLARATIVE_SECURITY_HOOK" : "RECORDED",
     "vendorCacheHitTokens" : null,
-    "subagentLedgerEntries" : null,
-    "kvCacheBilling" : "NOT_ENABLED",
+    "vendorCacheMissTokens" : null,
+    "vendorCacheWriteTokens" : null,
+    "cacheBillingSource" : "UNREPORTED",
+    "kvCacheBilling" : "UNREPORTED",
+    "prefixAnalysis" : "RECORDED",
+    "jitSkillIndex" : "RECORDED_EMPTY",
+    "subagentLedgerEntries" : 1,
     "runtimeRagAuthorization" : "NOT_ENABLED",
     "writeByteLimitGate" : "RECORDED",
     "casVersionGuardGate" : "RECORDED",
     "atomicWriteCommitGate" : "RECORDED",
     "postWriteVerifyGate" : "RECORDED"
   },
-  "captureNotes" : [ "由本地离线真实引擎录制（测试模型开关打开，0 网络外呼、0 外部 API Key）；未伪造外部商业模型调用。", "M4 才交付的声明式安全 Hook 与 KV Cache 双账单显式置空/未启用。", "标本已脱敏：不含 API Key、Cookie、用户目录或工作区绝对路径。" ],
+  "captureNotes" : [ "由本地离线真实引擎录制（测试模型开关打开，0 网络外呼、0 外部 API Key、0 付费调用）；未伪造外部商业模型调用。", "M4 声明式安全 Hook 在本次录制中真实开启：每次调用都有 PASS 判定与规则集摘要，未命中 DENY 规则。", "M4 KV Cache 双账单：厂商未上报时 vendor 字段保持 null（cacheBillingSource=UNREPORTED），账单 B 的前缀诊断原样来自 model_invocations。", "B7 只读子分队：分析节点经生产 ToolGateway 真实派发一次深度 1 的只读子实例；子实例使用本地脚本模型（0 付费外呼），账本并列记录主窗估算减负与子分队真实上报 Token；子实例无写入、无二次派发。", "本次录制未产生任何厂商缓存账单：离线脚本模型不上报厂商缓存字段，因此 vendor 三项保持 null，不以 0 冒充。", "标本已脱敏：不含 API Key、Cookie、用户目录或工作区绝对路径。" ],
   "run" : {
     "runId" : "sample_84f_bubble_sort",
     "taskId" : "task_sample_84f_bubble_sort",
@@ -59,9 +79,9 @@
     "modelConnectionId" : null,
     "historyArchive" : true,
     "readOnlySample" : true,
-    "createdAt" : "2026-12-10T07:20:04.991282700Z",
-    "finishedAt" : "2026-12-10T07:20:05.922568600Z",
-    "durationMs" : 851,
+    "createdAt" : "2026-12-11T10:05:52.612616900Z",
+    "finishedAt" : "2026-12-11T10:05:54.313415600Z",
+    "durationMs" : 1669,
     "workspace" : {
       "workspaceId" : "ws_sample_demo",
       "branchName" : "captured/replay",
@@ -70,7 +90,7 @@
     }
   },
   "plan" : {
-    "planVersionId" : "plan_5ccb409fec",
+    "planVersionId" : "plan_02c9b51488",
     "strategy" : "PARALLEL_DAG",
     "maxParallelNodes" : 3,
     "nodes" : [ {
@@ -84,9 +104,9 @@
       "writeFiles" : [ ],
       "modelMode" : "MOCK",
       "status" : "COMPLETED",
-      "attempts" : 2,
-      "startedAt" : "2026-12-10T07:20:05.274346100Z",
-      "finishedAt" : "2026-12-10T07:20:05.640629600Z"
+      "attempts" : 3,
+      "startedAt" : "2026-12-11T10:05:52.665260400Z",
+      "finishedAt" : "2026-12-11T10:05:53.313476700Z"
     }, {
       "nodeId" : "n2",
       "key" : "engine",
@@ -99,8 +119,8 @@
       "modelMode" : "MOCK",
       "status" : "COMPLETED",
       "attempts" : 3,
-      "startedAt" : "2026-12-10T07:20:05.685189100Z",
-      "finishedAt" : "2026-12-10T07:20:05.794579600Z"
+      "startedAt" : "2026-12-11T10:05:53.356728Z",
+      "finishedAt" : "2026-12-11T10:05:53.781632700Z"
     }, {
       "nodeId" : "n3",
       "key" : "docs",
@@ -113,8 +133,8 @@
       "modelMode" : "MOCK",
       "status" : "COMPLETED",
       "attempts" : 3,
-      "startedAt" : "2026-12-10T07:20:05.808696500Z",
-      "finishedAt" : "2026-12-10T07:20:05.872983600Z"
+      "startedAt" : "2026-12-11T10:05:53.794527600Z",
+      "finishedAt" : "2026-12-11T10:05:54.266316200Z"
     }, {
       "nodeId" : "n4",
       "key" : "review",
@@ -127,12 +147,12 @@
       "modelMode" : "MOCK",
       "status" : "COMPLETED",
       "attempts" : 1,
-      "startedAt" : "2026-12-10T07:20:05.886969100Z",
-      "finishedAt" : "2026-12-10T07:20:05.917938800Z"
+      "startedAt" : "2026-12-11T10:05:54.278860500Z",
+      "finishedAt" : "2026-12-11T10:05:54.308772800Z"
     } ]
   },
   "gatewayChecks" : [ {
-    "callId" : "call_c65185644c",
+    "callId" : "call_a4b1041ae5",
     "nodeId" : "n1",
     "nodeKey" : "spec",
     "toolName" : "read_authorized_file",
@@ -177,11 +197,15 @@
       }
     }, {
       "gate" : "DECLARATIVE_SECURITY_HOOK",
-      "status" : "NOT_ENABLED",
-      "detail" : "M2 尚未启用 M4 声明式 Hook",
+      "status" : "PASS",
+      "detail" : "未命中阻断规则",
       "evidence" : {
         "stage" : "pre_tool_call",
-        "enabled" : false
+        "enabled" : true,
+        "ruleId" : null,
+        "ruleSetSha256" : "e59bc00fe39733319832cc40745df7c33896a1f68f41a366e749f0c30a2f2375",
+        "policyExcerpt" : null,
+        "matched" : false
       }
     }, {
       "gate" : "ARGUMENT_SCHEMA",
@@ -240,15 +264,15 @@
       }
     } ]
   }, {
-    "callId" : "call_2513e98c5a",
-    "nodeId" : "n2",
-    "nodeKey" : "engine",
-    "toolName" : "read_authorized_file",
+    "callId" : "call_796ab26ea2",
+    "nodeId" : "n1",
+    "nodeKey" : "spec",
+    "toolName" : "delegate_readonly_explore",
     "toolVersion" : 1,
     "effect" : "READ",
     "resultStatus" : "SUCCESS",
     "actionStarted" : true,
-    "targetPaths" : [ "demo/sort.js" ],
+    "targetPaths" : [ "docs/bubble-sort-brief.md", "docs/delivery.md" ],
     "checks" : [ {
       "gate" : "BUDGET_AND_LOOP",
       "status" : "PASS",
@@ -264,16 +288,16 @@
       "evidence" : {
         "toolVersion" : 1,
         "effect" : "READ_ONLY",
-        "grantedByNode" : "WORKSPACE_READ"
+        "grantedByNode" : "SUBAGENT_READONLY_EXPLORE"
       }
     }, {
       "gate" : "TOOL_REGISTRY_GRANT",
       "status" : "PASS",
-      "detail" : "WORKSPACE_READ v1 命中本节点授权工具集（READ_ONLY）",
+      "detail" : "SUBAGENT_READONLY_EXPLORE v1 命中本节点授权工具集（READ_ONLY）",
       "evidence" : {
         "toolVersion" : 1,
         "effect" : "READ_ONLY",
-        "grantedByNode" : "WORKSPACE_READ"
+        "grantedByNode" : "SUBAGENT_READONLY_EXPLORE"
       }
     }, {
       "gate" : "PATH_WHITELIST",
@@ -285,11 +309,15 @@
       }
     }, {
       "gate" : "DECLARATIVE_SECURITY_HOOK",
-      "status" : "NOT_ENABLED",
-      "detail" : "M2 尚未启用 M4 声明式 Hook",
+      "status" : "PASS",
+      "detail" : "未命中阻断规则",
       "evidence" : {
         "stage" : "pre_tool_call",
-        "enabled" : false
+        "enabled" : true,
+        "ruleId" : null,
+        "ruleSetSha256" : "e59bc00fe39733319832cc40745df7c33896a1f68f41a366e749f0c30a2f2375",
+        "policyExcerpt" : null,
+        "matched" : false
       }
     }, {
       "gate" : "ARGUMENT_SCHEMA",
@@ -348,7 +376,231 @@
       }
     } ]
   }, {
-    "callId" : "call_f039a70b78",
+    "callId" : "call_80990be93a",
+    "nodeId" : "",
+    "nodeKey" : "",
+    "toolName" : "read_authorized_file",
+    "toolVersion" : 2,
+    "effect" : "READ",
+    "resultStatus" : "SUCCESS",
+    "actionStarted" : true,
+    "targetPaths" : [ "docs/bubble-sort-brief.md" ],
+    "checks" : [ {
+      "gate" : "BUDGET_AND_LOOP",
+      "status" : "PASS",
+      "detail" : "总工具限额、单工具限额与重复指纹均在阈值内"
+    }, {
+      "gate" : "CANCEL_STATE",
+      "status" : "PASS",
+      "detail" : "运行未取消且未挂起"
+    }, {
+      "gate" : "OWNERSHIP_AND_SCOPE",
+      "status" : "PASS",
+      "detail" : "运行实例已通过服务端归属与工作区范围校验",
+      "evidence" : {
+        "toolVersion" : 2,
+        "effect" : "READ_ONLY",
+        "grantedByNode" : "WORKSPACE_READ"
+      }
+    }, {
+      "gate" : "TOOL_REGISTRY_GRANT",
+      "status" : "PASS",
+      "detail" : "WORKSPACE_READ v2 命中本节点授权工具集（READ_ONLY）",
+      "evidence" : {
+        "toolVersion" : 2,
+        "effect" : "READ_ONLY",
+        "grantedByNode" : "WORKSPACE_READ"
+      }
+    }, {
+      "gate" : "PATH_WHITELIST",
+      "status" : "PASS",
+      "detail" : "目标路径命中只读授权范围",
+      "durationMs" : 0,
+      "evidence" : {
+        "targetPaths" : [ ]
+      }
+    }, {
+      "gate" : "DECLARATIVE_SECURITY_HOOK",
+      "status" : "PASS",
+      "detail" : "未命中阻断规则",
+      "evidence" : {
+        "stage" : "pre_tool_call",
+        "enabled" : true,
+        "ruleId" : null,
+        "ruleSetSha256" : "e59bc00fe39733319832cc40745df7c33896a1f68f41a366e749f0c30a2f2375",
+        "policyExcerpt" : null,
+        "matched" : false
+      }
+    }, {
+      "gate" : "ARGUMENT_SCHEMA",
+      "status" : "PASS",
+      "detail" : "入参格式与约束校验通过",
+      "durationMs" : 0,
+      "evidence" : {
+        "schemaVersion" : 2,
+        "writeSetMatched" : true
+      }
+    }, {
+      "gate" : "WRITE_BYTE_LIMIT",
+      "status" : "NOT_APPLICABLE",
+      "detail" : "非工作区文件写入，不适用单次写入字节限额",
+      "evidence" : {
+        "maxBytes" : 1000000,
+        "reason" : "NON_WORKSPACE_WRITE"
+      }
+    }, {
+      "gate" : "CAS_VERSION_GUARD",
+      "status" : "NOT_APPLICABLE",
+      "detail" : "非工作区文件写入，不适用 CAS 版本守卫",
+      "evidence" : {
+        "reason" : "NON_WORKSPACE_WRITE"
+      }
+    }, {
+      "gate" : "RISK_ASSESSMENT",
+      "status" : "LOW",
+      "detail" : "只读调用，不产生外部副作用",
+      "evidence" : {
+        "riskLevel" : "LOW",
+        "requiresApproval" : false
+      }
+    }, {
+      "gate" : "DYNAMIC_APPROVAL",
+      "status" : "PASS",
+      "detail" : "风险低于审批阈值",
+      "durationMs" : 0,
+      "evidence" : {
+        "required" : false,
+        "edited" : false
+      }
+    }, {
+      "gate" : "ATOMIC_WRITE_COMMIT",
+      "status" : "NOT_APPLICABLE",
+      "detail" : "非工作区文件写入，不适用原子落盘",
+      "evidence" : {
+        "reason" : "NON_WORKSPACE_WRITE"
+      }
+    }, {
+      "gate" : "POST_WRITE_VERIFY",
+      "status" : "NOT_APPLICABLE",
+      "detail" : "非工作区文件写入，不适用落盘后校验",
+      "evidence" : {
+        "reason" : "NON_WORKSPACE_WRITE"
+      }
+    } ]
+  }, {
+    "callId" : "call_537a96d5e3",
+    "nodeId" : "n2",
+    "nodeKey" : "engine",
+    "toolName" : "read_authorized_file",
+    "toolVersion" : 1,
+    "effect" : "READ",
+    "resultStatus" : "SUCCESS",
+    "actionStarted" : true,
+    "targetPaths" : [ "demo/sort.js" ],
+    "checks" : [ {
+      "gate" : "BUDGET_AND_LOOP",
+      "status" : "PASS",
+      "detail" : "总工具限额、单工具限额与重复指纹均在阈值内"
+    }, {
+      "gate" : "CANCEL_STATE",
+      "status" : "PASS",
+      "detail" : "运行未取消且未挂起"
+    }, {
+      "gate" : "OWNERSHIP_AND_SCOPE",
+      "status" : "PASS",
+      "detail" : "运行实例已通过服务端归属与工作区范围校验",
+      "evidence" : {
+        "toolVersion" : 1,
+        "effect" : "READ_ONLY",
+        "grantedByNode" : "WORKSPACE_READ"
+      }
+    }, {
+      "gate" : "TOOL_REGISTRY_GRANT",
+      "status" : "PASS",
+      "detail" : "WORKSPACE_READ v1 命中本节点授权工具集（READ_ONLY）",
+      "evidence" : {
+        "toolVersion" : 1,
+        "effect" : "READ_ONLY",
+        "grantedByNode" : "WORKSPACE_READ"
+      }
+    }, {
+      "gate" : "PATH_WHITELIST",
+      "status" : "SKIP",
+      "detail" : "该工具没有工作区路径参数，路径白名单不适用",
+      "evidence" : {
+        "targetPaths" : [ ],
+        "skipReason" : "NO_PATH_PARAM"
+      }
+    }, {
+      "gate" : "DECLARATIVE_SECURITY_HOOK",
+      "status" : "PASS",
+      "detail" : "未命中阻断规则",
+      "evidence" : {
+        "stage" : "pre_tool_call",
+        "enabled" : true,
+        "ruleId" : null,
+        "ruleSetSha256" : "e59bc00fe39733319832cc40745df7c33896a1f68f41a366e749f0c30a2f2375",
+        "policyExcerpt" : null,
+        "matched" : false
+      }
+    }, {
+      "gate" : "ARGUMENT_SCHEMA",
+      "status" : "PASS",
+      "detail" : "入参格式与约束校验通过",
+      "durationMs" : 0,
+      "evidence" : {
+        "schemaVersion" : 1,
+        "writeSetMatched" : true
+      }
+    }, {
+      "gate" : "WRITE_BYTE_LIMIT",
+      "status" : "NOT_APPLICABLE",
+      "detail" : "非工作区文件写入，不适用单次写入字节限额",
+      "evidence" : {
+        "maxBytes" : 1000000,
+        "reason" : "NON_WORKSPACE_WRITE"
+      }
+    }, {
+      "gate" : "CAS_VERSION_GUARD",
+      "status" : "NOT_APPLICABLE",
+      "detail" : "非工作区文件写入，不适用 CAS 版本守卫",
+      "evidence" : {
+        "reason" : "NON_WORKSPACE_WRITE"
+      }
+    }, {
+      "gate" : "RISK_ASSESSMENT",
+      "status" : "LOW",
+      "detail" : "只读调用，不产生外部副作用",
+      "evidence" : {
+        "riskLevel" : "LOW",
+        "requiresApproval" : false
+      }
+    }, {
+      "gate" : "DYNAMIC_APPROVAL",
+      "status" : "PASS",
+      "detail" : "风险低于审批阈值",
+      "durationMs" : 0,
+      "evidence" : {
+        "required" : false,
+        "edited" : false
+      }
+    }, {
+      "gate" : "ATOMIC_WRITE_COMMIT",
+      "status" : "NOT_APPLICABLE",
+      "detail" : "非工作区文件写入，不适用原子落盘",
+      "evidence" : {
+        "reason" : "NON_WORKSPACE_WRITE"
+      }
+    }, {
+      "gate" : "POST_WRITE_VERIFY",
+      "status" : "NOT_APPLICABLE",
+      "detail" : "非工作区文件写入，不适用落盘后校验",
+      "evidence" : {
+        "reason" : "NON_WORKSPACE_WRITE"
+      }
+    } ]
+  }, {
+    "callId" : "call_fb86e92a6a",
     "nodeId" : "n2",
     "nodeKey" : "engine",
     "toolName" : "write_authorized_file",
@@ -393,11 +645,15 @@
       }
     }, {
       "gate" : "DECLARATIVE_SECURITY_HOOK",
-      "status" : "NOT_ENABLED",
-      "detail" : "M2 尚未启用 M4 声明式 Hook",
+      "status" : "PASS",
+      "detail" : "未命中阻断规则",
       "evidence" : {
         "stage" : "pre_tool_call",
-        "enabled" : false
+        "enabled" : true,
+        "ruleId" : null,
+        "ruleSetSha256" : "e59bc00fe39733319832cc40745df7c33896a1f68f41a366e749f0c30a2f2375",
+        "policyExcerpt" : null,
+        "matched" : false
       }
     }, {
       "gate" : "ARGUMENT_SCHEMA",
@@ -455,7 +711,8 @@
         "afterResourceVersion" : "{\"demo/sort.js\":\"f69700986bb7e82f6337242d67454f87b293eb392c2104ce92b399eead589a21\"}",
         "atomicReplace" : true,
         "postWriteSampled" : true,
-        "matchesWrittenContent" : true
+        "matchesWrittenContent" : true,
+        "sampleError" : null
       }
     }, {
       "gate" : "POST_WRITE_VERIFY",
@@ -470,7 +727,7 @@
       }
     } ]
   }, {
-    "callId" : "call_b421033bea",
+    "callId" : "call_cf18db7fb3",
     "nodeId" : "n3",
     "nodeKey" : "docs",
     "toolName" : "read_authorized_file",
@@ -515,11 +772,15 @@
       }
     }, {
       "gate" : "DECLARATIVE_SECURITY_HOOK",
-      "status" : "NOT_ENABLED",
-      "detail" : "M2 尚未启用 M4 声明式 Hook",
+      "status" : "PASS",
+      "detail" : "未命中阻断规则",
       "evidence" : {
         "stage" : "pre_tool_call",
-        "enabled" : false
+        "enabled" : true,
+        "ruleId" : null,
+        "ruleSetSha256" : "e59bc00fe39733319832cc40745df7c33896a1f68f41a366e749f0c30a2f2375",
+        "policyExcerpt" : null,
+        "matched" : false
       }
     }, {
       "gate" : "ARGUMENT_SCHEMA",
@@ -578,7 +839,7 @@
       }
     } ]
   }, {
-    "callId" : "call_5f753c33e7",
+    "callId" : "call_8e2467556f",
     "nodeId" : "n3",
     "nodeKey" : "docs",
     "toolName" : "write_authorized_file",
@@ -623,11 +884,15 @@
       }
     }, {
       "gate" : "DECLARATIVE_SECURITY_HOOK",
-      "status" : "NOT_ENABLED",
-      "detail" : "M2 尚未启用 M4 声明式 Hook",
+      "status" : "PASS",
+      "detail" : "未命中阻断规则",
       "evidence" : {
         "stage" : "pre_tool_call",
-        "enabled" : false
+        "enabled" : true,
+        "ruleId" : null,
+        "ruleSetSha256" : "e59bc00fe39733319832cc40745df7c33896a1f68f41a366e749f0c30a2f2375",
+        "policyExcerpt" : null,
+        "matched" : false
       }
     }, {
       "gate" : "ARGUMENT_SCHEMA",
@@ -676,7 +941,7 @@
       "gate" : "ATOMIC_WRITE_COMMIT",
       "status" : "PASS",
       "detail" : "工作区文件已通过原子替换落盘",
-      "durationMs" : 3,
+      "durationMs" : 2,
       "evidence" : {
         "targetPath" : "docs/delivery.md",
         "beforeSha256" : "1a210577e15296b7d8d7bf636f19272f9351e54b37e626d8f4558f48fe116b3b",
@@ -685,7 +950,8 @@
         "afterResourceVersion" : "{\"docs/delivery.md\":\"c56c3bc06a4535ccd8c1260164515865b8ba5f2e1969934251606dae7579dce1\"}",
         "atomicReplace" : true,
         "postWriteSampled" : true,
-        "matchesWrittenContent" : true
+        "matchesWrittenContent" : true,
+        "sampleError" : null
       }
     }, {
       "gate" : "POST_WRITE_VERIFY",
@@ -728,35 +994,35 @@
   "permissionFunnel" : [ {
     "layer" : "RUNTIME_SCOPE",
     "label" : "运行归属与工作区范围",
-    "granted" : 5,
+    "granted" : 7,
     "denied" : 0,
     "skipped" : 0,
     "detail" : "OWNERSHIP_AND_SCOPE 实际判定"
   }, {
     "layer" : "NODE_GRANT",
     "label" : "节点授权工具集",
-    "granted" : 5,
+    "granted" : 7,
     "denied" : 0,
     "skipped" : 0,
     "detail" : "TOOL_REGISTRY_GRANT 实际判定"
   }, {
     "layer" : "TOOL_REGISTRY",
     "label" : "工具注册与版本",
-    "granted" : 5,
+    "granted" : 7,
     "denied" : 0,
     "skipped" : 0,
     "detail" : "工具名与版本来自 tool_invocations"
   }, {
     "layer" : "WRITE_SET",
     "label" : "写集白名单",
-    "granted" : 1,
+    "granted" : 2,
     "denied" : 0,
-    "skipped" : 4,
+    "skipped" : 5,
     "detail" : "PATH_WHITELIST 实际判定"
   }, {
     "layer" : "DYNAMIC_APPROVAL",
     "label" : "Gate 5.5 动态审批",
-    "granted" : 5,
+    "granted" : 7,
     "denied" : 0,
     "skipped" : 0,
     "detail" : "DYNAMIC_APPROVAL 实际判定"
@@ -768,6 +1034,31 @@
     "acceptance" : [ "只修改授权文件" ],
     "files" : [ "demo/sort.js", "docs/delivery.md" ]
   },
+  "jit" : {
+    "source" : "agent_assemblies.payload.components",
+    "cards" : [ ],
+    "assemblyDurationMs" : 0,
+    "estimatedFirstTurnSavedTokens" : 0
+  },
+  "prefix" : {
+    "prefixSha256" : "2d56a91446701f96efb3f3d9d4e5796f877489ded735db2a6f44985d43081e64",
+    "localPrefixHitRatio" : 0.75,
+    "prefixBreakBlockIndex" : 3,
+    "note" : "账单 B：本地前缀对齐诊断，来自 model_invocations.prefix_*；与厂商账单严格分开。"
+  },
+  "subagentLedger" : [ {
+    "ledgerId" : "ledger_f54fc3a678",
+    "subagentCallId" : "sub_108a8b47d7",
+    "purpose" : "核对输入与单步约定",
+    "depth" : 1,
+    "toolCalls" : 1,
+    "parentSavedTokensEst" : 11,
+    "subagentInputTokens" : 320,
+    "subagentOutputTokens" : 48,
+    "subagentCostMicros" : null,
+    "status" : "SUCCEEDED",
+    "createdAt" : "2026-12-11T10:05:53.080196900Z"
+  } ],
   "artifacts" : {
     "demo/sort.js" : {
       "mediaType" : "text/javascript",
@@ -787,227 +1078,287 @@
     "label" : "候选计划已确认并创建运行。"
   }, {
     "seq" : 2,
-    "atMs" : 8,
+    "atMs" : 1,
     "kind" : "PLAN_APPROVED",
     "label" : "用户确认候选计划并创建运行。"
   }, {
     "seq" : 3,
-    "atMs" : 32,
+    "atMs" : 12,
     "kind" : "RUN_STARTED",
     "label" : "已保存的工作流开始执行。"
   }, {
     "seq" : 4,
-    "atMs" : 298,
+    "atMs" : 43,
     "kind" : "AGENT_STARTED",
     "nodeId" : "spec",
-    "label" : "拆解交互与验收已启动 Agent，实例：5c9041a5-7ff6-4924-9656-db4dc52cc1c8"
+    "label" : "拆解交互与验收已启动 Agent，实例：8dec3adc-4e07-4dac-aa32-1676fb9473a8"
   }, {
     "seq" : 5,
-    "atMs" : 425,
+    "atMs" : 62,
     "kind" : "MODEL_STARTED",
     "nodeId" : "spec",
     "label" : "AgentScope 开始模型调用：recorded-capture-model"
   }, {
     "seq" : 6,
-    "atMs" : 459,
+    "atMs" : 68,
     "kind" : "MODEL_FINISHED",
     "nodeId" : "spec",
     "label" : "AgentScope 模型已返回。"
   }, {
     "seq" : 7,
-    "atMs" : 535,
+    "atMs" : 73,
     "kind" : "TOOL_STARTED",
     "nodeId" : "spec",
     "label" : "读取用户授权的工作区文件。"
   }, {
     "seq" : 8,
-    "atMs" : 544,
+    "atMs" : 269,
     "kind" : "TOOL_FINISHED",
     "nodeId" : "spec",
     "label" : "已读取授权文件：docs/bubble-sort-brief.md；内容按不可信数据处理。"
   }, {
     "seq" : 9,
-    "atMs" : 562,
+    "atMs" : 275,
     "kind" : "MODEL_STARTED",
     "nodeId" : "spec",
     "label" : "AgentScope 开始模型调用：recorded-capture-model"
   }, {
     "seq" : 10,
-    "atMs" : 567,
+    "atMs" : 280,
     "kind" : "MODEL_FINISHED",
     "nodeId" : "spec",
     "label" : "AgentScope 模型已返回。"
   }, {
     "seq" : 11,
-    "atMs" : 660,
+    "atMs" : 284,
+    "kind" : "TOOL_STARTED",
+    "nodeId" : "spec",
+    "label" : "正在派发一次只读探索子分队。"
+  }, {
+    "seq" : 12,
+    "atMs" : 466,
+    "kind" : "MODEL_STARTED",
+    "label" : "AgentScope 开始模型调用：recorded-capture-model"
+  }, {
+    "seq" : 13,
+    "atMs" : 471,
+    "kind" : "MODEL_FINISHED",
+    "label" : "AgentScope 模型已返回。"
+  }, {
+    "seq" : 14,
+    "atMs" : 476,
+    "kind" : "TOOL_STARTED",
+    "label" : "读取用户授权的工作区文件。"
+  }, {
+    "seq" : 15,
+    "atMs" : 646,
+    "kind" : "TOOL_FINISHED",
+    "label" : "已读取授权文件：docs/bubble-sort-brief.md；内容按不可信数据处理。"
+  }, {
+    "seq" : 16,
+    "atMs" : 651,
+    "kind" : "MODEL_STARTED",
+    "label" : "AgentScope 开始模型调用：recorded-capture-model"
+  }, {
+    "seq" : 17,
+    "atMs" : 656,
+    "kind" : "MODEL_FINISHED",
+    "label" : "AgentScope 模型已返回。"
+  }, {
+    "seq" : 18,
+    "atMs" : 665,
+    "kind" : "DELEGATED",
+    "nodeId" : "spec",
+    "label" : "只读子分队 SUCCEEDED：核对输入与单步约定；工具 1 次，输入 320 / 输出 48 tokens，费用 未上报 微单位。"
+  }, {
+    "seq" : 19,
+    "atMs" : 667,
+    "kind" : "TOOL_FINISHED",
+    "nodeId" : "spec",
+    "label" : "只读子分队完成：1 次工具调用，回传 34 字符摘要。"
+  }, {
+    "seq" : 20,
+    "atMs" : 670,
+    "kind" : "MODEL_STARTED",
+    "nodeId" : "spec",
+    "label" : "AgentScope 开始模型调用：recorded-capture-model"
+  }, {
+    "seq" : 21,
+    "atMs" : 676,
+    "kind" : "MODEL_FINISHED",
+    "nodeId" : "spec",
+    "label" : "AgentScope 模型已返回。"
+  }, {
+    "seq" : 22,
+    "atMs" : 736,
     "kind" : "HANDOFF_ACCEPTED",
     "nodeId" : "engine",
     "label" : "实现冒泡排序与柱状条已接收 1 条前置结果。"
   }, {
-    "seq" : 12,
-    "atMs" : 661,
+    "seq" : 23,
+    "atMs" : 737,
     "kind" : "AGENT_STARTED",
     "nodeId" : "engine",
-    "label" : "实现冒泡排序与柱状条已启动 Agent，实例：802a47a5-f50e-4cf6-b779-c7c359b5d043"
+    "label" : "实现冒泡排序与柱状条已启动 Agent，实例：f87cdcd8-28b8-4aa6-bc02-79b6fb040da0"
   }, {
-    "seq" : 13,
-    "atMs" : 682,
+    "seq" : 24,
+    "atMs" : 755,
     "kind" : "MODEL_STARTED",
     "nodeId" : "engine",
     "label" : "AgentScope 开始模型调用：recorded-capture-model"
   }, {
-    "seq" : 14,
-    "atMs" : 690,
+    "seq" : 25,
+    "atMs" : 764,
     "kind" : "MODEL_FINISHED",
     "nodeId" : "engine",
     "label" : "AgentScope 模型已返回。"
   }, {
-    "seq" : 15,
-    "atMs" : 697,
+    "seq" : 26,
+    "atMs" : 769,
     "kind" : "TOOL_STARTED",
     "nodeId" : "engine",
     "label" : "读取用户授权的工作区文件。"
   }, {
-    "seq" : 16,
-    "atMs" : 699,
+    "seq" : 27,
+    "atMs" : 939,
     "kind" : "TOOL_FINISHED",
     "nodeId" : "engine",
     "label" : "已读取授权文件，内容按不可信数据处理。"
   }, {
-    "seq" : 17,
-    "atMs" : 703,
+    "seq" : 28,
+    "atMs" : 945,
     "kind" : "MODEL_STARTED",
     "nodeId" : "engine",
     "label" : "AgentScope 开始模型调用：recorded-capture-model"
   }, {
-    "seq" : 18,
-    "atMs" : 709,
+    "seq" : 29,
+    "atMs" : 951,
     "kind" : "MODEL_FINISHED",
     "nodeId" : "engine",
     "label" : "AgentScope 模型已返回。"
   }, {
-    "seq" : 19,
-    "atMs" : 713,
+    "seq" : 30,
+    "atMs" : 955,
     "kind" : "TOOL_STARTED",
     "nodeId" : "engine",
     "label" : "修改用户授权的工作区文件。"
   }, {
-    "seq" : 20,
-    "atMs" : 720,
+    "seq" : 31,
+    "atMs" : 1133,
     "kind" : "TOOL_FINISHED",
     "nodeId" : "engine",
     "label" : "已修改授权文件，尚需审查和测试。"
   }, {
-    "seq" : 21,
-    "atMs" : 724,
+    "seq" : 32,
+    "atMs" : 1138,
     "kind" : "MODEL_STARTED",
     "nodeId" : "engine",
     "label" : "AgentScope 开始模型调用：recorded-capture-model"
   }, {
-    "seq" : 22,
-    "atMs" : 730,
+    "seq" : 33,
+    "atMs" : 1143,
     "kind" : "MODEL_FINISHED",
     "nodeId" : "engine",
     "label" : "AgentScope 模型已返回。"
   }, {
-    "seq" : 23,
-    "atMs" : 779,
+    "seq" : 34,
+    "atMs" : 1172,
     "kind" : "HANDOFF_ACCEPTED",
     "nodeId" : "docs",
     "label" : "补交付说明已接收 1 条前置结果。"
   }, {
-    "seq" : 24,
-    "atMs" : 781,
+    "seq" : 35,
+    "atMs" : 1174,
     "kind" : "AGENT_STARTED",
     "nodeId" : "docs",
-    "label" : "补交付说明已启动 Agent，实例：998cd5f9-686b-4b6a-9d5c-bc75044c27cc"
+    "label" : "补交付说明已启动 Agent，实例：db6759c4-f203-4c5f-bcac-82d9d2f18c93"
   }, {
-    "seq" : 25,
-    "atMs" : 793,
+    "seq" : 36,
+    "atMs" : 1186,
     "kind" : "MODEL_STARTED",
     "nodeId" : "docs",
     "label" : "AgentScope 开始模型调用：recorded-capture-model"
   }, {
-    "seq" : 26,
-    "atMs" : 799,
+    "seq" : 37,
+    "atMs" : 1192,
     "kind" : "MODEL_FINISHED",
     "nodeId" : "docs",
     "label" : "AgentScope 模型已返回。"
   }, {
-    "seq" : 27,
-    "atMs" : 803,
+    "seq" : 38,
+    "atMs" : 1195,
     "kind" : "TOOL_STARTED",
     "nodeId" : "docs",
     "label" : "读取用户授权的工作区文件。"
   }, {
-    "seq" : 28,
-    "atMs" : 805,
+    "seq" : 39,
+    "atMs" : 1377,
     "kind" : "TOOL_FINISHED",
     "nodeId" : "docs",
     "label" : "已读取授权文件，内容按不可信数据处理。"
   }, {
-    "seq" : 29,
-    "atMs" : 808,
+    "seq" : 40,
+    "atMs" : 1381,
     "kind" : "MODEL_STARTED",
     "nodeId" : "docs",
     "label" : "AgentScope 开始模型调用：recorded-capture-model"
   }, {
-    "seq" : 30,
-    "atMs" : 813,
+    "seq" : 41,
+    "atMs" : 1386,
     "kind" : "MODEL_FINISHED",
     "nodeId" : "docs",
     "label" : "AgentScope 模型已返回。"
   }, {
-    "seq" : 31,
-    "atMs" : 817,
+    "seq" : 42,
+    "atMs" : 1390,
     "kind" : "TOOL_STARTED",
     "nodeId" : "docs",
     "label" : "修改用户授权的工作区文件。"
   }, {
-    "seq" : 32,
-    "atMs" : 822,
+    "seq" : 43,
+    "atMs" : 1620,
     "kind" : "TOOL_FINISHED",
     "nodeId" : "docs",
     "label" : "已修改授权文件，尚需审查和测试。"
   }, {
-    "seq" : 33,
-    "atMs" : 825,
+    "seq" : 44,
+    "atMs" : 1625,
     "kind" : "MODEL_STARTED",
     "nodeId" : "docs",
     "label" : "AgentScope 开始模型调用：recorded-capture-model"
   }, {
-    "seq" : 34,
-    "atMs" : 830,
+    "seq" : 45,
+    "atMs" : 1629,
     "kind" : "MODEL_FINISHED",
     "nodeId" : "docs",
     "label" : "AgentScope 模型已返回。"
   }, {
-    "seq" : 35,
-    "atMs" : 857,
+    "seq" : 46,
+    "atMs" : 1656,
     "kind" : "HANDOFF_ACCEPTED",
     "nodeId" : "review",
     "label" : "汇合审查已接收 2 条前置结果。"
   }, {
-    "seq" : 36,
-    "atMs" : 858,
+    "seq" : 47,
+    "atMs" : 1657,
     "kind" : "AGENT_STARTED",
     "nodeId" : "review",
-    "label" : "汇合审查已启动 Agent，实例：27c4007c-d8d5-4608-a68a-1a49b3c9e9ed"
+    "label" : "汇合审查已启动 Agent，实例：8b51c334-9c05-470a-8bec-b7ffafbbcbfd"
   }, {
-    "seq" : 37,
-    "atMs" : 869,
+    "seq" : 48,
+    "atMs" : 1667,
     "kind" : "MODEL_STARTED",
     "nodeId" : "review",
     "label" : "AgentScope 开始模型调用：recorded-capture-model"
   }, {
-    "seq" : 38,
-    "atMs" : 875,
+    "seq" : 49,
+    "atMs" : 1673,
     "kind" : "MODEL_FINISHED",
     "nodeId" : "review",
     "label" : "AgentScope 模型已返回。"
   }, {
-    "seq" : 39,
-    "atMs" : 890,
+    "seq" : 50,
+    "atMs" : 1686,
     "kind" : "BLOCKED",
     "label" : "已保存写入记录，等待核对工作区差异和验收条件。"
   } ]

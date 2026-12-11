@@ -30,6 +30,8 @@ public record AgentRoleDefinition(
       result.remove(ToolKind.WORKSPACE_WRITE);
       // 知识库按工作区隔离：没有工作区就没有可检索的语料，装配了也只会命中空集。
       result.remove(ToolKind.KNOWLEDGE_SEARCH);
+      // 只读子分队只能检索节点已授权文件：没有工作区时派发出去只会空转，因此一并收回。
+      result.remove(ToolKind.SUBAGENT_READONLY_EXPLORE);
     } else if (!writeEnabled) {
       result.remove(ToolKind.WORKSPACE_WRITE);
     }

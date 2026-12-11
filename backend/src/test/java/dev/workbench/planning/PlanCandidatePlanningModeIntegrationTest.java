@@ -13,6 +13,8 @@ import dev.workbench.persistence.repository.UserModelConnectionRepository;
 import dev.workbench.workspace.WorkspaceService;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -29,9 +31,8 @@ import org.springframework.dao.EmptyResultDataAccessException;
 /**
  * 规划模式路由：只有显式声明的模式才会走到对应适配器。
  *
- * <p>测试替身统计每一次「外部模型」调用：{@code MOCK}/{@code LOCAL}、缺失模式、失效/停用/无权的连接都必须是
- * 0 次；显式 {@code USER} 恰好 1 次且幂等。另覆盖未知用量保持 {@code null}（绝不伪装成 0）与历史输入 JSON
- * 缺少模式字段仍可反序列化。
+ * <p>测试替身统计每一次「外部模型」调用：{@code MOCK}/{@code LOCAL}、缺失模式、失效/停用/无权的连接都必须是 0 次；显式 {@code USER} 恰好 1
+ * 次且幂等。另覆盖未知用量保持 {@code null}（绝不伪装成 0）与历史输入 JSON 缺少模式字段仍可反序列化。
  */
 @SpringBootTest(
     classes = WorkbenchApplication.class,
@@ -45,6 +46,9 @@ class PlanCandidatePlanningModeIntegrationTest {
   private static final AtomicInteger EXTERNAL_CALLS = new AtomicInteger();
   private static final AtomicReference<String> LAST_CONNECTION = new AtomicReference<>();
   private static final AtomicBoolean UNKNOWN_USAGE = new AtomicBoolean(false);
+
+  /** 每次外呼按顺序取一条正文；队列为空时回落到 VALID_PLAN，保持既有用例语义不变。 */
+  private static final BlockingQueue<String> REPLIES = new LinkedBlockingQueue<>();
 
   @TestConfiguration
   static class StubModel {
@@ -61,8 +65,10 @@ class PlanCandidatePlanningModeIntegrationTest {
         public Reply propose(String instructions, String input, String modelConnectionId) {
           EXTERNAL_CALLS.incrementAndGet();
           LAST_CONNECTION.set(modelConnectionId);
-          if (UNKNOWN_USAGE.get()) return new Reply(VALID_PLAN, "stub-plan", null, null);
-          return new Reply(VALID_PLAN, "stub-plan", 120, 80);
+          String body = REPLIES.poll();
+          String text = body == null ? VALID_PLAN : body;
+          if (UNKNOWN_USAGE.get()) return new Reply(text, "stub-plan", null, null);
+          return new Reply(text, "stub-plan", 120, 80);
         }
       };
     }
@@ -79,6 +85,7 @@ class PlanCandidatePlanningModeIntegrationTest {
     EXTERNAL_CALLS.set(0);
     LAST_CONNECTION.set(null);
     UNKNOWN_USAGE.set(false);
+    REPLIES.clear();
   }
 
   @Test
@@ -179,7 +186,9 @@ class PlanCandidatePlanningModeIntegrationTest {
 
     assertThrows(
         EmptyResultDataAccessException.class,
-        () -> candidates.generate(request("req-bad-0001", input(workspace, "USER", "no-such-connection"))));
+        () ->
+            candidates.generate(
+                request("req-bad-0001", input(workspace, "USER", "no-such-connection"))));
 
     String disabled = createConnection("停用连接", false, false);
     assertThrows(
@@ -261,6 +270,142 @@ class PlanCandidatePlanningModeIntegrationTest {
     PlanCandidateInput withConn = json.readValue(legacyWithConnection, PlanCandidateInput.class);
     assertNull(withConn.planningModelMode());
     assertEquals("conn-legacy-1", withConn.modelConnectionId());
+  }
+
+  @Test
+  void fencedJsonIsStrippedWithoutExtraCallAndReportedAsPass() {
+    String workspace = workspaces.createIdeaWorkspace(FILES).id();
+    String connection = createConnection("围栏计划连接", true, false);
+    REPLIES.offer("```json\n" + VALID_PLAN + "\n```");
+
+    var created =
+        candidates.generate(
+            new PlanCandidateService.GenerateRequest(
+                "req-fence-0001", input(workspace, "USER", connection), null, "draft-fence-0001"));
+    var view = await(created.id());
+
+    assertEquals("READY", view.status(), view.errors().toString());
+    assertEquals(1, EXTERNAL_CALLS.get(), "剥离围栏不能额外调用模型");
+    assertEquals(3, view.planDefenseChecks().size());
+    PlanDefenseCheck fence = view.planDefenseChecks().get(0);
+    assertEquals(PlanDefenseCheck.JSON_FENCE_STRIP, fence.code());
+    assertEquals(PlanDefenseCheck.Status.PASS, fence.status());
+    assertEquals(0, fence.repairAttempts());
+    assertTrue(fence.evidence().contains("fenceStripped=true"), fence.evidence().toString());
+    assertTrue(fence.evidence().contains("repaired=false"), fence.evidence().toString());
+    assertEquals(PlanDefenseCheck.Status.PASS, view.planDefenseChecks().get(1).status());
+    assertEquals(PlanDefenseCheck.Status.PASS, view.planDefenseChecks().get(2).status());
+  }
+
+  @Test
+  void unparseableJsonTriggersExactlyOneBoundedRepair() {
+    String workspace = workspaces.createIdeaWorkspace(FILES).id();
+    String connection = createConnection("修复计划连接", true, false);
+    REPLIES.offer("这不是 JSON，只是一段解释。");
+    REPLIES.offer(VALID_PLAN);
+
+    var created =
+        candidates.generate(
+            new PlanCandidateService.GenerateRequest(
+                "req-repair-0001",
+                input(workspace, "USER", connection),
+                null,
+                "draft-repair-0001"));
+    var view = await(created.id());
+
+    assertEquals("READY", view.status(), view.errors().toString());
+    assertEquals(2, EXTERNAL_CALLS.get(), "首次失败后只允许一次有界修复");
+    PlanDefenseCheck fence = view.planDefenseChecks().get(0);
+    assertEquals(PlanDefenseCheck.Status.PASS, fence.status());
+    assertEquals(1, fence.repairAttempts());
+    assertTrue(
+        fence.evidence().stream().anyMatch(item -> item.startsWith("firstErrorLine=")),
+        fence.evidence().toString());
+    assertTrue(fence.evidence().contains("repaired=true"), fence.evidence().toString());
+    // 两次外呼的用量必须如实相加，不能只记最后一次。
+    assertEquals(Integer.valueOf(240), view.inputTokens());
+    assertEquals(Integer.valueOf(160), view.outputTokens());
+  }
+
+  @Test
+  void unparseableTwiceFailsAfterExactlyTwoCalls() {
+    String workspace = workspaces.createIdeaWorkspace(FILES).id();
+    String connection = createConnection("两次失败连接", true, false);
+    REPLIES.offer("坏输出一");
+    REPLIES.offer("坏输出二");
+
+    var created =
+        candidates.generate(
+            new PlanCandidateService.GenerateRequest(
+                "req-repair-fail-0001",
+                input(workspace, "USER", connection),
+                null,
+                "draft-repair-fail-0001"));
+    var view = await(created.id());
+
+    assertEquals("FAILED", view.status());
+    assertNull(view.candidate());
+    assertEquals(2, EXTERNAL_CALLS.get(), "绝不允许第三次模型调用");
+    assertTrue(
+        view.errors().stream().anyMatch(reason -> reason.contains("不是可解析的 JSON")),
+        view.errors().toString());
+    PlanDefenseCheck fence = view.planDefenseChecks().get(0);
+    assertEquals(PlanDefenseCheck.Status.FAIL, fence.status());
+    assertEquals(1, fence.repairAttempts());
+    assertTrue(
+        fence.evidence().stream().anyMatch(item -> item.startsWith("errorLine=")),
+        fence.evidence().toString());
+    assertTrue(
+        fence.evidence().stream().anyMatch(item -> item.startsWith("errorColumn=")),
+        fence.evidence().toString());
+    // 没有图就没有图证据：必须显示未记录，而不是伪造通过。
+    assertEquals(PlanDefenseCheck.Status.NOT_RECORDED, view.planDefenseChecks().get(1).status());
+    assertEquals(PlanDefenseCheck.Status.NOT_RECORDED, view.planDefenseChecks().get(2).status());
+  }
+
+  @Test
+  void localModeRecordsFenceDefenseAsNotApplicableWithoutExternalCall() {
+    String workspace = workspaces.createIdeaWorkspace(FILES).id();
+
+    var created =
+        candidates.generate(
+            new PlanCandidateService.GenerateRequest(
+                "req-local-defense-0001",
+                input(workspace, "LOCAL"),
+                null,
+                "draft-local-defense-0001"));
+    var view = await(created.id());
+
+    assertEquals("READY", view.status(), view.errors().toString());
+    assertEquals(0, EXTERNAL_CALLS.get(), "本地规则规划必须零外呼");
+    PlanDefenseCheck fence = view.planDefenseChecks().get(0);
+    assertEquals(PlanDefenseCheck.Status.NOT_APPLICABLE, fence.status());
+    assertEquals(0, fence.repairAttempts());
+    assertEquals(PlanDefenseCheck.Status.PASS, view.planDefenseChecks().get(1).status());
+  }
+
+  @Test
+  void restartWithoutFenceMemoryFallsBackToNotRecordedButKeepsGraphDefenses() {
+    String workspace = workspaces.createIdeaWorkspace(FILES).id();
+    String connection = createConnection("重启记录连接", true, false);
+
+    var created =
+        candidates.generate(
+            new PlanCandidateService.GenerateRequest(
+                "req-restart-0001",
+                input(workspace, "USER", connection),
+                null,
+                "draft-restart-0001"));
+    var ready = await(created.id());
+    assertEquals(PlanDefenseCheck.Status.PASS, ready.planDefenseChecks().get(0).status());
+
+    // 模拟进程重启：内存里的解析细节消失，图结构仍可从已持久化的候选派生。
+    PlanCandidateStoreService.forgetFences();
+    var afterRestart = candidates.get(created.id());
+    assertEquals(
+        PlanDefenseCheck.Status.NOT_RECORDED, afterRestart.planDefenseChecks().get(0).status());
+    assertEquals(PlanDefenseCheck.Status.PASS, afterRestart.planDefenseChecks().get(1).status());
+    assertEquals(PlanDefenseCheck.Status.PASS, afterRestart.planDefenseChecks().get(2).status());
   }
 
   private PlanCandidateService.GenerateRequest request(String id, PlanCandidateInput input) {

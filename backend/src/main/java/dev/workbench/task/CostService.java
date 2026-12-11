@@ -782,6 +782,22 @@ public class CostService
         });
   }
 
+  /**
+   * 只读子分队的费用归因：按运行已冻结的价格版本对一组真实 Token 计价。
+   *
+   * <p>只读归因，不预留、不结算、不改账本：子分队自己的模型调用已经经过 {@link #reserve} /
+   * {@link #settle} 计入同一运行预算，这里再预留一次会造成双扣。Token 未知时返回 {@code null}，
+   * 绝不用估算值冒充真实账单。
+   */
+  public Long microsFor(
+      String runId, ModelKind model, String connectionId, Integer input, Integer output) {
+    if (runId == null || model == null || input == null || output == null) return null;
+    var limit = limits.findById(runId).orElse(null);
+    if (limit == null) return null;
+    var price = boundPrice(limit, model, connectionId);
+    return price.cost(Math.max(0, input), Math.max(0, output));
+  }
+
   public Map<String, Object> estimate(String runId) {
     var limit = limits.findById(runId).orElse(null);
     if (limit == null) return null;

@@ -24,8 +24,8 @@ class FlywayMigrationCompatibilityTest {
   void emptyDatabaseAppliesBothMigrationsAndCreatesFullSchema() {
     var db = database("empty");
     migrate(db, flyway(db));
-    assertEquals("22", flyway(db).info().current().getVersion().getVersion());
-    assertEquals(108, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
+    assertEquals("23", flyway(db).info().current().getVersion().getVersion());
+    assertEquals(109, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.COLUMNS", "TABLE_NAME='COST_RESERVATIONS' AND COLUMN_NAME='PRICE_VERSION_ID'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.COLUMNS", "TABLE_NAME='TASKS' AND COLUMN_NAME='RUNTIME_RAG_ENABLED'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.COLUMNS", "TABLE_NAME='TASKS' AND COLUMN_NAME='LOCALE'"));
@@ -33,7 +33,7 @@ class FlywayMigrationCompatibilityTest {
     assertEquals(1, count(db, "INFORMATION_SCHEMA.COLUMNS", "TABLE_NAME='RUN_MEMORY_REFERENCES' AND COLUMN_NAME='SCORE'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='USER_MCP_SERVERS'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='USER_MCP_TOOLS'"));
-    assertEquals(108, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
+    assertEquals(109, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='MODEL_CALL_PAYLOADS'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='TOOL_CALL_TRACES'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='RUN_FORKS'"));
@@ -72,6 +72,43 @@ class FlywayMigrationCompatibilityTest {
             db,
             "INFORMATION_SCHEMA.COLUMNS",
             "TABLE_NAME='MODEL_CALL_PAYLOADS' AND COLUMN_NAME='STREAMED'"));
+    // V23：M4 缓存/前缀观测列全部可空，历史行保持 NULL；审批规则集摘要与只读子分队账本同步建立。
+    assertEquals(
+        7,
+        count(
+            db,
+            "INFORMATION_SCHEMA.COLUMNS",
+            "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='MODEL_INVOCATIONS' AND IS_NULLABLE='YES'"
+                + " AND COLUMN_NAME IN ('VENDOR_CACHE_HIT_TOKENS','VENDOR_CACHE_MISS_TOKENS',"
+                + "'VENDOR_CACHE_WRITE_TOKENS','CACHE_BILLING_SOURCE','PREFIX_SHA256',"
+                + "'LOCAL_PREFIX_HIT_RATIO','PREFIX_BREAK_BLOCK_INDEX')"));
+    assertEquals(
+        1,
+        count(
+            db,
+            "INFORMATION_SCHEMA.COLUMNS",
+            "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='TOOL_APPROVAL_REQUESTS'"
+                + " AND COLUMN_NAME='HOOK_RULE_SET_SHA256' AND IS_NULLABLE='YES'"));
+    assertEquals(
+        1,
+        count(
+            db,
+            "INFORMATION_SCHEMA.TABLES",
+            "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='SUBAGENT_LEDGER_ENTRIES'"));
+    assertEquals(
+        1,
+        count(
+            db,
+            "INFORMATION_SCHEMA.TABLE_CONSTRAINTS",
+            "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='SUBAGENT_LEDGER_ENTRIES'"
+                + " AND CONSTRAINT_TYPE='PRIMARY KEY'"));
+    assertEquals(
+        1,
+        count(
+            db,
+            "INFORMATION_SCHEMA.COLUMNS",
+            "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='SUBAGENT_LEDGER_ENTRIES'"
+                + " AND COLUMN_NAME='TOOL_CALLS' AND IS_NULLABLE='NO'"));
   }
 
   @Test
@@ -103,7 +140,7 @@ class FlywayMigrationCompatibilityTest {
 
     migrate(db, flyway(db));
 
-    assertEquals("22", flyway(db).info().current().getVersion().getVersion());
+    assertEquals("23", flyway(db).info().current().getVersion().getVersion());
     assertEquals(
         1,
         count(
@@ -124,8 +161,8 @@ class FlywayMigrationCompatibilityTest {
     var db = database("double-startup");
     migrate(db, flyway(db));
     migrate(db, flyway(db));
-    assertEquals("22", flyway(db).info().current().getVersion().getVersion());
-    assertEquals(108, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
+    assertEquals("23", flyway(db).info().current().getVersion().getVersion());
+    assertEquals(109, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
   }
 
   @Test
@@ -143,8 +180,8 @@ class FlywayMigrationCompatibilityTest {
             + ";DB_CLOSE_ON_EXIT=FALSE";
     var db = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
     migrate(db, flyway(db));
-    assertEquals("22", flyway(db).info().current().getVersion().getVersion());
-    assertEquals(108, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
+    assertEquals("23", flyway(db).info().current().getVersion().getVersion());
+    assertEquals(109, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
     assertTrue(db.queryForObject("SELECT COUNT(*) FROM tasks", Integer.class) >= 0);
     org.junit.jupiter.api.Assumptions.assumeTrue(
         db.queryForObject("SELECT COUNT(*) FROM tasks", Integer.class) >= 1,

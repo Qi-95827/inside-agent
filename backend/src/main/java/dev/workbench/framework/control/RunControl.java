@@ -468,6 +468,17 @@ public final class RunControl {
 
   public void finishModel(
       String agentId, InvocationStatus status, Integer input, Integer output, String error) {
+    finishModel(agentId, status, input, output, error, ModelCallObservation.EMPTY);
+  }
+
+  /** M4：结算时同事务落库厂商缓存账单与本地前缀诊断。 */
+  public void finishModel(
+      String agentId,
+      InvocationStatus status,
+      Integer input,
+      Integer output,
+      String error,
+      ModelCallObservation observation) {
     var slot = modelSlots.get(slotKey(agentId));
     if (slot == null || slot.id == null) return;
     repository.finishModel(
@@ -476,7 +487,8 @@ public final class RunControl {
         input,
         output,
         error,
-        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - slot.startedNanos));
+        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - slot.startedNanos),
+        observation == null ? ModelCallObservation.EMPTY : observation);
     slot.id = null;
   }
 

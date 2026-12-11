@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.workbench.app.WorkbenchApplication;
 import dev.workbench.domain.TaskEntryKind;
+import dev.workbench.framework.planning.PlanCandidateModel;
 import dev.workbench.store.RunRecordService;
 import dev.workbench.workspace.WorkspaceService;
 import java.time.Duration;
@@ -29,8 +30,6 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
-import dev.workbench.framework.planning.PlanCandidateModel;
-import dev.workbench.store.RunRecordService;
 
 /** 候选计划只保存草稿，不创建任务、运行或工作区写入。 */
 @AutoConfigureMockMvc
@@ -184,6 +183,244 @@ class PlanCandidateIntegrationTest {
   }
 
   @Test
+  void candidateViewKeepsLegacyConstructorAndCopyHelper() {
+    var legacy =
+        new PlanCandidateService.CandidateView(
+            "id-1",
+            "READY",
+            1,
+            1,
+            "a".repeat(64),
+            "b".repeat(64),
+            null,
+            null,
+            Map.of(),
+            List.of(),
+            "stub-plan",
+            1,
+            2,
+            "created",
+            "settled",
+            null,
+            "group-1",
+            null);
+    assertTrue(legacy.planDefenseChecks().isEmpty(), "旧构造器不能伪造防线结论");
+
+    var withChecks =
+        legacy.withPlanDefenseChecks(
+            List.of(
+                PlanDefenseCheck.pass(
+                    PlanDefenseCheck.DAG_ACYCLIC_CHECK, "普通依赖无环。", List.of("topology=a"))));
+    assertEquals(1, withChecks.planDefenseChecks().size());
+    assertEquals(PlanDefenseCheck.DAG_ACYCLIC_CHECK, withChecks.planDefenseChecks().get(0).code());
+    assertEquals("id-1", withChecks.id());
+    assertEquals("READY", withChecks.status());
+    assertEquals(legacy.candidateSha256(), withChecks.candidateSha256());
+  }
+
+  @Test
+  void cancelledCandidateNeverTriggersTheRepairCall() throws Exception {
+    String workspace = workspaces.createIdeaWorkspace(FILES).id();
+    int proposals = PROPOSALS.get();
+    var created =
+        candidates.generate(
+            new PlanCandidateService.GenerateRequest(
+                "req-cancel-repair-0001",
+                input(workspace, "制作可单步演示的冒泡排序网页"),
+                null,
+                "draft-cancel-repair-0001"));
+    assertEquals("GENERATING", created.status());
+    assertEquals("CANCELLED", candidates.cancel(created.id()).status());
+
+    // 不响应中断的提供方仍会返回一份坏 JSON：服务端必须在第二次外呼前收手。
+    REPLIES.offer("这不是 JSON");
+    long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+    while (PROPOSALS.get() == proposals) {
+      if (System.nanoTime() > deadline) fail("模型响应没有被消费。");
+      Thread.sleep(25);
+    }
+    Thread.sleep(300);
+    assertEquals(proposals + 1, PROPOSALS.get(), "已取消的候选不得再发起修复外呼");
+
+    var view = candidates.get(created.id());
+    assertEquals("CANCELLED", view.status());
+    assertEquals(PlanDefenseCheck.Status.FAIL, view.planDefenseChecks().get(0).status());
+    assertEquals(0, view.planDefenseChecks().get(0).repairAttempts());
+    assertTrue(
+        view.planDefenseChecks().get(0).detail().contains("未触发有界修复"),
+        view.planDefenseChecks().get(0).detail());
+  }
+
+  @Test
+  void ordinaryDependencyCycleBlocksReadyWithConcreteEdgeEvidence() {
+    String workspace = workspaces.createIdeaWorkspace(FILES).id();
+    REPLIES.offer(cyclicPlan());
+    var created =
+        candidates.generate(
+            new PlanCandidateService.GenerateRequest(
+                "req-cycle-0001", input(workspace, "制作可单步演示的冒泡排序网页"), null, "draft-cycle-0001"));
+    var view = await(created.id());
+
+    assertEquals("INVALID", view.status(), String.valueOf(view.errors()));
+    assertTrue(
+        view.errors().stream().anyMatch(reason -> reason.contains("环")), view.errors().toString());
+    PlanDefenseCheck dag = view.planDefenseChecks().get(1);
+    assertEquals(PlanDefenseCheck.DAG_ACYCLIC_CHECK, dag.code());
+    assertEquals(PlanDefenseCheck.Status.FAIL, dag.status());
+    assertEquals(
+        List.of("cycleNodes=alpha,beta", "cycleEdge=alpha -> beta", "cycleEdge=beta -> alpha"),
+        dag.evidence(),
+        "成环节点与成环边必须具体且排序确定");
+  }
+
+  @Test
+  void writesetOverlapBlocksReadyWithDeterministicNodePairs() {
+    String workspace = workspaces.createIdeaWorkspace(FILES).id();
+    REPLIES.offer(writesetConflictPlan());
+    var created =
+        candidates.generate(
+            new PlanCandidateService.GenerateRequest(
+                "req-writeset-0001",
+                input(workspace, "制作可单步演示的冒泡排序网页"),
+                null,
+                "draft-writeset-0001"));
+    var view = await(created.id());
+
+    assertEquals("INVALID", view.status(), String.valueOf(view.errors()));
+    assertTrue(
+        view.errors().stream().anyMatch(reason -> reason.contains("重叠")), view.errors().toString());
+    PlanDefenseCheck writeset = view.planDefenseChecks().get(2);
+    assertEquals(PlanDefenseCheck.WRITESET_DISJOINT_CHECK, writeset.code());
+    assertEquals(PlanDefenseCheck.Status.FAIL, writeset.status());
+    // 模型先给 zeta 再给 alpha：证据仍按字典序给出同一对节点，证明输出与节点先后无关。
+    assertEquals(List.of("conflict=sort.js@alpha,zeta"), writeset.evidence());
+    assertEquals(PlanDefenseCheck.Status.PASS, view.planDefenseChecks().get(1).status());
+  }
+
+  @Test
+  void selfDependencyFailsDagDefenseWithSelfLoopEvidence() {
+    String workspace = workspaces.createIdeaWorkspace(FILES).id();
+    REPLIES.offer(selfLoopPlan());
+    var created =
+        candidates.generate(
+            new PlanCandidateService.GenerateRequest(
+                "req-self-loop-0001",
+                input(workspace, "制作可单步演示的冒泡排序网页"),
+                null,
+                "draft-self-loop-0001"));
+    var view = await(created.id());
+
+    assertEquals("INVALID", view.status(), String.valueOf(view.errors()));
+    assertTrue(
+        view.errors().stream().anyMatch(reason -> reason.contains("自身")), view.errors().toString());
+    PlanDefenseCheck dag = view.planDefenseChecks().get(1);
+    assertEquals(PlanDefenseCheck.DAG_ACYCLIC_CHECK, dag.code());
+    assertEquals(PlanDefenseCheck.Status.FAIL, dag.status());
+    // 自依赖是最小的环：必须报成成环边 loop -> loop，而不是被拓扑扫描静默跳过。
+    assertEquals(List.of("cycleNodes=loop", "cycleEdge=loop -> loop"), dag.evidence());
+  }
+
+  @Test
+  void dependencyCycleExcludesDownstreamNodesFromCycleEvidence() {
+    String workspace = workspaces.createIdeaWorkspace(FILES).id();
+    REPLIES.offer(cyclicPlanWithDownstream());
+    var created =
+        candidates.generate(
+            new PlanCandidateService.GenerateRequest(
+                "req-cycle-downstream-0001",
+                input(workspace, "制作可单步演示的冒泡排序网页"),
+                null,
+                "draft-cycle-downstream-0001"));
+    var view = await(created.id());
+
+    assertEquals("INVALID", view.status(), String.valueOf(view.errors()));
+    PlanDefenseCheck dag = view.planDefenseChecks().get(1);
+    assertEquals(PlanDefenseCheck.DAG_ACYCLIC_CHECK, dag.code());
+    assertEquals(PlanDefenseCheck.Status.FAIL, dag.status());
+    // gamma 只是下游节点：它不可达但不是环的一部分，绝不能出现在成环节点或成环边里。
+    assertEquals(
+        List.of("cycleNodes=alpha,beta", "cycleEdge=alpha -> beta", "cycleEdge=beta -> alpha"),
+        dag.evidence());
+    assertTrue(
+        dag.evidence().stream().noneMatch(item -> item.contains("gamma")),
+        "下游节点不能被报成成环证据：" + dag.evidence());
+  }
+
+  @Test
+  void equivalentWritePathsConflictWithOneCanonicalEvidencePath() {
+    String workspace = workspaces.createIdeaWorkspace(FILES).id();
+    REPLIES.offer(equivalentPathWritesetPlan());
+    var created =
+        candidates.generate(
+            new PlanCandidateService.GenerateRequest(
+                "req-writeset-paths-0001",
+                input(workspace, "制作可单步演示的冒泡排序网页"),
+                null,
+                "draft-writeset-paths-0001"));
+    var view = await(created.id());
+
+    assertEquals("INVALID", view.status(), String.valueOf(view.errors()));
+    assertTrue(
+        view.errors().stream()
+            .anyMatch(reason -> reason.contains("重叠") && reason.contains("sort.js")),
+        "等价路径必须被识别为同一个文件：" + view.errors());
+    PlanDefenseCheck writeset = view.planDefenseChecks().get(2);
+    assertEquals(PlanDefenseCheck.WRITESET_DISJOINT_CHECK, writeset.code());
+    assertEquals(PlanDefenseCheck.Status.FAIL, writeset.status());
+    // H5 证据只出现规范化后的路径，不能一边原文一边规范化。
+    assertEquals(List.of("conflict=sort.js@alpha,zeta"), writeset.evidence());
+  }
+
+  @Test
+  void invalidWritePathFallsBackToRawPathInWritesetEvidence() {
+    String workspace = workspaces.createIdeaWorkspace(FILES).id();
+    REPLIES.offer(invalidPathWritesetPlan());
+    var created =
+        candidates.generate(
+            new PlanCandidateService.GenerateRequest(
+                "req-writeset-invalid-0001",
+                input(workspace, "制作可单步演示的冒泡排序网页"),
+                null,
+                "draft-writeset-invalid-0001"));
+    var view = await(created.id());
+
+    assertEquals("INVALID", view.status(), String.valueOf(view.errors()));
+    assertTrue(
+        view.errors().stream().anyMatch(reason -> reason.contains("路径无效")),
+        view.errors().toString());
+    PlanDefenseCheck writeset = view.planDefenseChecks().get(2);
+    assertEquals(PlanDefenseCheck.WRITESET_DISJOINT_CHECK, writeset.code());
+    // 规范化失败时回退原文：坏路径仍参与冲突判定，证据不会消失，也不会让读取候选失败。
+    assertEquals(PlanDefenseCheck.Status.FAIL, writeset.status());
+    assertEquals(List.of("conflict=../secret.js@alpha,zeta"), writeset.evidence());
+  }
+
+  @Test
+  void revisionEdgesStayWhitelistedAndAreNotReportedAsCycles() {
+    String workspace = workspaces.createIdeaWorkspace(FILES).id();
+    REPLIES.offer(validPlanWithRevisionEdge());
+    var created =
+        candidates.generate(
+            new PlanCandidateService.GenerateRequest(
+                "req-revision-edge-0001",
+                input(workspace, "制作可单步演示的冒泡排序网页"),
+                null,
+                "draft-revision-edge-0001"));
+    var view = await(created.id());
+
+    assertEquals("READY", view.status(), String.valueOf(view.errors()));
+    assertEquals(1, view.candidate().revisionEdges().size());
+    assertEquals("review", view.candidate().revisionEdges().get(0).fromReviewerNodeKey());
+    assertEquals("engine", view.candidate().revisionEdges().get(0).toTargetNodeKey());
+    assertEquals(2, view.candidate().revisionEdges().get(0).maxRevisions());
+    PlanDefenseCheck dag = view.planDefenseChecks().get(1);
+    assertEquals(PlanDefenseCheck.Status.PASS, dag.status());
+    assertTrue(
+        dag.evidence().stream().noneMatch(item -> item.startsWith("cycleEdge=")),
+        "受控有界反思回边不是普通依赖环：" + dag.evidence());
+  }
+
+  @Test
   void newDraftVersionMakesPreviousCandidateStaleEvenWhenGoalChanges() throws Exception {
     String workspace = workspaces.createIdeaWorkspace(FILES).id();
     REPLIES.offer(VALID);
@@ -283,17 +520,15 @@ class PlanCandidateIntegrationTest {
   private static final List<String> FILES = List.of("index.html", "sort.js", "style.css");
 
   @Test
-  void revisedDraftReplacesTheCandidateAndInvalidDraftIsRejectedWithoutTouchingIt() throws Exception {
+  void revisedDraftReplacesTheCandidateAndInvalidDraftIsRejectedWithoutTouchingIt()
+      throws Exception {
     String workspace = workspaces.createIdeaWorkspace(FILES).id();
     int tasks = records.tasks().size();
     REPLIES.offer(VALID);
     var created =
         candidates.generate(
             new PlanCandidateService.GenerateRequest(
-                "req-revise-0001",
-                input(workspace, "制作可单步演示的冒泡排序网页"),
-                null,
-                "draft-revise-0001"));
+                "req-revise-0001", input(workspace, "制作可单步演示的冒泡排序网页"), null, "draft-revise-0001"));
     var view = await(created.id());
     assertEquals("READY", view.status());
 
@@ -323,7 +558,8 @@ class PlanCandidateIntegrationTest {
             view.candidate().assumptions(),
             view.candidate().openQuestions(),
             view.candidate().revisionEdges());
-    var applied = revise(created.id(), view.candidateSha256(), edited).andExpect(status().isOk()).andReturn();
+    var applied =
+        revise(created.id(), view.candidateSha256(), edited).andExpect(status().isOk()).andReturn();
     JsonNode appliedBody = json.readTree(applied.getResponse().getContentAsByteArray());
     assertTrue(appliedBody.path("applied").asBoolean(), appliedBody.toString());
     String revisedSha = appliedBody.path("candidate").path("candidateSha256").asText();
@@ -357,8 +593,7 @@ class PlanCandidateIntegrationTest {
             List.of(),
             List.of(),
             view.candidate().revisionEdges());
-    var rejected =
-        revise(created.id(), revisedSha, broken).andExpect(status().isOk()).andReturn();
+    var rejected = revise(created.id(), revisedSha, broken).andExpect(status().isOk()).andReturn();
     JsonNode rejectedBody = json.readTree(rejected.getResponse().getContentAsByteArray());
     assertFalse(rejectedBody.path("applied").asBoolean());
     assertFalse(rejectedBody.path("errors").isEmpty(), "拒绝时必须给出可操作原因");
@@ -452,14 +687,15 @@ class PlanCandidateIntegrationTest {
 
   private PlanCandidateInput input(String workspaceId, String goal) {
     return new PlanCandidateInput(
-        goal,
-        TaskEntryKind.CODE,
-        workspaceId,
-        true,
-        FILES,
-        List.of("使用原生 JavaScript，不引入构建工具。"),
-        List.of("输入 5,1,4,2,8，单步执行后显示升序结果 1,2,4,5,8。"),
-        "冒泡排序网页").withPlanningRoute("DEEPSEEK", null);
+            goal,
+            TaskEntryKind.CODE,
+            workspaceId,
+            true,
+            FILES,
+            List.of("使用原生 JavaScript，不引入构建工具。"),
+            List.of("输入 5,1,4,2,8，单步执行后显示升序结果 1,2,4,5,8。"),
+            "冒泡排序网页")
+        .withPlanningRoute("DEEPSEEK", null);
   }
 
   private static String validPlan() {
@@ -512,6 +748,128 @@ class PlanCandidateIntegrationTest {
        "expectedOutputs":[{"kind":"TEXT","path":null,"required":true}],
        "acceptanceCriteria":["列出未验证项。"]}],
      "assumptions":[],"openQuestions":[]}
+    """;
+  }
+
+  private static String cyclicPlan() {
+    return """
+    {"schemaVersion":1,"nodes":[
+      {"key":"alpha","title":"分析输入","role":"ANALYZE","objective":"分析输入格式。",
+       "dependsOn":["beta"],"readFiles":[],"writeFiles":[],
+       "expectedOutputs":[{"kind":"TEXT","path":null,"required":true}],
+       "acceptanceCriteria":["给出输入结构。"]},
+      {"key":"beta","title":"分析输出","role":"ANALYZE","objective":"分析输出格式。",
+       "dependsOn":["alpha"],"readFiles":[],"writeFiles":[],
+       "expectedOutputs":[{"kind":"TEXT","path":null,"required":true}],
+       "acceptanceCriteria":["给出输出结构。"]}],
+     "assumptions":[],"openQuestions":[]}
+    """;
+  }
+
+  private static String writesetConflictPlan() {
+    return """
+    {"schemaVersion":1,"nodes":[
+      {"key":"zeta","title":"实现排序逻辑","role":"IMPLEMENT","objective":"写排序逻辑。",
+       "dependsOn":[],"readFiles":["sort.js"],"writeFiles":["sort.js"],
+       "expectedOutputs":[{"kind":"FILE","path":"sort.js","required":true}],
+       "acceptanceCriteria":["写出 sort.js。"]},
+      {"key":"alpha","title":"重复写同一文件","role":"IMPLEMENT","objective":"再次写 sort.js。",
+       "dependsOn":[],"readFiles":["sort.js"],"writeFiles":["sort.js"],
+       "expectedOutputs":[{"kind":"FILE","path":"sort.js","required":true}],
+       "acceptanceCriteria":["写出 sort.js。"]},
+      {"key":"review","title":"汇合审查","role":"REVIEW","objective":"审查两份产出。",
+       "dependsOn":["zeta","alpha"],"readFiles":[],"writeFiles":[],
+       "expectedOutputs":[{"kind":"TEXT","path":null,"required":true}],
+       "acceptanceCriteria":["列出未验证项。"]}],
+     "assumptions":[],"openQuestions":[]}
+    """;
+  }
+
+  private static String selfLoopPlan() {
+    return """
+    {"schemaVersion":1,"nodes":[
+      {"key":"loop","title":"分析输入","role":"ANALYZE","objective":"分析输入格式。",
+       "dependsOn":["loop"],"readFiles":[],"writeFiles":[],
+       "expectedOutputs":[{"kind":"TEXT","path":null,"required":true}],
+       "acceptanceCriteria":["给出输入结构。"]}],
+     "assumptions":[],"openQuestions":[]}
+    """;
+  }
+
+  private static String cyclicPlanWithDownstream() {
+    return """
+    {"schemaVersion":1,"nodes":[
+      {"key":"alpha","title":"分析输入","role":"ANALYZE","objective":"分析输入格式。",
+       "dependsOn":["beta"],"readFiles":[],"writeFiles":[],
+       "expectedOutputs":[{"kind":"TEXT","path":null,"required":true}],
+       "acceptanceCriteria":["给出输入结构。"]},
+      {"key":"beta","title":"分析输出","role":"ANALYZE","objective":"分析输出格式。",
+       "dependsOn":["alpha"],"readFiles":[],"writeFiles":[],
+       "expectedOutputs":[{"kind":"TEXT","path":null,"required":true}],
+       "acceptanceCriteria":["给出输出结构。"]},
+      {"key":"gamma","title":"下游汇总","role":"ANALYZE","objective":"汇总两份分析结论。",
+       "dependsOn":["beta"],"readFiles":[],"writeFiles":[],
+       "expectedOutputs":[{"kind":"TEXT","path":null,"required":true}],
+       "acceptanceCriteria":["列出汇总结论。"]}],
+     "assumptions":[],"openQuestions":[]}
+    """;
+  }
+
+  private static String equivalentPathWritesetPlan() {
+    return """
+    {"schemaVersion":1,"nodes":[
+      {"key":"zeta","title":"实现排序逻辑","role":"IMPLEMENT","objective":"写排序逻辑。",
+       "dependsOn":[],"readFiles":["./sort.js"],"writeFiles":["./sort.js"],
+       "expectedOutputs":[{"kind":"FILE","path":"./sort.js","required":true}],
+       "acceptanceCriteria":["写出 sort.js。"]},
+      {"key":"alpha","title":"重复写同一文件","role":"IMPLEMENT","objective":"再次写 sort.js。",
+       "dependsOn":[],"readFiles":["sort.js"],"writeFiles":["sort.js"],
+       "expectedOutputs":[{"kind":"FILE","path":"sort.js","required":true}],
+       "acceptanceCriteria":["写出 sort.js。"]},
+      {"key":"review","title":"汇合审查","role":"REVIEW","objective":"审查两份产出。",
+       "dependsOn":["zeta","alpha"],"readFiles":[],"writeFiles":[],
+       "expectedOutputs":[{"kind":"TEXT","path":null,"required":true}],
+       "acceptanceCriteria":["列出未验证项。"]}],
+     "assumptions":[],"openQuestions":[]}
+    """;
+  }
+
+  private static String invalidPathWritesetPlan() {
+    return """
+    {"schemaVersion":1,"nodes":[
+      {"key":"zeta","title":"越权写入","role":"IMPLEMENT","objective":"写工作区外文件。",
+       "dependsOn":[],"readFiles":["../secret.js"],"writeFiles":["../secret.js"],
+       "expectedOutputs":[{"kind":"FILE","path":"../secret.js","required":true}],
+       "acceptanceCriteria":["写出文件。"]},
+      {"key":"alpha","title":"再次越权写入","role":"IMPLEMENT","objective":"再次写工作区外文件。",
+       "dependsOn":[],"readFiles":["../secret.js"],"writeFiles":["../secret.js"],
+       "expectedOutputs":[{"kind":"FILE","path":"../secret.js","required":true}],
+       "acceptanceCriteria":["写出文件。"]},
+      {"key":"review","title":"汇合审查","role":"REVIEW","objective":"审查两份产出。",
+       "dependsOn":["zeta","alpha"],"readFiles":[],"writeFiles":[],
+       "expectedOutputs":[{"kind":"TEXT","path":null,"required":true}],
+       "acceptanceCriteria":["列出未验证项。"]}],
+     "assumptions":[],"openQuestions":[]}
+    """;
+  }
+
+  private static String validPlanWithRevisionEdge() {
+    return """
+    {"schemaVersion":1,"nodes":[
+      {"key":"spec","title":"约定排序接口","role":"ANALYZE","objective":"确定输入、单步和结果的数据格式。",
+       "dependsOn":[],"readFiles":[],"writeFiles":[],
+       "expectedOutputs":[{"kind":"TEXT","path":null,"required":true}],
+       "acceptanceCriteria":["列出输入、单步和结果的数据结构。"]},
+      {"key":"engine","title":"实现排序逻辑","role":"IMPLEMENT","objective":"生成逐轮比较与交换的结果。",
+       "dependsOn":["spec"],"readFiles":["sort.js"],"writeFiles":["sort.js"],
+       "expectedOutputs":[{"kind":"FILE","path":"sort.js","required":true}],
+       "acceptanceCriteria":["sort.js 导出可调用的排序步骤函数。"]},
+      {"key":"review","title":"汇合审查","role":"REVIEW","objective":"核对开发节点的产出和证据。",
+       "dependsOn":["engine"],"readFiles":[],"writeFiles":[],
+       "expectedOutputs":[{"kind":"TEXT","path":null,"required":true}],
+       "acceptanceCriteria":["列出未验证项。"]}],
+     "assumptions":[],"openQuestions":[],
+     "revisionEdges":[{"fromReviewerNodeKey":"review","toTargetNodeKey":"engine","maxRevisions":2}]}
     """;
   }
 }

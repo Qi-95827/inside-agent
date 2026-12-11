@@ -110,4 +110,40 @@ class BuiltInToolProviders {
           return ContextArtifactReadTool.specification(artifacts, scope.runId(), scope.locale());
         });
   }
+
+  /**
+   * JIT 按需翻书：只读、只回读本节点已授权的技能手册。
+   *
+   * <p>没有授权手册时直接拒绝装配，而不是注册一个永远返回「未授权」的工具——让模型以为
+   * 「翻过了但没内容」比明确不可用更具误导性。
+   */
+  @Bean
+  AgentToolProvider skillManualReadProvider() {
+    return provider(
+        ToolKind.SKILL_MANUAL_READ,
+        scope -> {
+          if (scope.skillManuals().isEmpty())
+            throw new IllegalStateException("按需翻书需要至少一份本节点已授权的技能手册。");
+          return SkillManualReadTool.specification(scope.skillManuals(), scope.locale());
+        });
+  }
+
+  /**
+   * 深度=1 只读探索子分队：只有父节点（深度 0）且开关打开时才会被装配。
+   *
+   * <p>开关关闭或当前已是子分队时直接拒绝装配：既不给模型一个永远失败的入口，也保证子分队上下文里
+   * **物理不存在**这个工具，而不是靠运行期参数判断。
+   */
+  @Bean
+  AgentToolProvider subagentReadonlyProvider(
+      dev.workbench.framework.agent.execution.SubagentReadonlyPolicy policy) {
+    return provider(
+        ToolKind.SUBAGENT_READONLY_EXPLORE,
+        scope -> {
+          if (!scope.subagent().delegable())
+            throw new IllegalStateException("只读子分队未启用，或当前实例不允许派发。");
+          return ReadOnlySubagentTool.specification(
+              scope.subagent(), policy.maxSummaryChars(), scope.locale());
+        });
+  }
 }

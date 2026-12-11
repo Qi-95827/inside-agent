@@ -62,7 +62,10 @@ public record AgentAssemblySnapshot(int version, Components components, AgentBud
       Input input,
       List<PrivateTool> privateTools,
       List<MemoryMatchView> memoryMatches,
-      List<McpToolDecision> mcpToolDecisions) {
+      List<McpToolDecision> mcpToolDecisions,
+      List<dev.workbench.framework.skill.SkillCatalogIndex.Card> skillIndexCards,
+      Integer assemblyDurationMs,
+      Long estimatedFirstTurnSavedTokens) {
     public Components {
       Objects.requireNonNull(definition);
       Objects.requireNonNull(model);
@@ -70,13 +73,54 @@ public record AgentAssemblySnapshot(int version, Components components, AgentBud
       Objects.requireNonNull(input);
       if (!validDigest(definitionSha256)
           || (maxIterations != null && maxIterations < 1)
-          || maxFrameworkRetries < 0) throw new IllegalArgumentException("装配定义摘要或执行器配置无效。");
+          || maxFrameworkRetries < 0
+          || (assemblyDurationMs != null && assemblyDurationMs < 0)
+          || (estimatedFirstTurnSavedTokens != null && estimatedFirstTurnSavedTokens < 0))
+        throw new IllegalArgumentException("装配定义摘要或执行器配置无效。");
       skills = List.copyOf(skills);
       tools = Map.copyOf(tools);
       privateTools = privateTools == null ? List.of() : List.copyOf(privateTools);
       memoryMatches = memoryMatches == null ? List.of() : List.copyOf(memoryMatches);
       // 历史快照没有逐工具准入明细，缺失字段必须归一为空列表而不是 null。
       mcpToolDecisions = mcpToolDecisions == null ? List.of() : List.copyOf(mcpToolDecisions);
+      // 历史快照没有 JIT 索引与度量：缺失即「未记录」，绝不用当前配置补造卡片或耗时。
+      skillIndexCards = skillIndexCards == null ? List.of() : List.copyOf(skillIndexCards);
+    }
+
+    /**
+     * 兼容没有 JIT 技能索引（M4 之前）的装配，含历史快照反序列化。
+     *
+     * <p>缺失字段保持 {@code null} 表示「未记录」，与「记录了 0」严格区分。
+     */
+    public Components(
+        AgentDefinitionRef definition,
+        String definitionSha256,
+        ModelReference model,
+        Integer maxIterations,
+        int maxFrameworkRetries,
+        List<SkillRef> skills,
+        Map<ToolKind, Integer> tools,
+        Authorization authorization,
+        Input input,
+        List<PrivateTool> privateTools,
+        List<MemoryMatchView> memoryMatches,
+        List<McpToolDecision> mcpToolDecisions) {
+      this(
+          definition,
+          definitionSha256,
+          model,
+          maxIterations,
+          maxFrameworkRetries,
+          skills,
+          tools,
+          authorization,
+          input,
+          privateTools,
+          memoryMatches,
+          mcpToolDecisions,
+          List.of(),
+          null,
+          null);
     }
 
     /** 兼容没有逐 MCP 工具准入明细的装配（含历史快照反序列化）。 */

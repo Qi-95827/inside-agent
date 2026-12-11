@@ -147,6 +147,26 @@ public class InvocationRepository {
       String error,
       long duration,
       String time) {
+    finishModel(id, status, input, output, error, duration, time, null, null, null, null, null, null, null);
+  }
+
+  /** M4：7 个缓存/前缀列与既有结算字段在同一条 RUNNING 条件更新中落库。 */
+  @Transactional
+  public void finishModel(
+      String id,
+      InvocationStatus status,
+      Integer input,
+      Integer output,
+      String error,
+      long duration,
+      String time,
+      Integer vendorCacheHitTokens,
+      Integer vendorCacheMissTokens,
+      Integer vendorCacheWriteTokens,
+      String cacheBillingSource,
+      String prefixSha256,
+      Double localPrefixHitRatio,
+      Integer prefixBreakBlockIndex) {
     sessions
         .createQuery(InvocationQueries.FINISH_MODEL)
         .setParameter("id", id)
@@ -156,6 +176,13 @@ public class InvocationRepository {
         .setParameter("error", error)
         .setParameter("duration", duration)
         .setParameter("time", time)
+        .setParameter("vendorCacheHitTokens", vendorCacheHitTokens)
+        .setParameter("vendorCacheMissTokens", vendorCacheMissTokens)
+        .setParameter("vendorCacheWriteTokens", vendorCacheWriteTokens)
+        .setParameter("cacheBillingSource", cacheBillingSource)
+        .setParameter("prefixSha256", prefixSha256)
+        .setParameter("localPrefixHitRatio", localPrefixHitRatio)
+        .setParameter("prefixBreakBlockIndex", prefixBreakBlockIndex)
         .setParameter("running", InvocationStatus.RUNNING)
         .executeUpdate();
   }

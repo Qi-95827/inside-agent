@@ -41,6 +41,10 @@ public class ToolApprovalRequestEntity {
   @Column(name = "final_args_sha256", length = 64)
   private String finalArgsSha256;
 
+  /** 批准时刻生效的 H1 规则集摘要；旧审批单保持 NULL，执行期按缺失安全拒绝。 */
+  @Column(name = "hook_rule_set_sha256", length = 64)
+  private String hookRuleSetSha256;
+
   @JdbcTypeCode(SqlTypes.LONGVARCHAR)
   @Column(name = "original_args_json", nullable = false)
   private String originalArgsJson;
@@ -149,12 +153,25 @@ public class ToolApprovalRequestEntity {
       String reason,
       String decidedAt,
       String finalArgsSha256) {
+    decide(status, action, editedArgsJson, reason, decidedAt, finalArgsSha256, null);
+  }
+
+  /** 同一次条件更新里写入动作、生效参数、摘要与 H1 规则集版本。 */
+  public void decide(
+      ToolApprovalStatus status,
+      String action,
+      String editedArgsJson,
+      String reason,
+      String decidedAt,
+      String finalArgsSha256,
+      String hookRuleSetSha256) {
     this.status = status;
     this.decisionAction = action;
     this.editedArgsJson = editedArgsJson;
     this.decisionReason = reason;
     this.decidedAt = decidedAt;
     this.finalArgsSha256 = finalArgsSha256;
+    this.hookRuleSetSha256 = hookRuleSetSha256;
   }
 
   public void expire(String decidedAt) {
@@ -194,6 +211,10 @@ public class ToolApprovalRequestEntity {
 
   public String getFinalArgsSha256() {
     return finalArgsSha256;
+  }
+
+  public String getHookRuleSetSha256() {
+    return hookRuleSetSha256;
   }
 
   public String getOriginalArgsJson() {

@@ -143,7 +143,8 @@ export const TOOL_NAMES = {
   WORKSPACE_WRITE: '修改授权文件',
   KNOWLEDGE_SEARCH: '检索知识库',
   CONTEXT_ARTIFACT_READ: '回读上下文产物',
-  MCP: 'MCP 外部工具'
+  MCP: 'MCP 外部工具',
+  SKILL_MANUAL_READ: '按需翻书（技能手册）'
 };
 
 export const EVENT_NAMES = {

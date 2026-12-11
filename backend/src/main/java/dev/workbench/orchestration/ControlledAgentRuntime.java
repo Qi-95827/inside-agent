@@ -45,8 +45,17 @@ final class ControlledAgentRuntime implements AgentRuntime {
   private final dev.workbench.store.HandoffAttributionStore attributions;
   /** 依赖节点 → 该边完整正文；仅用于首调逐边精确归因，不落库。 */
   private final java.util.Map<String, String> handoffTexts;
+  /** 只有 {@link #subagentRuntime(String)} 派生的深度=1 只读子实例为 true。 */
+  private final boolean readonlySubagent;
   private AgentAssemblySnapshot.Components assembly;
   private CostService.Reservation costReservation = CostService.Reservation.NONE;
+  /**
+   * 本实例最近一次模型调用的费用结算事实；{@code reservationId == null} 表示本次没有结算。
+   *
+   * <p>只读子分队的用量装饰器依赖它区分「已结算后超预算抛出」与「结算前失败」：前者必须把真实
+   * Token/费用记入账本，后者不得记成已发生费用。
+   */
+  private CostService.Settlement lastSettlement = CostService.Settlement.NONE;
   /**
    * 本次节点最终生效的 BYOK 连接标识（节点覆盖 &gt; 私有 Agent 固定模型 &gt; 任务级连接）。
    *
@@ -287,6 +296,44 @@ final class ControlledAgentRuntime implements AgentRuntime {
       String hitlNodeId,
       dev.workbench.store.HandoffAttributionStore attributions,
       java.util.Map<String, String> handoffTexts) {
+    this(
+        runId,
+        agentId,
+        control,
+        assemblyRecords,
+        runs,
+        evidence,
+        nodePolicy,
+        costs,
+        authorization,
+        traces,
+        locale,
+        approvals,
+        publisher,
+        hitlNodeId,
+        attributions,
+        handoffTexts,
+        false);
+  }
+
+  private ControlledAgentRuntime(
+      String runId,
+      String agentId,
+      RunControl control,
+      AgentAssemblyRecordService assemblyRecords,
+      RunStateStore runs,
+      RunEvidenceRecordService evidence,
+      RunControl.NodePolicy nodePolicy,
+      CostService costs,
+      WorkspaceAuthorizationService authorization,
+      GlassboxTraceStore traces,
+      String locale,
+      ToolApprovalService approvals,
+      ApplicationEventPublisher publisher,
+      String hitlNodeId,
+      dev.workbench.store.HandoffAttributionStore attributions,
+      java.util.Map<String, String> handoffTexts,
+      boolean readonlySubagent) {
     this.runId = Objects.requireNonNull(runId);
     this.agentId = Objects.requireNonNull(agentId);
     this.control = Objects.requireNonNull(control);
@@ -306,12 +353,52 @@ final class ControlledAgentRuntime implements AgentRuntime {
             : hitlNodeId;
     this.attributions = attributions;
     this.handoffTexts = handoffTexts == null ? java.util.Map.of() : java.util.Map.copyOf(handoffTexts);
+    this.readonlySubagent = readonlySubagent;
   }
 
   /** 绑定节点最终生效的 BYOK 连接，供费用台账按 {@code "user_connection:" + connectionId} 取价。 */
   ControlledAgentRuntime withModelConnection(String connectionId) {
     this.modelConnectionId = connectionId == null || connectionId.isBlank() ? null : connectionId;
     return this;
+  }
+
+  /** 最近一次模型调用是否已真实结算；只读子分队装饰器据此决定是否记录失败调用的用量。 */
+  CostService.Settlement lastSettlement() {
+    return lastSettlement;
+  }
+
+  /**
+   * 只读子分队运行时：同一次运行、同一把 RunControl、同一费用账本，但独立 agentId 与独立装配槽。
+   *
+   * <p>刻意不继承父节点的 {@link RunControl.NodePolicy}：子分队有自己的 4 轮短窗口，若沿用父节点策略
+   * 会把子分队的调用计入父节点配额，导致父节点被自己的探索动作提前限流。运行级、角色级和单 Agent
+   * 级限额仍然全部生效，费用也仍从同一运行预算预留/结算。
+   *
+   * <p>交接归因正文不传入子分队：归因按首调消息逐边绑定，子分队的上下文不属于任何一条交接边。
+   */
+  @Override
+  public AgentRuntime subagentRuntime(String childAgentId) {
+    var child =
+        new ControlledAgentRuntime(
+            runId,
+            Objects.requireNonNull(childAgentId, "子分队实例标识不能为空"),
+            control,
+            assemblyRecords,
+            runs,
+            evidence,
+            null,
+            costs,
+            authorization,
+            traces,
+            locale,
+            approvals,
+            publisher,
+            hitlNodeId,
+            attributions,
+            java.util.Map.of(),
+            true);
+    child.modelConnectionId = modelConnectionId;
+    return child;
   }
 
   /** 首次模型调用后按消息边界补写交接归因；没有归因存储或首调已绑定时静默跳过。 */
@@ -388,14 +475,25 @@ final class ControlledAgentRuntime implements AgentRuntime {
 
   @Override
   public synchronized void modelResult(Integer input, Integer output) {
+    modelResult(input, output, dev.workbench.framework.control.ModelCallObservation.EMPTY);
+  }
+
+  @Override
+  public synchronized void modelResult(
+      Integer input,
+      Integer output,
+      dev.workbench.framework.control.ModelCallObservation observation) {
+    // 先清空上一次结算：本次若在 finishModel 或 settle 之前失败，装饰器必须看到「未结算」。
+    lastSettlement = CostService.Settlement.NONE;
     boolean truncated =
         dev.workbench.framework.trace.SensitiveDataMasker.isTruncatedFinishReason(lastFinishReason);
     lastFinishReason = null;
     flushStreamMaskers(truncated);
-    control.finishModel(agentId, InvocationStatus.COMPLETED, input, output, null);
+    control.finishModel(agentId, InvocationStatus.COMPLETED, input, output, null, observation);
     CostService.Settlement settlement = CostService.Settlement.NONE;
     if (costs != null) {
       settlement = costs.settle(costReservation, input, output);
+      lastSettlement = settlement;
       costReservation = CostService.Reservation.NONE;
     }
     if (settlement.overBudgetMicros() > 0)
@@ -463,7 +561,8 @@ final class ControlledAgentRuntime implements AgentRuntime {
             AgentAssemblySnapshot.VERSION,
             components,
             control.budgetPolicy(components.authorization().profile(), nodePolicy));
-    assemblyRecords.recordAgentAssembly(runId, agentId, snapshot);
+    if (readonlySubagent) assemblyRecords.recordSubagentAssembly(runId, agentId, snapshot);
+    else assemblyRecords.recordAgentAssembly(runId, agentId, snapshot);
     assembly = components;
   }
 
@@ -645,6 +744,44 @@ final class ControlledAgentRuntime implements AgentRuntime {
           control::check,
           specSha256,
           editedValidate);
+    } finally {
+      control.endApprovalWait();
+    }
+  }
+
+  @Override
+  public ToolApprovalDecision approvalDecision(
+      String toolName,
+      int version,
+      String argsJson,
+      ToolRiskAssessment risk,
+      String specSha256,
+      dev.workbench.framework.tool.ToolEffect effect,
+      List<String> targetPaths,
+      java.util.function.Consumer<String> editedValidate) {
+    if (approvals == null || hitlNodeId == null)
+      return ToolApprovalDecision.reject("当前运行没有可用的动态审批通道，高危工具不会自动执行。");
+    java.util.UUID node;
+    try {
+      node = java.util.UUID.fromString(hitlNodeId);
+    } catch (IllegalArgumentException invalid) {
+      return ToolApprovalDecision.reject("节点标识无效，高危工具不会自动执行。");
+    }
+    control.beginApprovalWait();
+    try {
+      return approvals.await(
+          runId,
+          node,
+          agentId,
+          toolName,
+          version,
+          argsJson,
+          risk,
+          control::check,
+          specSha256 == null ? "" : specSha256,
+          editedValidate,
+          effect,
+          targetPaths);
     } finally {
       control.endApprovalWait();
     }

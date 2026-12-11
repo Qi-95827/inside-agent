@@ -384,7 +384,26 @@ public class RunRecordService
       Integer output,
       String error,
       long duration) {
-    agents.finishModel(id, status, input, output, error, duration);
+    finishModel(
+        id,
+        status,
+        input,
+        output,
+        error,
+        duration,
+        dev.workbench.framework.control.ModelCallObservation.EMPTY);
+  }
+
+  @Override
+  public void finishModel(
+      String id,
+      InvocationStatus status,
+      Integer input,
+      Integer output,
+      String error,
+      long duration,
+      dev.workbench.framework.control.ModelCallObservation observation) {
+    agents.finishModel(id, status, input, output, error, duration, observation);
   }
 
   public void checkpoint(

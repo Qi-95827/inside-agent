@@ -6,6 +6,8 @@ import dev.workbench.framework.planning.PlanCandidateModel;
 import dev.workbench.persistence.entity.PlanCandidateEntity;
 import dev.workbench.persistence.repository.PlanCandidateRepository;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +21,21 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <p>只封装候选自身的持久化语义：读取按执行归属过滤，写操作保留原有的条件更新与事务边界，晚到的模型结果不能覆盖取消或过期状态。
  */
 class PlanCandidateStoreService {
+  /**
+   * 解析细节（围栏剥离与有界修复次数）只保留在有界内存里：既不写库、不改候选摘要，也不在重启后 冒充一次「通过」——读不到就按 NOT_RECORDED 诚实呈现。第 2、3
+   * 道防线可以从图重新派生。
+   */
+  private static final int MAX_REMEMBERED_FENCES = 512;
+
+  private static final Map<String, PlanDefenseCheck> FENCES =
+      Collections.synchronizedMap(
+          new LinkedHashMap<String, PlanDefenseCheck>(32, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, PlanDefenseCheck> eldest) {
+              return size() > MAX_REMEMBERED_FENCES;
+            }
+          });
+
   private final PlanCandidateRepository store;
   private final TransactionTemplate tx;
   private final ObjectMapper json;
@@ -69,8 +86,7 @@ class PlanCandidateStoreService {
   }
 
   boolean hasNewerInputVersion(PlanCandidateEntity row) {
-    return store.existsByGroupIdAndInputVersionGreaterThan(
-        row.getGroupId(), row.getInputVersion());
+    return store.existsByGroupIdAndInputVersionGreaterThan(row.getGroupId(), row.getInputVersion());
   }
 
   Optional<PlanCandidateEntity> lockById(String id, String ownerScopeKey) {
@@ -116,8 +132,7 @@ class PlanCandidateStoreService {
     Integer changed =
         tx.execute(
             ignored ->
-                store.finishPreparation(
-                    id, preparationId, workspaceId, status, "PREPARING"));
+                store.finishPreparation(id, preparationId, workspaceId, status, "PREPARING"));
     return changed == null ? 0 : changed;
   }
 
@@ -234,7 +249,39 @@ class PlanCandidateStoreService {
         row.getSettledAt(),
         row.getSourceCandidateId(),
         row.getGroupId(),
-        row.getRunId());
+        row.getRunId(),
+        defenses(row, candidate));
+  }
+
+  /** 记下一次生成实际发生的围栏/修复事实；只在内存中，重启后自然消失。 */
+  void rememberFence(String id, PlanDefenseCheck check) {
+    if (id == null || check == null) return;
+    FENCES.put(id, check);
+  }
+
+  PlanDefenseCheck fence(String id) {
+    return id == null ? null : FENCES.get(id);
+  }
+
+  /** 模拟进程重启：清空内存里的解析细节，用于验证「未记录不等于通过」。 */
+  static void forgetFences() {
+    FENCES.clear();
+  }
+
+  /**
+   * 三道防线的读取投影：解析细节取内存记录，图结构从已持久化的候选重新派生。
+   *
+   * <p>顺序固定为围栏剥离、依赖无环、写集互斥，前端按码匹配而不依赖顺序。历史候选没有围栏记录时 显示 NOT_RECORDED，绝不补写成 PASS。
+   */
+  private List<PlanDefenseCheck> defenses(PlanCandidateEntity row, PlanCandidateDraft candidate) {
+    PlanDefenseCheck recorded = fence(row.getId());
+    var checks = new ArrayList<PlanDefenseCheck>(3);
+    checks.add(
+        recorded == null
+            ? PlanDefenseCheck.notRecorded(PlanDefenseCheck.JSON_FENCE_STRIP, "服务重启或历史候选没有留存解析细节。")
+            : recorded);
+    checks.addAll(PlanCandidateValidator.deriveGraphDefenses(candidate));
+    return List.copyOf(checks);
   }
 
   String write(Object value) {

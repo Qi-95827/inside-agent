@@ -11,13 +11,16 @@ public final class ToolContracts {
   /** 作用域只读工具（知识库检索、上下文产物回读）的契约版本。 */
   public static final int READ_SCOPE_VERSION = 1;
 
+  /** 按需翻书工具（JIT 技能手册）的契约版本；手册集合由装配快照确定，与文件数无关。 */
+  public static final int SKILL_MANUAL_VERSION = 1;
+
   private ToolContracts() {}
 
   /** 操作性质由受控工具类型决定。 */
   public static ToolEffect effectFor(ToolKind kind) {
     return switch (kind) {
       case SIMULATED_INSPECTION, WORKSPACE_READ, WORKSPACE_SEARCH, KNOWLEDGE_SEARCH,
-              CONTEXT_ARTIFACT_READ ->
+              CONTEXT_ARTIFACT_READ, SKILL_MANUAL_READ, SUBAGENT_READONLY_EXPLORE ->
           ToolEffect.READ_ONLY;
       // 受控 HTTP 的写语义由具体方法决定，这里给出静态默认值，实际调用使用显式推导的效果。
       case WORKSPACE_WRITE, PRIVATE_HTTP, MCP -> ToolEffect.WRITE;
@@ -30,8 +33,9 @@ public final class ToolContracts {
       throw new IllegalArgumentException("工具契约参数无效。");
     return switch (kind) {
       case SIMULATED_INSPECTION -> SIMULATED_VERSION;
-      case KNOWLEDGE_SEARCH, CONTEXT_ARTIFACT_READ, PRIVATE_HTTP ->
-          // 这三个工具的作用域由运行、工作区或冻结的工具版本决定，与授权文件数量无关。
+      case KNOWLEDGE_SEARCH, CONTEXT_ARTIFACT_READ, PRIVATE_HTTP, SKILL_MANUAL_READ,
+              SUBAGENT_READONLY_EXPLORE ->
+          // 这几个工具的作用域由运行、工作区或冻结的工具版本决定，与授权文件数量无关。
           READ_SCOPE_VERSION;
       case WORKSPACE_SEARCH -> {
         if (fileCount == 0) throw new IllegalArgumentException("搜索工具需要授权文件。");

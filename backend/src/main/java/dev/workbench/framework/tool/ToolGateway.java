@@ -24,6 +24,9 @@ public final class ToolGateway {
   private final AgentRuntime runtime;
   private final AtomicReference<RuntimeException> failure;
   private final ToolRiskPolicy riskPolicy;
+  private final SecurityHookPort securityHooks;
+  private final WorkspaceSnapshotPort workspaceSnapshots;
+  private final String workspaceId;
 
   public ToolGateway(
       ObjectMapper json, AgentRuntime runtime, AtomicReference<RuntimeException> failure) {
@@ -35,10 +38,24 @@ public final class ToolGateway {
       AgentRuntime runtime,
       AtomicReference<RuntimeException> failure,
       ToolRiskPolicy riskPolicy) {
+    this(json, runtime, failure, riskPolicy, null, null, null);
+  }
+
+  public ToolGateway(
+      ObjectMapper json,
+      AgentRuntime runtime,
+      AtomicReference<RuntimeException> failure,
+      ToolRiskPolicy riskPolicy,
+      SecurityHookPort securityHooks,
+      WorkspaceSnapshotPort workspaceSnapshots,
+      String workspaceId) {
     this.json = json;
     this.runtime = runtime;
     this.failure = failure;
     this.riskPolicy = riskPolicy == null ? new ConservativeToolRiskPolicy() : riskPolicy;
+    this.securityHooks = securityHooks;
+    this.workspaceSnapshots = workspaceSnapshots;
+    this.workspaceId = workspaceId;
   }
 
   /** 显式传入工具实现的服务端契约版本。 */
@@ -353,6 +370,7 @@ public final class ToolGateway {
       var stopped = failure.get();
       if (stopped != null) throw stopped;
       boolean actionStarted = false;
+      boolean hookRequiresApproval = false;
       var checks = new ArrayList<GatewayCheck>();
       var safeTargetPaths =
           targetPaths == null ? java.util.List.<String>of() : java.util.List.copyOf(targetPaths);
@@ -467,16 +485,103 @@ public final class ToolGateway {
           }
         }
 
-        // H1：M2 尚未启用声明式安全 Hook，正常到达时诚实产出 NOT_ENABLED，绝不伪造绿勾。
-        addCheck(
-            toolName,
-            checks,
-            gate(
-                "DECLARATIVE_SECURITY_HOOK",
-                "声明式安全 Hook",
-                "NOT_ENABLED",
-                "M2 尚未启用 M4 声明式 Hook",
-                evidence("stage", "pre_tool_call", "enabled", false)));
+        // H1：开关关闭时保持 M2/M3 的 NOT_ENABLED；开启时只执行声明式白名单规则。
+        if (securityHooks == null || !securityHooks.enabled()) {
+          addCheck(
+              toolName,
+              checks,
+              gate(
+                  "DECLARATIVE_SECURITY_HOOK",
+                  "声明式安全 Hook",
+                  "NOT_ENABLED",
+                  "M4 声明式 Hook 未启用",
+                  evidence("stage", "pre_tool_call", "enabled", false)));
+        } else {
+          var hookRequest =
+              new SecurityHookRequest(
+                  toolName,
+                  effect,
+                  traceArgs,
+                  safeTargetPaths,
+                  SecurityHookRequest.Stage.PRE_TOOL_CALL);
+          // 真实跨越拦截边界：before 必须在规则求值之前，after 必须在拒绝判定之后。
+          String before = workspaceSnapshot();
+          var decision = securityHooks.evaluate(hookRequest);
+          if (decision.action() == SecurityHookDecision.Action.HARD_DENY) {
+            String after = workspaceSnapshot();
+            Boolean unchanged =
+                before == null || after == null ? null : before.equals(after);
+            addCheck(
+                toolName,
+                checks,
+                gate(
+                    "DECLARATIVE_SECURITY_HOOK",
+                    "声明式安全 Hook",
+                    "DENY",
+                    decision.reason() == null ? "命中声明式安全规则" : decision.reason(),
+                    evidence(
+                        "shortCircuitStage", "pre_tool_call",
+                        "enabled", true,
+                        "ruleId", decision.ruleId(),
+                        "ruleSetSha256", decision.ruleSetSha256(),
+                        "policyExcerpt", decision.policyExcerpt(),
+                        "beforeWorkspaceSha256", before,
+                        "afterWorkspaceSha256", after,
+                        "snapshotSha256Match", unchanged,
+                        "workspaceUnchanged", unchanged)));
+            skipGates(
+                toolName,
+                checks,
+                "ARGUMENT_SCHEMA",
+                "WRITE_BYTE_LIMIT",
+                "CAS_VERSION_GUARD",
+                "RISK_ASSESSMENT",
+                "DYNAMIC_APPROVAL",
+                "ATOMIC_WRITE_COMMIT");
+            addCheck(
+                toolName,
+                checks,
+                gate(
+                    "POST_WRITE_VERIFY",
+                    "落盘后校验",
+                    "NOT_EXECUTED",
+                    "H1 前置拒绝，动作未开始",
+                    null));
+            return rejected(
+                callId,
+                kind,
+                toolVersion,
+                effect,
+                started,
+                nanos,
+                ToolResult.ErrorCode.SECURITY_HOOK_DENIED,
+                "安全 Hook 拒绝执行（规则 "
+                    + decision.ruleId()
+                    + "）："
+                    + (decision.reason() == null ? "命中声明式安全规则。" : decision.reason()),
+                traceArgs,
+                checks);
+          }
+          hookRequiresApproval =
+              decision.action() == SecurityHookDecision.Action.REQUIRE_APPROVAL;
+          addCheck(
+              toolName,
+              checks,
+              gate(
+                  "DECLARATIVE_SECURITY_HOOK",
+                  "声明式安全 Hook",
+                  hookRequiresApproval ? "REQUIRE_APPROVAL" : "PASS",
+                  hookRequiresApproval
+                      ? (decision.reason() == null ? "规则要求人工审批" : decision.reason())
+                      : "未命中阻断规则",
+                  evidence(
+                      "stage", "pre_tool_call",
+                      "enabled", true,
+                      "ruleId", decision.ruleId(),
+                      "ruleSetSha256", decision.ruleSetSha256(),
+                      "policyExcerpt", decision.policyExcerpt(),
+                      "matched", decision.matched())));
+        }
 
         // 03 参数 Schema 在 02 与 H1 之后执行。
         long schemaStartedAt = System.nanoTime();
@@ -611,27 +716,41 @@ public final class ToolGateway {
                 evidence("riskLevel", risk.level().name(), "requiresApproval", risk.requiresApproval())));
         ToolApprovalDecision approval;
         long approvalStartedAt = System.nanoTime();
-        if (risk.requiresApproval()) {
+        boolean approvalRequired = risk.requiresApproval() || hookRequiresApproval;
+        if (approvalRequired) {
           String sha = specSha256 == null ? "" : specSha256;
-          // 保留旧重载：历史桩与旧调用方只实现四/五参入口，绝不让接口默认方法返回 null。
-          if (editedValidate == null) {
-            approval =
-                sha.isBlank()
-                    ? runtime.approvalDecision(toolName, toolVersion, argsJson, risk)
-                    : runtime.approvalDecision(toolName, toolVersion, argsJson, risk, sha);
-          } else if (sha.isBlank()) {
-            approval =
-                runtime.approvalDecision(toolName, toolVersion, argsJson, risk, "", editedValidate);
-          } else {
-            approval =
-                runtime.approvalDecision(toolName, toolVersion, argsJson, risk, sha, editedValidate);
+          // 优先透传本次真实 effect 与安全目标路径；旧 Mockito 桩未覆写八参 default 时返回 null，
+          // 再回落到四/五/六参分发链，历史测试桩与旧调用方无需同步改造。
+          approval =
+              runtime.approvalDecision(
+                  toolName,
+                  toolVersion,
+                  argsJson,
+                  risk,
+                  sha,
+                  effect,
+                  safeTargetPaths,
+                  editedValidate);
+          if (approval == null) {
+            if (editedValidate == null) {
+              approval =
+                  sha.isBlank()
+                      ? runtime.approvalDecision(toolName, toolVersion, argsJson, risk)
+                      : runtime.approvalDecision(toolName, toolVersion, argsJson, risk, sha);
+            } else if (sha.isBlank()) {
+              approval =
+                  runtime.approvalDecision(toolName, toolVersion, argsJson, risk, "", editedValidate);
+            } else {
+              approval =
+                  runtime.approvalDecision(toolName, toolVersion, argsJson, risk, sha, editedValidate);
+            }
           }
         } else {
           approval = ToolApprovalDecision.approve();
         }
         Long approvalMs = elapsedMs(approvalStartedAt);
         var approvalEvidence =
-            evidence("required", risk.requiresApproval(), "edited", approval.edited());
+            evidence("required", approvalRequired, "edited", approval.edited());
         if (approval.approvalId() != null) {
           approvalEvidence.put("approvalId", approval.approvalId());
           approvalEvidence.put("callId", callId.toString());
@@ -645,7 +764,7 @@ public final class ToolGateway {
                 approval.rejected() ? "DENY" : "PASS",
                 approval.rejected()
                     ? (approval.reason() == null ? "用户拒绝执行该工具" : approval.reason())
-                    : risk.requiresApproval() ? "用户已批准高危工具调用" : "风险低于审批阈值",
+                    : approvalRequired ? "用户已批准高危工具调用" : "风险低于审批阈值",
                 approvalMs,
                 approvalEvidence));
         if (approval.rejected()) {
@@ -699,9 +818,138 @@ public final class ToolGateway {
             }
             long editedStartedAt = System.nanoTime();
             try {
+              // 执行期 H1 复验：对最终生效参数再跑一次规则，并核对批准时刻的规则集摘要。
+              var editedHook =
+                  evaluateHook(
+                      toolName,
+                      approval.editedArgsJson(),
+                      effect,
+                      targetPathsOf(approval.editedArgsJson(), safeTargetPaths),
+                      SecurityHookRequest.Stage.PRE_ACTION);
+              if (editedHook != null
+                  && editedHook.action() == SecurityHookDecision.Action.HARD_DENY) {
+                actionStarted = false;
+                var deniedEvidence =
+                    evidence(
+                        "stage",
+                        "pre_action",
+                        "ruleId",
+                        editedHook.ruleId(),
+                        "ruleSetSha256",
+                        editedHook.ruleSetSha256(),
+                        "shortCircuitStage",
+                        "pre_action");
+                if (approval.approvalId() != null) {
+                  deniedEvidence.put("approvalId", approval.approvalId());
+                  deniedEvidence.put("callId", callId.toString());
+                }
+                addCheck(
+                    toolName,
+                    checks,
+                    gate(
+                        "EDITED_ARGS_REVALIDATION",
+                        "改参后二次 Gate 5 复验",
+                        "DENY",
+                        "执行期 H1 命中硬拒绝，动作未开始",
+                        elapsedMs(editedStartedAt),
+                        deniedEvidence));
+                addCheck(
+                    toolName,
+                    checks,
+                    gate(
+                        "ATOMIC_WRITE_COMMIT",
+                        "原子落盘写入",
+                        "NOT_EXECUTED",
+                        "执行期 H1 拒绝，动作未开始",
+                        null));
+                addCheck(
+                    toolName,
+                    checks,
+                    gate(
+                        "POST_WRITE_VERIFY",
+                        "落盘后校验",
+                        "NOT_EXECUTED",
+                        "执行期 H1 拒绝，动作未开始",
+                        null));
+                return rejected(
+                    callId,
+                    kind,
+                    toolVersion,
+                    effect,
+                    started,
+                    nanos,
+                    ToolResult.ErrorCode.SECURITY_HOOK_DENIED,
+                    "修改后的参数命中安全 Hook 硬拒绝，工具未执行。",
+                    traceArgs,
+                    checks);
+              }
+              if (editedHook != null
+                  && editedHook.action() == SecurityHookDecision.Action.REQUIRE_APPROVAL
+                  && !hookDigestMatches(approval, editedHook)) {
+                actionStarted = false;
+                var mismatchEvidence =
+                    evidence(
+                        "stage",
+                        "pre_action",
+                        "ruleId",
+                        editedHook.ruleId(),
+                        "ruleSetSha256",
+                        editedHook.ruleSetSha256(),
+                        "approvedHookRuleSetSha256",
+                        approval.hookRuleSetSha256(),
+                        "hookDigestMatched",
+                        false);
+                if (approval.approvalId() != null) {
+                  mismatchEvidence.put("approvalId", approval.approvalId());
+                  mismatchEvidence.put("callId", callId.toString());
+                }
+                addCheck(
+                    toolName,
+                    checks,
+                    gate(
+                        "EDITED_ARGS_REVALIDATION",
+                        "改参后二次 Gate 5 复验",
+                        "DENY",
+                        "审批规则集缺失或已热更新，必须重新审批",
+                        elapsedMs(editedStartedAt),
+                        mismatchEvidence));
+                addCheck(
+                    toolName,
+                    checks,
+                    gate(
+                        "ATOMIC_WRITE_COMMIT",
+                        "原子落盘写入",
+                        "NOT_EXECUTED",
+                        "规则集摘要失配，动作未开始",
+                        null));
+                addCheck(
+                    toolName,
+                    checks,
+                    gate(
+                        "POST_WRITE_VERIFY",
+                        "落盘后校验",
+                        "NOT_EXECUTED",
+                        "规则集摘要失配，动作未开始",
+                        null));
+                return rejected(
+                    callId,
+                    kind,
+                    toolVersion,
+                    effect,
+                    started,
+                    nanos,
+                    ToolResult.ErrorCode.SECURITY_HOOK_DENIED,
+                    "审批时的安全规则集与当前不一致，已拒绝执行；请重新审批。",
+                    traceArgs,
+                    checks);
+              }
               // 改参放行必须重新经过 Gate 5 的文件/作用域授权交集复验，防止绕过。
               editedValidate.accept(approval.editedArgsJson());
               var editedEvidence = evidence("stage", "pre_action");
+              if (editedHook != null) {
+                editedEvidence.put("ruleId", editedHook.ruleId());
+                editedEvidence.put("ruleSetSha256", editedHook.ruleSetSha256());
+              }
               if (approval.approvalId() != null) {
                 editedEvidence.put("approvalId", approval.approvalId());
                 editedEvidence.put("callId", callId.toString());
@@ -760,6 +1008,77 @@ public final class ToolGateway {
             actionStarted = true;
             data = editedAction.apply(approval.editedArgsJson());
           } else {
+            // 审批唤醒后的执行期 H1 复验：只消费本次 evaluate 返回的决定摘要，绝不回读引擎全局摘要。
+            var postApprovalHook =
+                evaluateHook(
+                    toolName,
+                    traceArgs,
+                    effect,
+                    safeTargetPaths,
+                    SecurityHookRequest.Stage.PRE_ACTION);
+            if (postApprovalHook != null
+                && (postApprovalHook.action() == SecurityHookDecision.Action.HARD_DENY
+                    || (postApprovalHook.action() == SecurityHookDecision.Action.REQUIRE_APPROVAL
+                        && !hookDigestMatches(approval, postApprovalHook)))) {
+              actionStarted = false;
+              var postEvidence =
+                  evidence(
+                      "stage",
+                      "pre_action",
+                      "ruleId",
+                      postApprovalHook.ruleId(),
+                      "ruleSetSha256",
+                      postApprovalHook.ruleSetSha256(),
+                      "approvedHookRuleSetSha256",
+                      approval.hookRuleSetSha256(),
+                      "hookDigestMatched",
+                      hookDigestMatches(approval, postApprovalHook));
+              if (approval.approvalId() != null) {
+                postEvidence.put("approvalId", approval.approvalId());
+                postEvidence.put("callId", callId.toString());
+              }
+              addCheck(
+                  toolName,
+                  checks,
+                  gate(
+                      "EDITED_ARGS_REVALIDATION",
+                      "审批后安全复验",
+                      "DENY",
+                      postApprovalHook.action() == SecurityHookDecision.Action.HARD_DENY
+                          ? "审批后规则已变为硬拒绝，动作未开始"
+                          : "审批规则集缺失或已热更新，必须重新审批",
+                      null,
+                      postEvidence));
+              addCheck(
+                  toolName,
+                  checks,
+                  gate(
+                      "ATOMIC_WRITE_COMMIT",
+                      "原子落盘写入",
+                      "NOT_EXECUTED",
+                      "执行期安全复验拒绝，动作未开始",
+                      null));
+              addCheck(
+                  toolName,
+                  checks,
+                  gate(
+                      "POST_WRITE_VERIFY",
+                      "落盘后校验",
+                      "NOT_EXECUTED",
+                      "执行期安全复验拒绝，动作未开始",
+                      null));
+              return rejected(
+                  callId,
+                  kind,
+                  toolVersion,
+                  effect,
+                  started,
+                  nanos,
+                  ToolResult.ErrorCode.SECURITY_HOOK_DENIED,
+                  "审批后的安全规则集已变化，工具未执行；请重新审批。",
+                  traceArgs,
+                  checks);
+            }
             actionStartedAt = System.nanoTime();
             actionStarted = true;
             data = action.call();
@@ -1057,6 +1376,50 @@ public final class ToolGateway {
     for (int index = 0; index + 1 < pairs.length; index += 2)
       values.put(String.valueOf(pairs[index]), pairs[index + 1]);
     return values;
+  }
+
+  private String workspaceSnapshot() {
+    if (workspaceSnapshots == null || workspaceId == null || workspaceId.isBlank()) return null;
+    try {
+      return workspaceSnapshots.snapshot(workspaceId);
+    } catch (RuntimeException ignored) {
+      return null;
+    }
+  }
+
+  private SecurityHookDecision evaluateHook(
+      String toolName,
+      String argsJson,
+      ToolEffect effect,
+      List<String> paths,
+      SecurityHookRequest.Stage stage) {
+    if (securityHooks == null || !securityHooks.enabled()) return null;
+    return securityHooks.evaluate(new SecurityHookRequest(toolName, effect, argsJson, paths, stage));
+  }
+
+  private boolean hookDigestMatches(
+      ToolApprovalDecision approval, SecurityHookDecision currentDecision) {
+    String approved = approval.hookRuleSetSha256();
+    String current = currentDecision == null ? null : currentDecision.ruleSetSha256();
+    return approved != null && current != null && approved.equals(current);
+  }
+
+  private List<String> targetPathsOf(String argsJson, List<String> fallback) {
+    if (json == null || argsJson == null || argsJson.isBlank()) return fallback;
+    try {
+      var root = json.readTree(argsJson);
+      if (root == null || !root.isObject()) return fallback;
+      var paths = new ArrayList<String>();
+      if (root.path("path").isTextual()) paths.add(root.path("path").asText());
+      if (root.path("paths").isArray()) {
+        root.path("paths").forEach(item -> {
+          if (item.isTextual()) paths.add(item.asText());
+        });
+      }
+      return paths.isEmpty() ? fallback : List.copyOf(paths);
+    } catch (JsonProcessingException ignored) {
+      return fallback;
+    }
   }
 
   /** 02 拒绝后：H1 与 03–07 显式 SKIP，绝不伪造已执行。 */

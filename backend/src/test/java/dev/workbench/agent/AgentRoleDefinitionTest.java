@@ -20,18 +20,40 @@ class AgentRoleDefinitionTest {
     assertEquals(AgentRole.ANALYST.version(), analyst.version());
     assertEquals(AgentRole.CODER.version(), coder.version());
     assertEquals(AgentRole.REVIEWER.version(), reviewer.version());
-    assertEquals(Set.of(ToolKind.SIMULATED_INSPECTION), analyst.authorizedTools(false, false));
+    // 无工作区：文件、搜索、写入、知识库与只读子分队全部收回，只留模拟检查与按需翻书。
     assertEquals(
-        Set.of(ToolKind.SIMULATED_INSPECTION, ToolKind.WORKSPACE_READ, ToolKind.WORKSPACE_SEARCH),
+        Set.of(ToolKind.SIMULATED_INSPECTION, ToolKind.SKILL_MANUAL_READ),
+        analyst.authorizedTools(false, false));
+    assertEquals(
+        Set.of(
+            ToolKind.SIMULATED_INSPECTION,
+            ToolKind.WORKSPACE_READ,
+            ToolKind.WORKSPACE_SEARCH,
+            ToolKind.SKILL_MANUAL_READ,
+            ToolKind.SUBAGENT_READONLY_EXPLORE),
         analyst.authorizedTools(true, false));
     assertEquals(
-        Set.of(ToolKind.SIMULATED_INSPECTION, ToolKind.WORKSPACE_READ, ToolKind.WORKSPACE_SEARCH),
+        Set.of(
+            ToolKind.SIMULATED_INSPECTION,
+            ToolKind.WORKSPACE_READ,
+            ToolKind.WORKSPACE_SEARCH,
+            ToolKind.SKILL_MANUAL_READ,
+            ToolKind.SUBAGENT_READONLY_EXPLORE),
         analyst.authorizedTools(true, true));
     assertEquals(
-        Set.of(ToolKind.WORKSPACE_READ, ToolKind.WORKSPACE_SEARCH),
+        Set.of(
+            ToolKind.WORKSPACE_READ,
+            ToolKind.WORKSPACE_SEARCH,
+            ToolKind.SKILL_MANUAL_READ,
+            ToolKind.SUBAGENT_READONLY_EXPLORE),
         coder.authorizedTools(true, false));
     assertEquals(
-        Set.of(ToolKind.WORKSPACE_READ, ToolKind.WORKSPACE_SEARCH, ToolKind.WORKSPACE_WRITE),
+        Set.of(
+            ToolKind.WORKSPACE_READ,
+            ToolKind.WORKSPACE_SEARCH,
+            ToolKind.WORKSPACE_WRITE,
+            ToolKind.SKILL_MANUAL_READ,
+            ToolKind.SUBAGENT_READONLY_EXPLORE),
         coder.authorizedTools(true, true));
     assertTrue(reviewer.authorizedTools(true, true).isEmpty());
     assertThrows(IllegalArgumentException.class, () -> analyst.authorizedTools(false, true));

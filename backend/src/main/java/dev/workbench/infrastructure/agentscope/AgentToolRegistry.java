@@ -95,7 +95,11 @@ public final class AgentToolRegistry {
                 context.scenario(),
                 context.locale(),
                 context.runId(),
-                context.runtimeRagEnabled()));
+                context.runtimeRagEnabled(),
+                // 按需翻书只在本节点授权手册内回读；其余内置工具忽略该清单。
+                context.skillManuals(),
+                // 只读子分队：只有父节点（深度 0）且开关打开时才携带可派发授权。
+                context.subagent()));
     if (spec == null) throw new IllegalStateException("工具提供者未声明工具：" + kind);
     if (toolkit.getTool(spec.name()) != null)
       throw new IllegalStateException("工具名称重复：" + spec.name());
@@ -125,7 +129,11 @@ public final class AgentToolRegistry {
             kind == ToolKind.WORKSPACE_WRITE ? allowed : java.util.List.of(),
             context.locale(),
             context.runId(),
-            context.runtimeRagEnabled());
+            context.runtimeRagEnabled(),
+            context.skillManuals(),
+            context.securityHooks(),
+            context.workspaceSnapshots(),
+            context.subagent());
     var original =
         provider.create(
             new AgentToolProvider.Scope(

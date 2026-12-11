@@ -1,0 +1,16 @@
+version: 1
+rules:
+  - id: block-sensitive-env
+    description: 拒绝写入环境文件、密钥文件与 SSH 私钥；路径先归一化再 Glob 匹配。
+    reason: 目标路径命中敏感环境/密钥文件保护规则，工具未执行。
+    action: HARD_DENY
+    tools:
+      - "*"
+    pathGlobs:
+      - "**/.env*"
+      - "**/*.secret*"
+      - "**/*id_rsa*"
+    effects:
+      - WRITE
+    allowOverrideByLlm: false
+    field: path

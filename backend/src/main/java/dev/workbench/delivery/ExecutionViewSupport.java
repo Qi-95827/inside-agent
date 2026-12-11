@@ -95,6 +95,10 @@ final class ExecutionViewSupport {
     return value instanceof Number number ? number.longValue() : null;
   }
 
+  static Double doubleValue(Object value) {
+    return value instanceof Number number ? number.doubleValue() : null;
+  }
+
   static String safe(String value, String fallback) {
     return value == null || value.isBlank() ? fallback : value;
   }

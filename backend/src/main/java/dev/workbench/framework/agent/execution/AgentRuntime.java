@@ -5,16 +5,30 @@ import dev.workbench.domain.ModelKind;
 import dev.workbench.domain.ToolKind;
 import dev.workbench.framework.agent.assembly.AgentAssemblySnapshot;
 import dev.workbench.framework.context.ContextBreakdown;
+import dev.workbench.framework.control.ModelCallObservation;
 import dev.workbench.framework.tool.ToolApprovalDecision;
+import dev.workbench.framework.tool.ToolEffect;
 import dev.workbench.framework.tool.ToolRiskAssessment;
 import dev.workbench.framework.trace.GlassboxModels;
+import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /** 框架适配层向项目运行控制器报告调用，不能绕过限制。 */
 public interface AgentRuntime {
   void beforeModel(ModelKind modelName);
 
   void modelResult(Integer inputTokens, Integer outputTokens);
+
+  /**
+   * 携带 M4 缓存/前缀观测的结算入口；默认退化为旧入口，历史测试桩无需同步改造。
+   *
+   * <p>账单 A 与账单 B 必须由适配层分别填写；未知厂商账单保持 null + UNREPORTED。
+   */
+  default void modelResult(
+      Integer inputTokens, Integer outputTokens, ModelCallObservation observation) {
+    modelResult(inputTokens, outputTokens);
+  }
 
   /**
    * 通知本次模型流式输出的结束原因（如 {@code stop}、{@code length}、{@code max_tokens}）。
@@ -106,6 +120,24 @@ public interface AgentRuntime {
     return approvalDecision(toolName, version, argsJson, risk, specSha256);
   }
 
+  /**
+   * 携带真实运行态 effect 与目标路径的审批入口。
+   *
+   * <p>只读 MCP 与工作区写工具共用审批通道，但 effect 不能由工具名前缀猜测。默认实现丢弃运行态事实并
+   * 退化为既有 6/5/4 参分发链，保证历史测试桩无需同步覆写；真实运行控制器覆写并透传到审批服务。
+   */
+  default ToolApprovalDecision approvalDecision(
+      String toolName,
+      int version,
+      String argsJson,
+      ToolRiskAssessment risk,
+      String specSha256,
+      ToolEffect effect,
+      List<String> targetPaths,
+      Consumer<String> editedValidate) {
+    return approvalDecision(toolName, version, argsJson, risk, specSha256, editedValidate);
+  }
+
   /** 价格版本允许的单次输出上限；没有硬费用预算时为空。 */
   default Integer maxOutputTokens() {
     return null;
@@ -159,4 +191,14 @@ public interface AgentRuntime {
    * <p>这类调用不经过主模型调用的开始/结算配对，必须单独入口记账，否则会绕过运行费用与 Token 限制。
    */
   default void auxiliaryModelUsage(Integer inputTokens, Integer outputTokens) {}
+
+  /**
+   * 为只读子分队派生一个受同一运行控制与费用账本约束的运行时。
+   *
+   * <p>子实例必须使用**独立的 agentId**：运行控制按 agentId 归集模型/工具调用槽，复用父标识会把
+   * 子分队的调用错记到父节点上。默认实现表示「当前运行不支持派生」，由真实运行控制器覆写。
+   */
+  default AgentRuntime subagentRuntime(String childAgentId) {
+    throw new UnsupportedOperationException("当前运行不支持派发只读子分队。");
+  }
 }

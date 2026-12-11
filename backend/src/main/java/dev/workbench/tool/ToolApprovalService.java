@@ -37,6 +37,8 @@ public class ToolApprovalService {
   private final dev.workbench.persistence.repository.PlanNodeSpecRepository specs;
   /** 执行期复验状态来自真实 ToolCallTrace，不伪造前端三态。 */
   private final dev.workbench.store.GlassboxTraceStore traces;
+  /** H1 声明式安全 Hook；关闭时不影响既有 M2/M3 行为。 */
+  private final dev.workbench.framework.tool.SecurityHookPort securityHooks;
 
   @org.springframework.beans.factory.annotation.Autowired
   public ToolApprovalService(
@@ -46,7 +48,8 @@ public class ToolApprovalService {
       ObjectMapper json,
       @Value("${workbench.tool-approval.wait-seconds:300}") long waitSeconds,
       dev.workbench.persistence.repository.PlanNodeSpecRepository specs,
-      dev.workbench.store.GlassboxTraceStore traces) {
+      dev.workbench.store.GlassboxTraceStore traces,
+      dev.workbench.framework.tool.SecurityHookPort securityHooks) {
     this.approvals = approvals;
     this.plans = plans;
     this.evidence = evidence;
@@ -54,6 +57,7 @@ public class ToolApprovalService {
     this.waitSeconds = Math.max(1, waitSeconds);
     this.specs = specs;
     this.traces = traces;
+    this.securityHooks = securityHooks;
   }
 
   public ToolApprovalService(
@@ -63,7 +67,7 @@ public class ToolApprovalService {
       ObjectMapper json,
       long waitSeconds,
       dev.workbench.persistence.repository.PlanNodeSpecRepository specs) {
-    this(approvals, plans, evidence, json, waitSeconds, specs, null);
+    this(approvals, plans, evidence, json, waitSeconds, specs, null, null);
   }
 
   /** 兼容既有单元测试的五参构造器；无规格仓库时只走活跃预检/基础兜底。 */
@@ -73,7 +77,7 @@ public class ToolApprovalService {
       RunEvidenceRecordService evidence,
       ObjectMapper json,
       long waitSeconds) {
-    this(approvals, plans, evidence, json, waitSeconds, null, null);
+    this(approvals, plans, evidence, json, waitSeconds, null, null, null);
   }
 
   /** 供用户界面列出审批单；历史记录没有审批单时为空。 */
@@ -145,6 +149,41 @@ public class ToolApprovalService {
       Runnable check,
       String specSha256,
       java.util.function.Consumer<String> editedValidate) {
+    return await(
+        runId,
+        nodeId,
+        agentId,
+        toolName,
+        toolVersion,
+        argsJson,
+        risk,
+        check,
+        specSha256,
+        editedValidate,
+        null,
+        java.util.List.of());
+  }
+
+  /**
+   * 携带真实运行态 effect 与目标路径的审批等待。
+   *
+   * <p>只读 MCP 工具与工作区写工具共用同一张审批单，但两者的 {@link
+   * dev.workbench.framework.tool.ToolEffect} 不能由工具名前缀猜测。审批等待必须把 {@code ToolGateway}
+   * 本次实际使用的 effect 与安全目标路径按 {@code approvalId} 登记，审批决策才能与执行期复验使用同一份事实。
+   */
+  public ToolApprovalDecision await(
+      String runId,
+      UUID nodeId,
+      String agentId,
+      String toolName,
+      int toolVersion,
+      String argsJson,
+      ToolRiskAssessment risk,
+      Runnable check,
+      String specSha256,
+      java.util.function.Consumer<String> editedValidate,
+      dev.workbench.framework.tool.ToolEffect effect,
+      java.util.List<String> targetPaths) {
     String digest = specSha256 == null ? "" : specSha256.strip();
     var existing = latestReusable(runId, nodeId, toolName, toolVersion, argsJson, digest);
     if (existing != null) return decision(existing);
@@ -164,9 +203,13 @@ public class ToolApprovalService {
             now.toString(),
             now.plusSeconds(waitSeconds).toString(),
             digest.isEmpty() ? null : digest);
-    approvals.save(row);
-    dev.workbench.framework.tool.ApprovalEditPrechecks.register(id, editedValidate);
+    // 先登记、后发布：审批单一旦可被 decide 查询，活跃上下文必须已经完全就位。
+    var context =
+        dev.workbench.framework.tool.ApprovalEditPrechecks.registerContext(
+            id, effect, targetPaths, editedValidate);
     try {
+      // save 也处于 finally 保护内：发布失败时必须清掉刚登记的上下文，避免泄漏。
+      approvals.save(row);
       boolean waiting = plans.waitForToolApproval(runId, nodeId.toString(), agentId);
       evidence.event(
           runId,
@@ -210,7 +253,7 @@ public class ToolApprovalService {
               "高危工具审批超时，工具未执行；请人工核对后重新发起。",
               "High-risk tool approval timed out; the tool was not executed. Review and retry."));
     } finally {
-      dev.workbench.framework.tool.ApprovalEditPrechecks.unregister(id, editedValidate);
+      dev.workbench.framework.tool.ApprovalEditPrechecks.unregisterContext(id, context);
     }
   }
 
@@ -234,6 +277,7 @@ public class ToolApprovalService {
       throw new IllegalStateException("审批单已过期，工具不会执行。");
     }
     if (action == null) throw new IllegalArgumentException("请选择批准、改参放行或拒绝。");
+    dev.workbench.framework.tool.SecurityHookDecision approvalHook = null;
     if (action == ToolApprovalAction.APPROVE_WITH_EDITED_ARGS) {
       if (editedArgsJson == null || editedArgsJson.isBlank())
         throw new dev.workbench.framework.api.CodedClientException(
@@ -249,7 +293,7 @@ public class ToolApprovalService {
         throw new dev.workbench.framework.api.CodedClientException(
             "INVALID_EDITED_ARGS_JSON", "修改后的参数必须是 JSON 对象。", "args");
       // 第一段：同步无副作用预检。失败必须在条件更新之前抛出，审批单保持 PENDING。
-      precheckEditedArgs(row, editedArgsJson, edited);
+      approvalHook = precheckEditedArgs(row, editedArgsJson, edited);
       if (reason == null || reason.isBlank()) reason = "用户在审批抽屉中修改了参数。";
     }
     if (action == ToolApprovalAction.REJECT && (reason == null || reason.isBlank()))
@@ -263,23 +307,68 @@ public class ToolApprovalService {
     boolean approved =
         action == ToolApprovalAction.APPROVE
             || action == ToolApprovalAction.APPROVE_WITH_EDITED_ARGS;
+    if (approved
+        && action == ToolApprovalAction.APPROVE
+        && securityHooks != null
+        && securityHooks.enabled()) {
+      // 原参批准同样要用“本次决定”的规则集摘要，不能在后续二次读取当前引擎摘要。
+      approvalHook = evaluateApprovalHook(row, row.getOriginalArgsJson(), "args");
+    }
+    String hookRuleSetSha256 = null;
+    if (approved && securityHooks != null && securityHooks.enabled()) {
+      if (approvalHook == null)
+        throw new dev.workbench.framework.api.CodedClientException(
+            "SECURITY_HOOK_DENIED",
+            "安全 Hook 未返回本次审批的规则集摘要，不能受理本次审批。",
+            "args");
+      if (approvalHook.action() == dev.workbench.framework.tool.SecurityHookDecision.Action.HARD_DENY)
+        throw new dev.workbench.framework.api.CodedClientException(
+            "SECURITY_HOOK_DENIED",
+            "安全 Hook 拒绝本次审批（规则 "
+                + approvalHook.ruleId()
+                + "）："
+                + (approvalHook.reason() == null ? "命中声明式安全规则。" : approvalHook.reason()),
+            approvalHook.field() == null ? "args" : approvalHook.field());
+      hookRuleSetSha256 = approvalHook.ruleSetSha256();
+      if (hookRuleSetSha256 == null || hookRuleSetSha256.isBlank())
+        throw new dev.workbench.framework.api.CodedClientException(
+            "SECURITY_HOOK_DENIED",
+            "安全 Hook 规则集摘要为空，不能受理本次审批；请修复规则后重新审批。",
+            "args");
+    }
     int updated =
-        approvals.decideIfPendingWithDigest(
-            row.getId(),
-            runId,
-            ToolApprovalStatus.PENDING,
-            status,
-            action.name(),
-            action == ToolApprovalAction.APPROVE_WITH_EDITED_ARGS ? editedArgsJson : null,
-            reason,
-            Instant.now().toString(),
-            // 只有批准动作才记录生效参数摘要；拒绝/过期必须保持 NULL，避免把「未生效参数」伪装成已批准。
-            approved
-                ? finalArgsSha256(
-                    action == ToolApprovalAction.APPROVE_WITH_EDITED_ARGS
-                        ? editedArgsJson
-                        : row.getOriginalArgsJson())
-                : null);
+        hookRuleSetSha256 == null
+            ? approvals.decideIfPendingWithDigest(
+                row.getId(),
+                runId,
+                ToolApprovalStatus.PENDING,
+                status,
+                action.name(),
+                action == ToolApprovalAction.APPROVE_WITH_EDITED_ARGS ? editedArgsJson : null,
+                reason,
+                Instant.now().toString(),
+                approved
+                    ? finalArgsSha256(
+                        action == ToolApprovalAction.APPROVE_WITH_EDITED_ARGS
+                            ? editedArgsJson
+                            : row.getOriginalArgsJson())
+                    : null)
+            : approvals.decideIfPendingWithDigestAndHook(
+                row.getId(),
+                runId,
+                ToolApprovalStatus.PENDING,
+                status,
+                action.name(),
+                action == ToolApprovalAction.APPROVE_WITH_EDITED_ARGS ? editedArgsJson : null,
+                reason,
+                Instant.now().toString(),
+                approved
+                    ? finalArgsSha256(
+                        action == ToolApprovalAction.APPROVE_WITH_EDITED_ARGS
+                            ? editedArgsJson
+                            : row.getOriginalArgsJson())
+                    : null,
+                hookRuleSetSha256);
     if (updated != 1) throw new IllegalStateException("审批单已经处理或已过期，不能重复决策。");
     return find(runId, row.getId());
   }
@@ -289,7 +378,7 @@ public class ToolApprovalService {
    *
    * <p>任何失败都在 {@code decideIfPendingWithDigest} 之前抛出，审批单保持 PENDING，用户可修改重提。
    */
-  private void precheckEditedArgs(
+  private dev.workbench.framework.tool.SecurityHookDecision precheckEditedArgs(
       ToolApprovalRequestEntity row, String editedJson, com.fasterxml.jackson.databind.JsonNode edited) {
     com.fasterxml.jackson.databind.JsonNode original;
     try {
@@ -334,8 +423,9 @@ public class ToolApprovalService {
     }
 
     try {
-      if (dev.workbench.framework.tool.ApprovalEditPrechecks.validate(row.getId(), editedJson))
-        return;
+      if (dev.workbench.framework.tool.ApprovalEditPrechecks.validate(row.getId(), editedJson)) {
+        return evaluateEditedHook(row, editedJson, edited);
+      }
     } catch (dev.workbench.framework.api.CodedClientException coded) {
       throw coded;
     } catch (IllegalArgumentException activeFailure) {
@@ -349,6 +439,19 @@ public class ToolApprovalService {
       throw new dev.workbench.framework.api.CodedClientException(
           "EDITED_ARGS_PRECHECK_DENIED", message, field);
     }
+    // H1 启用且确实缺活跃上下文时，非内建工具的改参与原参必须给出同一 fail-closed 错误码；
+    // 只有 H1 关闭时才保留既有 M2 的 EDITED_ARGS_PRECHECK_UNAVAILABLE 语义。
+    if (securityHooks != null && securityHooks.enabled()) {
+      var context = dev.workbench.framework.tool.ApprovalEditPrechecks.context(row.getId());
+      boolean noActiveContext = context == null || context.effect() == null;
+      if (noActiveContext && exactBuiltinEffect(row.getToolName()) == null) {
+        throw new dev.workbench.framework.api.CodedClientException(
+            "SECURITY_HOOK_CONTEXT_UNAVAILABLE",
+            "当前审批单没有活跃安全上下文，无法在脱离运行态时确定工具的真实 effect；"
+                + "请等待运行线程或按原参数重新发起审批。",
+            "tool");
+      }
+    }
     // 无活跃预检器时，只有能完整重建同等 Schema/路径/限额校验的工作区写工具才允许兜底；
     // 复杂 MCP / HTTP / 未知工具必须显式拒绝受理，绝不静默放行。
     if (!isWorkspaceWriteTool(row.getToolName()))
@@ -357,6 +460,173 @@ public class ToolApprovalService {
           "当前工具在没有活跃执行线程时无法完成同等改参预检；请等待运行线程或按原参数审批。",
           "args");
     precheckWithoutActiveCall(row, original, edited);
+    return evaluateEditedHook(row, editedJson, edited);
+  }
+
+  /** 原参 APPROVE 的同一套 H1 求值；目标路径优先使用活跃审批上下文。 */
+  private dev.workbench.framework.tool.SecurityHookDecision evaluateApprovalHook(
+      ToolApprovalRequestEntity row, String argsJson, String field) {
+    if (securityHooks == null || !securityHooks.enabled()) return null;
+    com.fasterxml.jackson.databind.JsonNode args = parseApprovalArgs(argsJson, field);
+    var context = dev.workbench.framework.tool.ApprovalEditPrechecks.context(row.getId());
+    var decision =
+        securityHooks.evaluate(
+            new dev.workbench.framework.tool.SecurityHookRequest(
+                row.getToolName(),
+                effectForApproval(row, context),
+                argsJson,
+                targetPathsFor(row, args, context, false),
+                dev.workbench.framework.tool.SecurityHookRequest.Stage.PRE_ACTION));
+    failClosedOnHardDeny(decision, "安全 Hook 拒绝本次审批");
+    return decision;
+  }
+
+  /** 改参最终生效参数再过一次 H1；HARD_DENY 必须在条件更新前抛 400 并保持 PENDING。 */
+  private dev.workbench.framework.tool.SecurityHookDecision evaluateEditedHook(
+      ToolApprovalRequestEntity row,
+      String editedJson,
+      com.fasterxml.jackson.databind.JsonNode edited) {
+    if (securityHooks == null || !securityHooks.enabled()) return null;
+    var context = dev.workbench.framework.tool.ApprovalEditPrechecks.context(row.getId());
+    var decision =
+        securityHooks.evaluate(
+            new dev.workbench.framework.tool.SecurityHookRequest(
+                row.getToolName(),
+                effectForApproval(row, context),
+                editedJson,
+                targetPathsFor(row, edited, context, true),
+                dev.workbench.framework.tool.SecurityHookRequest.Stage.PRE_ACTION));
+    failClosedOnHardDeny(decision, "安全 Hook 拒绝改参");
+    return decision;
+  }
+
+  private com.fasterxml.jackson.databind.JsonNode parseApprovalArgs(String argsJson, String field) {
+    com.fasterxml.jackson.databind.JsonNode args;
+    try {
+      args = json.readTree(argsJson);
+    } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+      throw new dev.workbench.framework.api.CodedClientException(
+          "EDITED_ARGS_PRECHECK_DENIED", "审批单原参数不是有效 JSON。", field);
+    }
+    if (args == null || !args.isObject())
+      throw new dev.workbench.framework.api.CodedClientException(
+          "EDITED_ARGS_PRECHECK_DENIED", "审批单原参数必须是 JSON 对象。", field);
+    return args;
+  }
+
+  private void failClosedOnHardDeny(
+      dev.workbench.framework.tool.SecurityHookDecision decision, String prefix) {
+    if (decision.action() == dev.workbench.framework.tool.SecurityHookDecision.Action.HARD_DENY)
+      throw new dev.workbench.framework.api.CodedClientException(
+          "SECURITY_HOOK_DENIED",
+          prefix
+              + "（规则 "
+              + decision.ruleId()
+              + "）："
+              + (decision.reason() == null ? "命中声明式安全规则。" : decision.reason()),
+          decision.field() == null ? "args" : decision.field());
+  }
+
+  /**
+   * 审批阶段的 effect 只允许来自可信运行态或精确内建契约。
+   *
+   * <p>MCP / 私有 HTTP 等工具的真实 effect 由运行态装配与风险策略决定，脱离活跃调用无法从名称恢复；
+   * H1 启用时必须 fail-closed，绝不能把 {@code mcp::} 前缀盲猜成 WRITE。
+   */
+  private dev.workbench.framework.tool.ToolEffect effectForApproval(
+      ToolApprovalRequestEntity row,
+      dev.workbench.framework.tool.ApprovalEditPrechecks.Context context) {
+    if (context != null && context.effect() != null) return context.effect();
+    var builtin = exactBuiltinEffect(row.getToolName());
+    if (builtin != null) return builtin;
+    throw new dev.workbench.framework.api.CodedClientException(
+        "SECURITY_HOOK_CONTEXT_UNAVAILABLE",
+        "当前审批单没有活跃安全上下文，无法在脱离运行态时确定工具的真实 effect；"
+            + "请等待运行线程或按原参数重新发起审批。",
+        "tool");
+  }
+
+  private static dev.workbench.framework.tool.ToolEffect exactBuiltinEffect(String toolName) {
+    if (toolName == null) return null;
+    String name = toolName.strip();
+    if ("write_authorized_file".equals(name))
+      return dev.workbench.framework.tool.ToolContracts.effectFor(
+          dev.workbench.domain.ToolKind.WORKSPACE_WRITE);
+    for (dev.workbench.domain.ToolKind kind : dev.workbench.domain.ToolKind.values()) {
+      if (kind.name().equals(name) || kind.recordName().equals(name))
+        return dev.workbench.framework.tool.ToolContracts.effectFor(kind);
+    }
+    return null;
+  }
+
+  /**
+   * 与 ToolGateway 的真实目标路径同源：原参优先活跃上下文；改参优先显式 path/paths；无活跃上下文时
+   * 固定路径单文件写回读节点写集白名单。H1 启用但无法恢复非空路径时必须 400 并保持 PENDING。
+   */
+  private java.util.List<String> targetPathsFor(
+      ToolApprovalRequestEntity row,
+      com.fasterxml.jackson.databind.JsonNode args,
+      dev.workbench.framework.tool.ApprovalEditPrechecks.Context context,
+      boolean edited) {
+    java.util.List<String> explicit = explicitTargetPaths(args);
+    boolean trusted = context != null && context.effect() != null;
+    if (!edited && trusted) return context.targetPaths();
+    if (edited && !explicit.isEmpty()) return explicit;
+    if (trusted) return context.targetPaths();
+    java.util.List<String> restored = offlineTargetPaths(row);
+    if (restored.isEmpty() && isWorkspaceWriteTool(row.getToolName())) {
+      throw new dev.workbench.framework.api.CodedClientException(
+          "SECURITY_HOOK_CONTEXT_UNAVAILABLE",
+          "当前审批单没有活跃安全上下文，且无法恢复固定路径写工具的节点写集；"
+              + "请在运行线程内审批，或修复节点规格后重新发起。",
+          "path");
+    }
+    return explicit.isEmpty() ? restored : explicit;
+  }
+
+  private static java.util.List<String> explicitTargetPaths(
+      com.fasterxml.jackson.databind.JsonNode args) {
+    java.util.List<String> paths = new java.util.ArrayList<>();
+    if (args.has("path") && args.path("path").isTextual()) paths.add(args.path("path").asText());
+    if (args.has("paths") && args.path("paths").isArray()) {
+      args.path("paths").forEach(item -> {
+        if (item.isTextual()) paths.add(item.asText());
+      });
+    }
+    return paths.isEmpty()
+        ? java.util.List.of()
+        : java.util.List.copyOf(new java.util.LinkedHashSet<>(paths));
+  }
+
+  private java.util.List<String> offlineTargetPaths(ToolApprovalRequestEntity row) {
+    if (plans == null || specs == null) return java.util.List.of();
+    return plans.findNodes(row.getRunId()).stream()
+        .filter(node -> java.util.Objects.equals(node.id(), row.getNodeId()))
+        .findFirst()
+        .map(
+            node ->
+                specs.findByRunId(row.getRunId()).stream()
+                    .filter(
+                        spec ->
+                            java.util.Objects.equals(spec.getPlanNodeId(), node.id())
+                                || java.util.Objects.equals(spec.getNodeKey(), node.nodeKey()))
+                    .flatMap(
+                        spec -> {
+                          try {
+                            return json.<List<String>>readValue(
+                                    spec.getWriteFilesJson(),
+                                    json.getTypeFactory()
+                                        .constructCollectionType(List.class, String.class))
+                                .stream();
+                          } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+                            return java.util.stream.Stream.<String>empty();
+                          }
+                        })
+                    .map(ToolApprovalService::normalizePath)
+                    .filter(java.util.Objects::nonNull)
+                    .distinct()
+                    .toList())
+        .orElse(java.util.List.of());
   }
 
   /** 只有两种内建写工具允许持久化兜底；名称必须精确匹配，绝不按子串放行相似外部工具。 */
@@ -525,8 +795,16 @@ public class ToolApprovalService {
                     && row.getStatus() != ToolApprovalStatus.PENDING)
         .filter(row -> specMatches(specSha256, row.getToolSpecSha256(), toolName))
         .filter(this::finalArgsMatches)
+        .filter(this::hookRuleSetMatches)
         .findFirst()
         .orElse(null);
+  }
+
+  /** H1 启用时，旧审批单 NULL 或热更新后的摘要失配一律不复用，必须重新审批。 */
+  private boolean hookRuleSetMatches(ToolApprovalRequestEntity row) {
+    if (securityHooks == null || !securityHooks.enabled()) return true;
+    String current = securityHooks.ruleSetSha256();
+    return current != null && current.equals(row.getHookRuleSetSha256());
   }
 
   /**
@@ -571,16 +849,23 @@ public class ToolApprovalService {
 
   private static ToolApprovalDecision decision(ToolApprovalRequestEntity row) {
     return switch (row.getStatus()) {
-      case APPROVED -> new ToolApprovalDecision(ToolApprovalAction.APPROVE, null, null, row.getId());
+      case APPROVED ->
+          new ToolApprovalDecision(
+              ToolApprovalAction.APPROVE, null, null, row.getId(), row.getHookRuleSetSha256());
       case APPROVED_WITH_EDITED_ARGS ->
           new ToolApprovalDecision(
               ToolApprovalAction.APPROVE_WITH_EDITED_ARGS,
               row.getEditedArgsJson(),
               row.getDecisionReason(),
-              row.getId());
+              row.getId(),
+              row.getHookRuleSetSha256());
       case REJECTED ->
           new ToolApprovalDecision(
-              ToolApprovalAction.REJECT, null, row.getDecisionReason(), row.getId());
+              ToolApprovalAction.REJECT,
+              null,
+              row.getDecisionReason(),
+              row.getId(),
+              row.getHookRuleSetSha256());
       default -> ToolApprovalDecision.reject("审批状态无效，工具未执行。");
     };
   }
@@ -605,7 +890,8 @@ public class ToolApprovalService {
         row.getExpiresAt(),
         row.getToolSpecSha256(),
         row.getFinalArgsSha256(),
-        revalidationStatus);
+        revalidationStatus,
+        row.getHookRuleSetSha256());
   }
 
   /**
@@ -660,5 +946,6 @@ public class ToolApprovalService {
       String expiresAt,
       String toolSpecSha256,
       String finalArgsSha256,
-      String revalidationStatus) {}
+      String revalidationStatus,
+      String hookRuleSetSha256) {}
 }

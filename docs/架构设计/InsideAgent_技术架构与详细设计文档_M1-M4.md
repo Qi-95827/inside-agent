@@ -1,6 +1,6 @@
 # InsideAgent · 技术架构与详细设计文档（HLD / LLD · M1–M4 分期实施方案）
 
-> **文档版本**：v1.4（更正 B2 历史价格绑定键 `"user-connection"` 并对齐 `CostService` 冻结与运行期取价双校验契约）  
+> **文档版本**：v1.4.1（在 v1.4 基础上补充 M4 §5.3 离线 0-Key 可复现标本诚实口径：无外部付费模型调用时账单 A 保持 `UNREPORTED` 不伪造，同步收录真实账单 B 本地前缀诊断与只读 Subagent 账本）  
 > **制定日期**：2026-12-08  
 > **上游权威基线与配套调研**：
 > - 现状实码调研报告：[InsideAgent 现状代码基线与缺口调研报告 v1.3](./InsideAgent_现状代码基线与缺口调研报告.md)（`AuthenticationFilter` / `OwnershipService` RBAC 实测、8 处后端模型/费用入口、`ModelKind`/`CostService` 双校验、真实门序/审批异步边界与 14 项缺口总矩阵）
@@ -413,7 +413,7 @@ CREATE INDEX IF NOT EXISTS idx_subagent_ledger_run ON subagent_ledger_entries(ru
 2. **V11-按需 2 · 深度=1 只读 Subagent（开关：`workbench.subagent.readonly.enabled`，默认 `false` 可按需开启）**：
    - **硬性深度封顶 `depth == 1`**：仅 `delegationDepth == 0` 主节点可装配 `delegate_readonly_explore`，子分队上下文物理移除该工具与全部 `ToolEffect.WRITE` 工具；独立短窗口（最多 4 轮只读检索）返回精炼摘要；
    - **诚实双账本落库**：每次派生写入 `subagent_ledger_entries`（并列主窗估算减负与子分队真实输入/输出 Token 与费用），透出至 `R3` 虚线子舱与 `M3` P5 双账本。
-3. **M4 标本增量升级**：待 M4 启用上述真实内核后，重新录制并校验 `sample_84f_bubble_sort.json`（含真实厂商缓存与只读 Subagent 账本）与 `sample_79b_hook_blocked.json`（含真实 `H1` 短路与前后快照一致证据），同步更新 `provenance.enabledCapabilities`。
+3. **M4 标本增量升级**：待 M4 启用上述真实内核后，重新录制并校验 `sample_84f_bubble_sort.json`（含真实账单 B 本地前缀诊断与深度=1 只读 Subagent 账本；遵循离线 0-Key 可复现与诚实双账单红线，离线录制不发起商业外部模型调用，故账单 A 诚实保持 `UNREPORTED` 与 `null`，绝不伪造厂商缓存字段，真实厂商缓存账单由用户连接商业模型运行时透出）与 `sample_79b_hook_blocked.json`（含真实 `H1` 短路与前后快照一致证据，并保留 `sample_79b_path_blocked.json` 兼容路由），同步更新 `provenance.enabledCapabilities`。
 
 ---
 

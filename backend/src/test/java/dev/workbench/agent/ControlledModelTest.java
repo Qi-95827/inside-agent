@@ -38,7 +38,7 @@ class ControlledModelTest {
     var responses = controlled.stream(List.of(), List.of(), null).collectList().block();
     assertEquals(List.of(first, middle, last), responses);
     verify(runtime).beforeModel(ModelKind.MOCK);
-    verify(runtime, times(1)).modelResult(9, 5);
+    verify(runtime, times(1)).modelResult(eq(9), eq(5), any());
     verify(runtime, times(1)).event(eq(EventType.MODEL_FINISHED), anyString());
     assertNull(failure.get());
   }
@@ -93,9 +93,11 @@ class ControlledModelTest {
     when(delegate.stream(anyList(), anyList(), isNull()))
         .thenReturn(Flux.just(ChatResponse.builder().build()));
     controlled.stream(List.of(), List.of(), null).collectList().block();
-    verify(runtime).modelResult(null, null);
+    verify(runtime).modelResult(isNull(), isNull(), any());
     reset(runtime);
-    doThrow(new IllegalStateException("budget")).when(runtime).modelResult(null, null);
+    doThrow(new IllegalStateException("budget"))
+        .when(runtime)
+        .modelResult(isNull(), isNull(), any());
     assertThrows(
         RuntimeException.class,
         () -> controlled.stream(List.of(), List.of(), null).collectList().block());

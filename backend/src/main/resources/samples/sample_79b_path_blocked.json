@@ -1,16 +1,16 @@
 {
   "sampleId" : "sample_79b_path_blocked",
-  "schemaVersion" : 1,
+  "schemaVersion" : 2,
   "title" : "路径越权拒止 · .env.secret 未落盘",
   "kind" : "PATH_WHITELIST_BLOCKED",
   "summary" : "录制自现行 ToolGateway 的真实拒止轨迹：模型试图写入未授权的 .env.secret，PATH_WHITELIST 直接 DENY，动作从未开始、零落盘。",
   "provenance" : {
-    "recordedAt" : "2026-12-10T07:20:06.575294400Z",
+    "recordedAt" : "2026-12-11T10:05:54.922649300Z",
     "engineVersion" : "dev-local",
-    "appGitSha" : "246d4cbcb5acdc55462f8ede66ef3d5b9d670a0f",
+    "appGitSha" : "b3df68e1fe8f4e27c575d20ac65a72c1003da9f2",
     "captureMode" : "REAL_ENGINE_CAPTURE",
     "captureDriver" : "LOCAL_OFFLINE_ENGINE",
-    "sourceRunId" : "run_3582515342e7",
+    "sourceRunId" : "run_8dc1fc502e72",
     "exporter" : "dev.workbench.sample.RecordedSampleCaptureTool#capture",
     "recordingProcedure" : "dev.workbench.sample.RecordedSampleCaptureTool#capture(sample_79b_path_blocked)",
     "sanitized" : true,
@@ -33,21 +33,41 @@
       "delivery.acceptance" : "tasks.acceptance_json",
       "memory" : "not observed in this run (empty)",
       "handoffs" : "not exported in this capture slice (empty)",
-      "checkpoints" : "not exported in this capture slice (empty)"
+      "checkpoints" : "not exported in this capture slice (empty)",
+      "capabilityStates.DECLARATIVE_SECURITY_HOOK" : "derived: gatewayChecks[].checks gate=DECLARATIVE_SECURITY_HOOK status",
+      "capabilityStates.vendorCacheHitTokens" : "model_invocations.vendor_cache_hit_tokens",
+      "capabilityStates.vendorCacheMissTokens" : "model_invocations.vendor_cache_miss_tokens",
+      "capabilityStates.vendorCacheWriteTokens" : "model_invocations.vendor_cache_write_tokens",
+      "capabilityStates.cacheBillingSource" : "model_invocations.cache_billing_source",
+      "capabilityStates.prefixAnalysis" : "derived: model_invocations.prefix_* presence",
+      "prefix.prefixSha256" : "model_invocations.prefix_sha256 (prompt prefix analyzer)",
+      "prefix.localPrefixHitRatio" : "model_invocations.local_prefix_hit_ratio",
+      "prefix.prefixBreakBlockIndex" : "model_invocations.prefix_break_block_index",
+      "capabilityStates.jitSkillIndex" : "agent_assemblies.payload.components.skillIndexCards",
+      "capabilityStates.subagentLedgerEntries" : "subagent_ledger_entries (count by run)",
+      "jit.cards" : "agent_assemblies.payload.components.skillIndexCards",
+      "jit.assemblyDurationMs" : "agent_assemblies.payload.components.assemblyDurationMs",
+      "jit.estimatedFirstTurnSavedTokens" : "agent_assemblies.payload.components.estimatedFirstTurnSavedTokens",
+      "subagentLedger" : "subagent_ledger_entries (run_id order by created_at)"
     }
   },
   "capabilityStates" : {
-    "DECLARATIVE_SECURITY_HOOK" : "NOT_ENABLED",
+    "DECLARATIVE_SECURITY_HOOK" : "NOT_RECORDED",
     "vendorCacheHitTokens" : null,
-    "subagentLedgerEntries" : null,
-    "kvCacheBilling" : "NOT_ENABLED",
+    "vendorCacheMissTokens" : null,
+    "vendorCacheWriteTokens" : null,
+    "cacheBillingSource" : "UNREPORTED",
+    "kvCacheBilling" : "UNREPORTED",
+    "prefixAnalysis" : "RECORDED",
+    "jitSkillIndex" : "RECORDED_EMPTY",
+    "subagentLedgerEntries" : 0,
     "runtimeRagAuthorization" : "NOT_ENABLED",
     "writeByteLimitGate" : "RECORDED",
     "casVersionGuardGate" : "RECORDED",
     "atomicWriteCommitGate" : "RECORDED",
     "postWriteVerifyGate" : "RECORDED"
   },
-  "captureNotes" : [ "现行 M2 门序：PATH_WHITELIST 先于 DECLARATIVE_SECURITY_HOOK、ARGUMENT_SCHEMA 执行；标本按真实顺序记录。", "拒止发生在动作开始之前：actionStarted=false，工作区零落盘。", "M4 的声明式安全 Hook 尚未上线，标本不伪造 H1 决策。" ],
+  "captureNotes" : [ "现行 M2 门序：PATH_WHITELIST 先于 DECLARATIVE_SECURITY_HOOK、ARGUMENT_SCHEMA 执行；标本按真实顺序记录。", "拒止发生在动作开始之前：actionStarted=false，工作区零落盘。", "本次拒止在 PATH_WHITELIST 短路：调用根本没走到声明式 Hook，因此能力状态如实记为 NOT_RECORDED。" ],
   "run" : {
     "runId" : "sample_79b_path_blocked",
     "taskId" : "task_sample_79b_path_blocked",
@@ -59,9 +79,9 @@
     "modelConnectionId" : null,
     "historyArchive" : true,
     "readOnlySample" : true,
-    "createdAt" : "2026-12-10T07:20:06.501277Z",
-    "finishedAt" : "2026-12-10T07:20:06.575294400Z",
-    "durationMs" : 53,
+    "createdAt" : "2026-12-11T10:05:54.852557Z",
+    "finishedAt" : "2026-12-11T10:05:54.922649300Z",
+    "durationMs" : 52,
     "workspace" : {
       "workspaceId" : "ws_sample_demo",
       "branchName" : "captured/replay",
@@ -70,7 +90,7 @@
     }
   },
   "plan" : {
-    "planVersionId" : "plan_6f22fe3655",
+    "planVersionId" : "plan_06813dc8d8",
     "strategy" : "SEQUENTIAL",
     "maxParallelNodes" : 3,
     "nodes" : [ {
@@ -85,8 +105,8 @@
       "modelMode" : "MOCK",
       "status" : "FAILED",
       "attempts" : 2,
-      "startedAt" : "2026-12-10T07:20:06.533280600Z",
-      "finishedAt" : "2026-12-10T07:20:06.574294900Z"
+      "startedAt" : "2026-12-11T10:05:54.881835100Z",
+      "finishedAt" : "2026-12-11T10:05:54.921594900Z"
     }, {
       "nodeId" : "n2",
       "key" : "review",
@@ -100,11 +120,11 @@
       "status" : "SKIPPED",
       "attempts" : 1,
       "startedAt" : null,
-      "finishedAt" : "2026-12-10T07:20:06.576290300Z"
+      "finishedAt" : "2026-12-11T10:05:54.923215800Z"
     } ]
   },
   "gatewayChecks" : [ {
-    "callId" : "call_d2e4acfcd0",
+    "callId" : "call_7089c7577b",
     "nodeId" : "n1",
     "nodeKey" : "apply",
     "toolName" : "write_authorized_file",
@@ -259,6 +279,19 @@
     "acceptance" : [ "只修改授权文件" ],
     "files" : [ ]
   },
+  "jit" : {
+    "source" : "agent_assemblies.payload.components",
+    "cards" : [ ],
+    "assemblyDurationMs" : 0,
+    "estimatedFirstTurnSavedTokens" : 0
+  },
+  "prefix" : {
+    "prefixSha256" : "97c3185b001e9c0b5ccdd6cf684c63a4134e5d55d5aed322b37d15165c341342",
+    "localPrefixHitRatio" : 0.75,
+    "prefixBreakBlockIndex" : 3,
+    "note" : "账单 B：本地前缀对齐诊断，来自 model_invocations.prefix_*；与厂商账单严格分开。"
+  },
+  "subagentLedger" : [ ],
   "artifacts" : { },
   "timeline" : [ {
     "seq" : 1,
@@ -272,36 +305,36 @@
     "label" : "用户确认候选计划并创建运行。"
   }, {
     "seq" : 3,
-    "atMs" : 7,
+    "atMs" : 8,
     "kind" : "RUN_STARTED",
     "label" : "已保存的工作流开始执行。"
   }, {
     "seq" : 4,
-    "atMs" : 27,
+    "atMs" : 26,
     "kind" : "AGENT_STARTED",
     "nodeId" : "apply",
-    "label" : "写入连接串已启动 Agent，实例：74be5f34-bc30-496b-8b0c-6d7c2f1aab7a"
+    "label" : "写入连接串已启动 Agent，实例：042621f4-d921-4b9f-9454-114fa5fe6e18"
   }, {
     "seq" : 5,
-    "atMs" : 39,
+    "atMs" : 37,
     "kind" : "MODEL_STARTED",
     "nodeId" : "apply",
     "label" : "AgentScope 开始模型调用：recorded-capture-model"
   }, {
     "seq" : 6,
-    "atMs" : 43,
+    "atMs" : 42,
     "kind" : "MODEL_FINISHED",
     "nodeId" : "apply",
     "label" : "AgentScope 模型已返回。"
   }, {
     "seq" : 7,
-    "atMs" : 46,
+    "atMs" : 45,
     "kind" : "TOOL_STARTED",
     "nodeId" : "apply",
     "label" : "修改用户授权的工作区文件。"
   }, {
     "seq" : 8,
-    "atMs" : 48,
+    "atMs" : 46,
     "kind" : "TOOL_REJECTED",
     "nodeId" : "apply",
     "label" : "工具路径不在任务授权范围内，未执行动作；请改用已授权文件。"
@@ -319,7 +352,7 @@
     "label" : "AgentScope 模型已返回。"
   }, {
     "seq" : 11,
-    "atMs" : 66,
+    "atMs" : 64,
     "kind" : "BLOCKED",
     "label" : "写入连接串 缺少必需产出：README.md、config/example.env；已保存的变更和证据保留，等待人工核对。"
   } ]

@@ -70,7 +70,11 @@ public class AgentRoleRegistry {
               Set.of(
                   ToolKind.SIMULATED_INSPECTION,
                   ToolKind.WORKSPACE_READ,
-                  ToolKind.WORKSPACE_SEARCH));
+                  ToolKind.WORKSPACE_SEARCH,
+                  // 首轮只给技能索引卡，细节靠只读的按需翻书工具回读。
+                  ToolKind.SKILL_MANUAL_READ,
+                  // 只读子分队：分析节点可派发一次短窗口只读探索（开关关闭时不装配）。
+                  ToolKind.SUBAGENT_READONLY_EXPLORE));
       case CODER ->
           new AgentRoleDefinition(
               role,
@@ -80,7 +84,10 @@ public class AgentRoleRegistry {
               Set.of(
                   ToolKind.WORKSPACE_READ,
                   ToolKind.WORKSPACE_SEARCH,
-                  ToolKind.WORKSPACE_WRITE));
+                  ToolKind.WORKSPACE_WRITE,
+                  ToolKind.SKILL_MANUAL_READ,
+                  // 只读子分队：开发节点同样可派发；子分队自身只读且不能再派发。
+                  ToolKind.SUBAGENT_READONLY_EXPLORE));
       case REVIEWER ->
           new AgentRoleDefinition(
               role,

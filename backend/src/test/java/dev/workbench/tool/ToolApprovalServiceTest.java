@@ -542,6 +542,711 @@ class ToolApprovalServiceTest {
     assertEquals(ToolApprovalStatus.PENDING, row.getStatus());
   }
 
+  @Test
+  void h1HardDenyOnEditedArgsReturns400KeepsPendingAndNeverUpdates() {
+    String runId = UUID.randomUUID().toString();
+    String nodeId = UUID.randomUUID().toString();
+    var row = pending(runId, nodeId, "write_authorized_file", "{\"path\":\"src/a.ts\"}");
+    when(approvals.findByIdAndRunId(row.getId(), runId)).thenReturn(Optional.of(row));
+    var hooks = mock(dev.workbench.framework.tool.SecurityHookPort.class);
+    when(hooks.enabled()).thenReturn(true);
+    when(hooks.ruleSetSha256()).thenReturn("a".repeat(64));
+    when(hooks.evaluate(any()))
+        .thenReturn(
+            dev.workbench.framework.tool.SecurityHookDecision.hardDeny(
+                "block-sensitive-env",
+                "a".repeat(64),
+                "sensitive path",
+                "path",
+                "block",
+                java.util.Map.of()));
+    var guarded =
+        new ToolApprovalService(approvals, plans, evidence, new ObjectMapper(), 1, null, null, hooks);
+    java.util.function.Consumer<String> validator = args -> {};
+    dev.workbench.framework.tool.ApprovalEditPrechecks.register(row.getId(), validator);
+    try {
+      var failure =
+          assertThrows(
+              dev.workbench.framework.api.CodedClientException.class,
+              () ->
+                  guarded.decide(
+                      runId,
+                      row.getId(),
+                      ToolApprovalAction.APPROVE_WITH_EDITED_ARGS,
+                      "{\"path\":\"src/a.ts\"}",
+                      "approve"));
+      assertEquals("SECURITY_HOOK_DENIED", failure.errorCode());
+      assertEquals(ToolApprovalStatus.PENDING, row.getStatus());
+      verify(approvals, never())
+          .decideIfPendingWithDigest(any(), any(), any(), any(), any(), any(), any(), any(), any());
+      verify(approvals, never())
+          .decideIfPendingWithDigestAndHook(
+              any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+    } finally {
+      dev.workbench.framework.tool.ApprovalEditPrechecks.unregister(row.getId(), validator);
+    }
+  }
+
+  @Test
+  void h1RequireApprovalPersistsRuleSetDigestInSameConditionalUpdate() {
+    String runId = UUID.randomUUID().toString();
+    String nodeId = UUID.randomUUID().toString();
+    var row = pending(runId, nodeId, "write_authorized_file", "{\"path\":\"src/a.ts\"}");
+    when(approvals.findByIdAndRunId(row.getId(), runId)).thenReturn(Optional.of(row));
+    var hooks = mock(dev.workbench.framework.tool.SecurityHookPort.class);
+    when(hooks.enabled()).thenReturn(true);
+    when(hooks.ruleSetSha256()).thenReturn("b".repeat(64));
+    when(hooks.evaluate(any()))
+        .thenReturn(
+            dev.workbench.framework.tool.SecurityHookDecision.requireApproval(
+                "approve-sensitive-write", "b".repeat(64), "needs human", "approval"));
+    when(approvals.decideIfPendingWithDigestAndHook(
+            any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              row.decide(
+                  ToolApprovalStatus.APPROVED_WITH_EDITED_ARGS,
+                  ToolApprovalAction.APPROVE_WITH_EDITED_ARGS.name(),
+                  invocation.getArgument(5),
+                  invocation.getArgument(6),
+                  invocation.getArgument(7),
+                  invocation.getArgument(8),
+                  invocation.getArgument(9));
+              return 1;
+            });
+    var guarded =
+        new ToolApprovalService(approvals, plans, evidence, new ObjectMapper(), 1, null, null, hooks);
+    java.util.function.Consumer<String> validator = args -> {};
+    dev.workbench.framework.tool.ApprovalEditPrechecks.register(row.getId(), validator);
+    try {
+      guarded.decide(
+          runId,
+          row.getId(),
+          ToolApprovalAction.APPROVE_WITH_EDITED_ARGS,
+          "{\"path\":\"src/a.ts\"}",
+          "approve");
+      var captor = org.mockito.ArgumentCaptor.forClass(String.class);
+      verify(approvals)
+          .decideIfPendingWithDigestAndHook(
+              eq(row.getId()),
+              eq(runId),
+              eq(ToolApprovalStatus.PENDING),
+              eq(ToolApprovalStatus.APPROVED_WITH_EDITED_ARGS),
+              eq(ToolApprovalAction.APPROVE_WITH_EDITED_ARGS.name()),
+              eq("{\"path\":\"src/a.ts\"}"),
+              eq("approve"),
+              anyString(),
+              anyString(),
+              captor.capture());
+      assertEquals("b".repeat(64), captor.getValue());
+    } finally {
+      dev.workbench.framework.tool.ApprovalEditPrechecks.unregister(row.getId(), validator);
+    }
+  }
+
+  @Test
+  void h1HardDenyOnEditedArgsWithActiveContextButNoValidatorStillReturns400AndKeepsPending() {
+    String runId = UUID.randomUUID().toString();
+    String nodeId = UUID.randomUUID().toString();
+    // Fixed-path single-file write (no path key) uses the persistence fallback precheck and must
+    // still be evaluated by H1 before the conditional update.
+    var row =
+        pending(
+            runId,
+            nodeId,
+            "write_authorized_file",
+            "{\"expectedSha256\":\"" + "a".repeat(64) + "\",\"content\":\"x\"}");
+    when(approvals.findByIdAndRunId(row.getId(), runId)).thenReturn(Optional.of(row));
+    var hooks = mock(dev.workbench.framework.tool.SecurityHookPort.class);
+    when(hooks.enabled()).thenReturn(true);
+    when(hooks.ruleSetSha256()).thenReturn("a".repeat(64));
+    when(hooks.evaluate(any()))
+        .thenReturn(
+            dev.workbench.framework.tool.SecurityHookDecision.hardDeny(
+                "block-sensitive-env",
+                "a".repeat(64),
+                "sensitive content",
+                "content",
+                "block",
+                java.util.Map.of()));
+    var guarded =
+        new ToolApprovalService(approvals, plans, evidence, new ObjectMapper(), 1, null, null, hooks);
+    var context =
+        dev.workbench.framework.tool.ApprovalEditPrechecks.registerContext(
+            row.getId(),
+            dev.workbench.framework.tool.ToolEffect.WRITE,
+            List.of("src/a.ts"),
+            null);
+
+    var failure =
+        assertThrows(
+            dev.workbench.framework.api.CodedClientException.class,
+            () ->
+                guarded.decide(
+                    runId,
+                    row.getId(),
+                    ToolApprovalAction.APPROVE_WITH_EDITED_ARGS,
+                    "{\"expectedSha256\":\"" + "a".repeat(64) + "\",\"content\":\"y\"}",
+                    "approve"));
+    dev.workbench.framework.tool.ApprovalEditPrechecks.unregisterContext(row.getId(), context);
+    assertEquals("SECURITY_HOOK_DENIED", failure.errorCode());
+    assertEquals("content", failure.field());
+    assertEquals(ToolApprovalStatus.PENDING, row.getStatus());
+    verify(approvals, never())
+        .decideIfPendingWithDigestAndHook(
+            any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void hookRuleSetMatchStillReusesApprovedDecision() {
+    String runId = UUID.randomUUID().toString();
+    String nodeId = UUID.randomUUID().toString();
+    var row = pending(runId, nodeId, "WORKSPACE_WRITE", "{\"path\":\"pom.xml\"}");
+    row.decide(
+        ToolApprovalStatus.APPROVED,
+        ToolApprovalAction.APPROVE.name(),
+        null,
+        "approved",
+        Instant.now().toString(),
+        null,
+        "a".repeat(64));
+    when(approvals.findByRunIdOrderByRequestedAtDesc(runId)).thenReturn(List.of(row));
+    var hooks = mock(dev.workbench.framework.tool.SecurityHookPort.class);
+    when(hooks.enabled()).thenReturn(true);
+    when(hooks.ruleSetSha256()).thenReturn("a".repeat(64));
+    var guarded =
+        new ToolApprovalService(approvals, plans, evidence, new ObjectMapper(), 1, null, null, hooks);
+
+    var decision =
+        guarded.await(
+            runId,
+            UUID.fromString(nodeId),
+            UUID.randomUUID().toString(),
+            "WORKSPACE_WRITE",
+            1,
+            "{\"path\":\"pom.xml\"}",
+            new ToolRiskAssessment(ToolRiskLevel.HIGH, "sensitive path"),
+            () -> {});
+    assertEquals(ToolApprovalAction.APPROVE, decision.action());
+    assertEquals("a".repeat(64), decision.hookRuleSetSha256());
+    verify(approvals, never()).save(any());
+    verify(plans, never()).waitForToolApproval(any(), any(), any());
+  }
+
+  @Test
+  void hookRuleSetMismatchForcesNewApprovalInsteadOfReuse() {
+    String runId = UUID.randomUUID().toString();
+    String nodeId = UUID.randomUUID().toString();
+    var row = pending(runId, nodeId, "WORKSPACE_WRITE", "{\"path\":\"pom.xml\"}");
+    row.decide(
+        ToolApprovalStatus.APPROVED,
+        ToolApprovalAction.APPROVE.name(),
+        null,
+        "approved",
+        Instant.now().toString(),
+        null,
+        "a".repeat(64));
+    when(approvals.findByRunIdOrderByRequestedAtDesc(runId)).thenReturn(List.of(row));
+    when(approvals.save(any()))
+        .thenAnswer(invocation -> invocation.getArgument(0, ToolApprovalRequestEntity.class));
+    var hooks = mock(dev.workbench.framework.tool.SecurityHookPort.class);
+    when(hooks.enabled()).thenReturn(true);
+    // Hot reload changed the rule set digest to b; the old approval (a) must never be reused.
+    when(hooks.ruleSetSha256()).thenReturn("b".repeat(64));
+    var guarded =
+        new ToolApprovalService(approvals, plans, evidence, new ObjectMapper(), 1, null, null, hooks);
+
+    var failure =
+        assertThrows(
+            RuntimeException.class,
+            () ->
+                guarded.await(
+                    runId,
+                    UUID.fromString(nodeId),
+                    UUID.randomUUID().toString(),
+                    "WORKSPACE_WRITE",
+                    1,
+                    "{\"path\":\"pom.xml\"}",
+                    new ToolRiskAssessment(ToolRiskLevel.HIGH, "sensitive path"),
+                    () -> {}));
+    assertTrue(
+        failure.getMessage() != null && failure.getMessage().contains("timed out"),
+        "digest mismatch must rebuild the approval: " + failure.getMessage());
+    verify(approvals, times(1)).save(any());
+  }
+
+  @Test
+  void h1ApprovalPersistsTheDecisionSnapshotDigestNotASecondEngineRead() {
+    String runId = UUID.randomUUID().toString();
+    String nodeId = UUID.randomUUID().toString();
+    var row =
+        pending(
+            runId,
+            nodeId,
+            "write_authorized_file",
+            "{\"path\":\"src/a.ts\",\"expectedSha256\":\"a\",\"content\":\"old\"}");
+    when(approvals.findByIdAndRunId(row.getId(), runId)).thenReturn(Optional.of(row));
+    when(approvals.decideIfPendingWithDigestAndHook(
+            any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(1);
+    var hooks = mock(dev.workbench.framework.tool.SecurityHookPort.class);
+    when(hooks.enabled()).thenReturn(true);
+    when(hooks.ruleSetSha256()).thenReturn("b".repeat(64));
+    when(hooks.evaluate(any()))
+        .thenReturn(
+            dev.workbench.framework.tool.SecurityHookDecision.requireApproval(
+                "approve-write", "a".repeat(64), "requires approval", "approval"));
+    var guarded =
+        new ToolApprovalService(approvals, plans, evidence, new ObjectMapper(), 1, null, null, hooks);
+    var context =
+        dev.workbench.framework.tool.ApprovalEditPrechecks.registerContext(
+            row.getId(),
+            dev.workbench.framework.tool.ToolEffect.WRITE,
+            List.of("src/a.ts"),
+            null);
+    try {
+      guarded.decide(runId, row.getId(), ToolApprovalAction.APPROVE, null, "同意");
+    } finally {
+      dev.workbench.framework.tool.ApprovalEditPrechecks.unregisterContext(row.getId(), context);
+    }
+
+    var shaCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+    verify(approvals)
+        .decideIfPendingWithDigestAndHook(
+            eq(row.getId()),
+            eq(runId),
+            eq(ToolApprovalStatus.PENDING),
+            eq(ToolApprovalStatus.APPROVED),
+            eq(ToolApprovalAction.APPROVE.name()),
+            isNull(),
+            eq("同意"),
+            anyString(),
+            anyString(),
+            shaCaptor.capture());
+    assertEquals("a".repeat(64), shaCaptor.getValue());
+    verify(hooks, never()).ruleSetSha256();
+  }
+
+  @Test
+  void h1FixedPathWriteResolvesImplicitNodeWriteSetForBothApprovalPhases() {
+    String runId = UUID.randomUUID().toString();
+    String nodeId = UUID.randomUUID().toString();
+    var row =
+        pending(
+            runId,
+            nodeId,
+            "write_authorized_file",
+            "{\"expectedSha256\":\"" + "a".repeat(64) + "\",\"content\":\"old\"}");
+    when(approvals.findByIdAndRunId(row.getId(), runId)).thenReturn(Optional.of(row));
+    when(approvals.decideIfPendingWithDigestAndHook(
+            any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(1);
+    var node = mock(dev.workbench.persistence.repository.PlanStateRepository.NodeRow.class);
+    when(node.id()).thenReturn(nodeId);
+    when(node.nodeKey()).thenReturn("n1");
+    when(plans.findNodes(runId)).thenReturn(List.of(node));
+    var spec =
+        new dev.workbench.persistence.entity.PlanNodeSpecEntity(
+            nodeId,
+            runId,
+            "n1",
+            "c".repeat(64),
+            "[]",
+            "[\".env.secret\"]",
+            "[]",
+            "[]",
+            "d".repeat(64));
+    var specs = mock(dev.workbench.persistence.repository.PlanNodeSpecRepository.class);
+    when(specs.findByRunId(runId)).thenReturn(List.of(spec));
+    var hooks = mock(dev.workbench.framework.tool.SecurityHookPort.class);
+    when(hooks.enabled()).thenReturn(true);
+    when(hooks.evaluate(any()))
+        .thenReturn(
+            dev.workbench.framework.tool.SecurityHookDecision.requireApproval(
+                "block-sensitive-env", "a".repeat(64), "sensitive", "path"));
+    var guarded =
+        new ToolApprovalService(approvals, plans, evidence, new ObjectMapper(), 1, specs, null, hooks);
+    java.util.function.Consumer<String> validator = args -> {};
+    dev.workbench.framework.tool.ApprovalEditPrechecks.register(row.getId(), validator);
+    try {
+      guarded.decide(
+          runId,
+          row.getId(),
+          ToolApprovalAction.APPROVE_WITH_EDITED_ARGS,
+          "{\"expectedSha256\":\"" + "a".repeat(64) + "\",\"content\":\"new\"}",
+          "同意");
+    } finally {
+      dev.workbench.framework.tool.ApprovalEditPrechecks.unregister(row.getId(), validator);
+    }
+
+    var requestCaptor =
+        org.mockito.ArgumentCaptor.forClass(
+            dev.workbench.framework.tool.SecurityHookRequest.class);
+    verify(hooks).evaluate(requestCaptor.capture());
+    assertEquals(List.of(".env.secret"), requestCaptor.getValue().targetPaths());
+    assertEquals(dev.workbench.framework.tool.ToolEffect.WRITE, requestCaptor.getValue().effect());
+  }
+
+  @Test
+  void readOnlyMcpApprovalUsesActiveContextEffectInsteadOfGuessingWrite() {
+    String runId = UUID.randomUUID().toString();
+    String nodeId = UUID.randomUUID().toString();
+    var row = pending(runId, nodeId, "mcp::notes::search", "{\"query\":\"retry\"}");
+    when(approvals.findByIdAndRunId(row.getId(), runId)).thenReturn(Optional.of(row));
+    when(approvals.decideIfPendingWithDigestAndHook(
+            any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(1);
+    var hooks = mock(dev.workbench.framework.tool.SecurityHookPort.class);
+    when(hooks.enabled()).thenReturn(true);
+    when(hooks.evaluate(any()))
+        .thenAnswer(
+            invocation -> {
+              var request = invocation.getArgument(0, dev.workbench.framework.tool.SecurityHookRequest.class);
+              if (request.effect() == dev.workbench.framework.tool.ToolEffect.WRITE)
+                return dev.workbench.framework.tool.SecurityHookDecision.hardDeny(
+                    "deny-writes", "a".repeat(64), "写操作一律拒绝", null, null, java.util.Map.of());
+              return dev.workbench.framework.tool.SecurityHookDecision.requireApproval(
+                  "approve-readonly", "a".repeat(64), "只读调用需要确认", "approval");
+            });
+    var guarded =
+        new ToolApprovalService(approvals, plans, evidence, new ObjectMapper(), 1, null, null, hooks);
+    var context =
+        dev.workbench.framework.tool.ApprovalEditPrechecks.registerContext(
+            row.getId(), dev.workbench.framework.tool.ToolEffect.READ_ONLY, List.of(), null);
+    try {
+      guarded.decide(runId, row.getId(), ToolApprovalAction.APPROVE, null, "同意");
+    } finally {
+      dev.workbench.framework.tool.ApprovalEditPrechecks.unregisterContext(row.getId(), context);
+    }
+
+    var requestCaptor =
+        org.mockito.ArgumentCaptor.forClass(
+            dev.workbench.framework.tool.SecurityHookRequest.class);
+    verify(hooks).evaluate(requestCaptor.capture());
+    assertEquals(dev.workbench.framework.tool.ToolEffect.READ_ONLY, requestCaptor.getValue().effect());
+    assertEquals(List.of(), requestCaptor.getValue().targetPaths());
+    verify(approvals)
+        .decideIfPendingWithDigestAndHook(
+            eq(row.getId()),
+            eq(runId),
+            eq(ToolApprovalStatus.PENDING),
+            eq(ToolApprovalStatus.APPROVED),
+            eq(ToolApprovalAction.APPROVE.name()),
+            isNull(),
+            eq("同意"),
+            anyString(),
+            anyString(),
+            eq("a".repeat(64)));
+  }
+
+  @Test
+  void liveAwaitAndDecideShareTheSameReadOnlyContext() throws Exception {
+    String runId = UUID.randomUUID().toString();
+    String nodeId = UUID.randomUUID().toString();
+    String agentId = UUID.randomUUID().toString();
+    var saved = new java.util.concurrent.atomic.AtomicReference<ToolApprovalRequestEntity>();
+    when(approvals.findByRunIdOrderByRequestedAtDesc(runId)).thenReturn(List.of());
+    when(approvals.save(any()))
+        .thenAnswer(
+            invocation -> {
+              ToolApprovalRequestEntity row = invocation.getArgument(0);
+              saved.set(row);
+              return row;
+            });
+    when(approvals.findByIdAndRunId(anyString(), eq(runId)))
+        .thenAnswer(
+            invocation ->
+                Optional.ofNullable(saved.get())
+                    .filter(row -> row.getId().equals(invocation.getArgument(0))));
+    when(approvals.decideIfPendingWithDigestAndHook(
+            any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              saved
+                  .get()
+                  .decide(
+                      ToolApprovalStatus.APPROVED,
+                      ToolApprovalAction.APPROVE.name(),
+                      null,
+                      "同意",
+                      Instant.now().toString(),
+                      null,
+                      invocation.getArgument(9));
+              return 1;
+            });
+    var hooks = mock(dev.workbench.framework.tool.SecurityHookPort.class);
+    when(hooks.enabled()).thenReturn(true);
+    when(hooks.evaluate(any()))
+        .thenAnswer(
+            invocation -> {
+              var request =
+                  invocation.getArgument(0, dev.workbench.framework.tool.SecurityHookRequest.class);
+              if (request.effect()
+                  == dev.workbench.framework.tool.ToolEffect.WRITE)
+                return dev.workbench.framework.tool.SecurityHookDecision.hardDeny(
+                    "deny-writes", "a".repeat(64), "写操作一律拒绝", null, null, java.util.Map.of());
+              return dev.workbench.framework.tool.SecurityHookDecision.requireApproval(
+                  "approve-readonly", "a".repeat(64), "只读调用需要确认", "approval");
+            });
+    var guarded =
+        new ToolApprovalService(approvals, plans, evidence, new ObjectMapper(), 30, null, null, hooks);
+    var pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+    try {
+      var future =
+          pool.submit(
+              () ->
+                  guarded.await(
+                      runId,
+                      UUID.fromString(nodeId),
+                      agentId,
+                      "mcp::notes::search",
+                      1,
+                      "{\"query\":\"retry\"}",
+                      new ToolRiskAssessment(ToolRiskLevel.HIGH, "外部只读查询"),
+                      () -> {},
+                      "",
+                      null,
+                      dev.workbench.framework.tool.ToolEffect.READ_ONLY,
+                      List.of()));
+      long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+      while (saved.get() == null && System.nanoTime() < deadline) Thread.sleep(10);
+      assertNotNull(saved.get(), "审批单必须真实落库并保持挂起");
+      guarded.decide(runId, saved.get().getId(), ToolApprovalAction.APPROVE, null, "同意");
+
+      var decision = future.get(5, java.util.concurrent.TimeUnit.SECONDS);
+      assertEquals(ToolApprovalAction.APPROVE, decision.action());
+      assertEquals("a".repeat(64), decision.hookRuleSetSha256());
+      var requestCaptor =
+          org.mockito.ArgumentCaptor.forClass(
+              dev.workbench.framework.tool.SecurityHookRequest.class);
+      verify(hooks).evaluate(requestCaptor.capture());
+      assertEquals(
+          dev.workbench.framework.tool.ToolEffect.READ_ONLY,
+          requestCaptor.getValue().effect(),
+          "审批受理必须复用 await 登记的真实 effect，不得把 mcp:: 猜成 WRITE");
+
+      // 同一份 live 决策交给真实 ToolGateway 执行期复验：若 effect 被误判为 WRITE，H1 会先硬拒绝。
+      var gatewayRuntime = mock(dev.workbench.framework.agent.execution.AgentRuntime.class);
+      when(gatewayRuntime.beforeTool(any(), anyInt(), anyString())).thenReturn(UUID.randomUUID());
+      when(gatewayRuntime.approvalDecision(
+              anyString(), anyInt(), anyString(), any(), anyString(), any(), any(), any()))
+          .thenReturn(decision);
+      var executed = new java.util.concurrent.atomic.AtomicBoolean();
+      var gateway =
+          new dev.workbench.framework.tool.ToolGateway(
+              new ObjectMapper().findAndRegisterModules(),
+              gatewayRuntime,
+              new java.util.concurrent.atomic.AtomicReference<>(),
+              new dev.workbench.framework.tool.ConservativeToolRiskPolicy(),
+              hooks,
+              null,
+              "ws");
+      String output =
+          gateway.execute(
+              dev.workbench.domain.ToolKind.MCP,
+              "mcp::notes::search",
+              1,
+              "fp",
+              "{\"query\":\"retry\"}",
+              dev.workbench.framework.tool.ToolEffect.READ_ONLY,
+              "只读查询",
+              value -> "ok",
+              null,
+              () -> {},
+              null,
+              null,
+              null,
+              List.of(),
+              () -> {
+                executed.set(true);
+                return "server-result";
+              });
+      assertTrue(executed.get(), output);
+      assertTrue(output.contains("server-result"), output);
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
+  void contextIsVisibleBeforeApprovalSaveReturnsAndFirstApproveSucceeds() {
+    String runId = UUID.randomUUID().toString();
+    String nodeId = UUID.randomUUID().toString();
+    var saved = new java.util.concurrent.atomic.AtomicReference<ToolApprovalRequestEntity>();
+    when(approvals.findByRunIdOrderByRequestedAtDesc(runId)).thenReturn(List.of());
+    when(approvals.findByIdAndRunId(anyString(), eq(runId)))
+        .thenAnswer(
+            invocation ->
+                Optional.ofNullable(saved.get())
+                    .filter(row -> row.getId().equals(invocation.getArgument(0))));
+    when(approvals.decideIfPendingWithDigestAndHook(
+            any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              var row = saved.get();
+              row.decide(
+                  ToolApprovalStatus.APPROVED,
+                  ToolApprovalAction.APPROVE.name(),
+                  null,
+                  "save 回调内立即批准",
+                  Instant.now().toString(),
+                  null,
+                  invocation.getArgument(9));
+              return 1;
+            });
+    var hooks = mock(dev.workbench.framework.tool.SecurityHookPort.class);
+    when(hooks.enabled()).thenReturn(true);
+    when(hooks.evaluate(any()))
+        .thenAnswer(
+            invocation -> {
+              var request =
+                  invocation.getArgument(0, dev.workbench.framework.tool.SecurityHookRequest.class);
+              if (request.effect() == dev.workbench.framework.tool.ToolEffect.WRITE)
+                return dev.workbench.framework.tool.SecurityHookDecision.hardDeny(
+                    "deny-writes", "a".repeat(64), "写操作一律拒绝", null, null, java.util.Map.of());
+              return dev.workbench.framework.tool.SecurityHookDecision.requireApproval(
+                  "approve-readonly", "a".repeat(64), "只读调用需要确认", "approval");
+            });
+    var guarded =
+        new ToolApprovalService(approvals, plans, evidence, new ObjectMapper(), 1, null, null, hooks);
+    when(approvals.save(any()))
+        .thenAnswer(
+            invocation -> {
+              ToolApprovalRequestEntity row = invocation.getArgument(0);
+              saved.set(row);
+              // 审批单刚对外可见的同一同步点：上下文必须已经登记，且首次批准必须成功。
+              assertNotNull(
+                  dev.workbench.framework.tool.ApprovalEditPrechecks.context(row.getId()),
+                  "save 返回前审批上下文必须已登记");
+              guarded.decide(runId, row.getId(), ToolApprovalAction.APPROVE, null, "同意");
+              return row;
+            });
+    when(plans.waitForToolApproval(eq(runId), eq(nodeId), anyString())).thenReturn(true);
+
+    var decision =
+        guarded.await(
+            runId,
+            UUID.fromString(nodeId),
+            UUID.randomUUID().toString(),
+            "mcp::notes::search",
+            1,
+            "{\"query\":\"retry\"}",
+            new ToolRiskAssessment(ToolRiskLevel.HIGH, "只读查询"),
+            () -> {},
+            "",
+            null,
+            dev.workbench.framework.tool.ToolEffect.READ_ONLY,
+            List.of());
+
+    assertEquals(ToolApprovalAction.APPROVE, decision.action());
+    assertEquals("a".repeat(64), decision.hookRuleSetSha256());
+    assertNotNull(decision.approvalId());
+  }
+
+  @Test
+  void contextIsUnregisteredWhenApprovalSaveFails() {
+    String runId = UUID.randomUUID().toString();
+    var saved = new java.util.concurrent.atomic.AtomicReference<ToolApprovalRequestEntity>();
+    when(approvals.findByRunIdOrderByRequestedAtDesc(runId)).thenReturn(List.of());
+    when(approvals.save(any()))
+        .thenAnswer(
+            invocation -> {
+              saved.set(invocation.getArgument(0));
+              throw new IllegalStateException("审批单保存失败");
+            });
+    var guarded =
+        new ToolApprovalService(approvals, plans, evidence, new ObjectMapper(), 1);
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            guarded.await(
+                runId,
+                UUID.randomUUID(),
+                UUID.randomUUID().toString(),
+                "mcp::notes::search",
+                1,
+                "{\"query\":\"retry\"}",
+                new ToolRiskAssessment(ToolRiskLevel.HIGH, "只读查询"),
+                () -> {},
+                "",
+                null,
+                dev.workbench.framework.tool.ToolEffect.READ_ONLY,
+                List.of()));
+    assertNotNull(saved.get());
+    assertNull(
+        dev.workbench.framework.tool.ApprovalEditPrechecks.context(saved.get().getId()),
+        "保存失败时 finally 必须清理已登记上下文");
+  }
+
+  @Test
+  void offlineMcpApprovalWithoutActiveContextFailsClosedWithSameCodeForBothActions() {
+    String runId = UUID.randomUUID().toString();
+    var row = pending(runId, UUID.randomUUID().toString(), "mcp::notes::search", "{\"query\":\"retry\"}");
+    when(approvals.findByIdAndRunId(row.getId(), runId)).thenReturn(Optional.of(row));
+    var hooks = mock(dev.workbench.framework.tool.SecurityHookPort.class);
+    when(hooks.enabled()).thenReturn(true);
+    var guarded =
+        new ToolApprovalService(approvals, plans, evidence, new ObjectMapper(), 1, null, null, hooks);
+
+    var approveError =
+        assertThrows(
+            dev.workbench.framework.api.CodedClientException.class,
+            () -> guarded.decide(runId, row.getId(), ToolApprovalAction.APPROVE, null, "同意"));
+    assertEquals("SECURITY_HOOK_CONTEXT_UNAVAILABLE", approveError.errorCode());
+    assertEquals("tool", approveError.field());
+
+    var editedError =
+        assertThrows(
+            dev.workbench.framework.api.CodedClientException.class,
+            () ->
+                guarded.decide(
+                    runId,
+                    row.getId(),
+                    ToolApprovalAction.APPROVE_WITH_EDITED_ARGS,
+                    "{\"query\":\"changed\"}",
+                    "改参"));
+    assertEquals("SECURITY_HOOK_CONTEXT_UNAVAILABLE", editedError.errorCode());
+    assertEquals("tool", editedError.field());
+    assertEquals(ToolApprovalStatus.PENDING, row.getStatus());
+    verify(approvals, never())
+        .decideIfPendingWithDigest(any(), any(), any(), any(), any(), any(), any(), any(), any());
+    verify(approvals, never())
+        .decideIfPendingWithDigestAndHook(
+            any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void offlineFixedPathWriteWithoutNodeSpecsFailsClosedAndStaysPending() {
+    String runId = UUID.randomUUID().toString();
+    var row =
+        pending(
+            runId,
+            UUID.randomUUID().toString(),
+            "write_authorized_file",
+            "{\"expectedSha256\":\"" + "a".repeat(64) + "\",\"content\":\"old\"}");
+    when(approvals.findByIdAndRunId(row.getId(), runId)).thenReturn(Optional.of(row));
+    var specs = mock(dev.workbench.persistence.repository.PlanNodeSpecRepository.class);
+    when(specs.findByRunId(runId)).thenReturn(List.of());
+    when(plans.findNodes(runId)).thenReturn(List.of());
+    var hooks = mock(dev.workbench.framework.tool.SecurityHookPort.class);
+    when(hooks.enabled()).thenReturn(true);
+    var guarded =
+        new ToolApprovalService(approvals, plans, evidence, new ObjectMapper(), 1, specs, null, hooks);
+
+    var error =
+        assertThrows(
+            dev.workbench.framework.api.CodedClientException.class,
+            () -> guarded.decide(runId, row.getId(), ToolApprovalAction.APPROVE, null, "同意"));
+    assertEquals("SECURITY_HOOK_CONTEXT_UNAVAILABLE", error.errorCode());
+    assertEquals("path", error.field());
+    assertEquals(ToolApprovalStatus.PENDING, row.getStatus());
+    verify(hooks, never()).evaluate(any());
+    verify(approvals, never())
+        .decideIfPendingWithDigestAndHook(
+            any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+  }
+
   private static ToolApprovalRequestEntity pending(
       String runId, String nodeId, String tool, String args) {
     return new ToolApprovalRequestEntity(

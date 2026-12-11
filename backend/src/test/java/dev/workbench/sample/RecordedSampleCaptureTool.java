@@ -60,6 +60,8 @@ public final class RecordedSampleCaptureTool {
   private final ToolCallTraceRepository traces;
   private final EventRepository events;
   private final ObjectMapper json;
+  /** 只读子分队账本：真实派发过才有行，未派出时为空列表（不是「未记录」）。 */
+  private final dev.workbench.store.SubagentLedgerStore subagentLedger;
 
   public RecordedSampleCaptureTool(
       PlanningRunReader records,
@@ -70,7 +72,8 @@ public final class RecordedSampleCaptureTool {
       TaskRepository taskRows,
       ToolCallTraceRepository traces,
       EventRepository events,
-      ObjectMapper json) {
+      ObjectMapper json,
+      dev.workbench.store.SubagentLedgerStore subagentLedger) {
     this.records = records;
     this.readPort = readPort;
     this.plans = plans;
@@ -80,6 +83,7 @@ public final class RecordedSampleCaptureTool {
     this.traces = traces;
     this.events = events;
     this.json = json;
+    this.subagentLedger = subagentLedger;
   }
 
   /**
@@ -108,15 +112,19 @@ public final class RecordedSampleCaptureTool {
     List<ToolCapture> toolCaptures = captureTools(runId, allToolRows, nodesByAgent, nodeIdToKey, specs);
     List<ArtifactCapture> artifacts = readArtifacts(runId, workspaceId, toolCaptures);
     Scan scan = scan(toolCaptures);
+    // M4 证据全部来自真实行：模型调用的缓存/前缀列、装配快照的 JIT 索引、子分队账本。
+    var modelRows = readPort.models(runId);
+    var ledgerRows = subagentLedger == null ? List.<dev.workbench.store.SubagentLedgerStore.Entry>of() : subagentLedger.forRun(runId);
+    var assemblies = readPort.agentAssemblies(runId);
 
     ObjectNode root = json.createObjectNode();
     root.put("sampleId", sampleId);
-    root.put("schemaVersion", 1);
+    root.put("schemaVersion", 2);
     root.put("title", narrative.title());
     root.put("kind", narrative.kind());
     root.put("summary", narrative.summary());
     root.set("provenance", provenance(run, sampleId, narrative));
-    root.set("capabilityStates", capabilityStates(toolCaptures));
+    root.set("capabilityStates", capabilityStates(toolCaptures, modelRows, ledgerRows, assemblies));
     ArrayNode captureNotes = root.putArray("captureNotes");
     narrative.captureNotes().forEach(captureNotes::add);
     root.set("run", runView(run, task, sampleId));
@@ -129,6 +137,12 @@ public final class RecordedSampleCaptureTool {
     root.putArray("handoffs");
     root.putArray("checkpoints");
     root.set("delivery", delivery(run, task, artifacts));
+    // JIT 索引卡只来自真实装配快照；没有快照时整个 jit 段保持 null（未记录）。
+    if (!assemblies.isEmpty()) root.set("jit", jitView(assemblies));
+    // 账单 B 前缀证据：摘要跨运行会变，因此不放进 capabilityStates 的逐字节比对区块。
+    root.set("prefix", prefixView(modelRows));
+    // 子分队账本：空数组是「未派出」，与「未记录」由 capabilityStates 区分。
+    root.set("subagentLedger", subagentLedgerView(ledgerRows));
     ObjectNode artifactMap = root.putObject("artifacts");
     for (var artifact : artifacts) {
       ObjectNode item = artifactMap.putObject(artifact.path());
@@ -185,15 +199,44 @@ public final class RecordedSampleCaptureTool {
     mapping.put("memory", "not observed in this run (empty)");
     mapping.put("handoffs", "not exported in this capture slice (empty)");
     mapping.put("checkpoints", "not exported in this capture slice (empty)");
+    // M4：每条映射都指向真实列/真实载荷，缺数据时保持 null 而不是填估算值。
+    mapping.put("capabilityStates.DECLARATIVE_SECURITY_HOOK", "derived: gatewayChecks[].checks gate=DECLARATIVE_SECURITY_HOOK status");
+    mapping.put("capabilityStates.vendorCacheHitTokens", "model_invocations.vendor_cache_hit_tokens");
+    mapping.put("capabilityStates.vendorCacheMissTokens", "model_invocations.vendor_cache_miss_tokens");
+    mapping.put("capabilityStates.vendorCacheWriteTokens", "model_invocations.vendor_cache_write_tokens");
+    mapping.put("capabilityStates.cacheBillingSource", "model_invocations.cache_billing_source");
+    mapping.put("capabilityStates.prefixAnalysis", "derived: model_invocations.prefix_* presence");
+    mapping.put("prefix.prefixSha256", "model_invocations.prefix_sha256 (prompt prefix analyzer)");
+    mapping.put("prefix.localPrefixHitRatio", "model_invocations.local_prefix_hit_ratio");
+    mapping.put("prefix.prefixBreakBlockIndex", "model_invocations.prefix_break_block_index");
+    mapping.put("capabilityStates.jitSkillIndex", "agent_assemblies.payload.components.skillIndexCards");
+    mapping.put("capabilityStates.subagentLedgerEntries", "subagent_ledger_entries (count by run)");
+    mapping.put("jit.cards", "agent_assemblies.payload.components.skillIndexCards");
+    mapping.put("jit.assemblyDurationMs", "agent_assemblies.payload.components.assemblyDurationMs");
+    mapping.put("jit.estimatedFirstTurnSavedTokens", "agent_assemblies.payload.components.estimatedFirstTurnSavedTokens");
+    mapping.put("subagentLedger", "subagent_ledger_entries (run_id order by created_at)");
     return provenance;
   }
 
-  private ObjectNode capabilityStates(List<ToolCapture> captures) {
+  /**
+   * 能力状态：每一条都由真实记录推导，缺证据时如实置空/未记录。
+   *
+   * <p>H1 三态：真实出现过 PASS/DENY → {@code RECORDED}；只出现过 {@code NOT_ENABLED} → {@code NOT_ENABLED}；
+   * 整条调用链根本没走到该门 → {@code NOT_RECORDED}（短路或历史轨迹）。
+   */
+  private ObjectNode capabilityStates(
+      List<ToolCapture> captures,
+      List<Map<String, Object>> modelRows,
+      List<dev.workbench.store.SubagentLedgerStore.Entry> ledgerRows,
+      List<dev.workbench.framework.agent.assembly.AgentAssemblySnapshot.Recorded> assemblies) {
     ObjectNode states = json.createObjectNode();
-    states.put("DECLARATIVE_SECURITY_HOOK", "NOT_ENABLED");
-    states.putNull("vendorCacheHitTokens");
-    states.putNull("subagentLedgerEntries");
-    states.put("kvCacheBilling", "NOT_ENABLED");
+    states.put("DECLARATIVE_SECURITY_HOOK", hookState(captures));
+    putVendorCacheStates(states, modelRows);
+    // 账单 B 的三元组含跨运行变化的 prompt 前缀摘要，放在根节点 prefix 证据里；
+    // capabilityStates 只保留稳定的「是否记录」状态，避免把易变摘要塞进逐字节比对的区块。
+    states.put("prefixAnalysis", prefixRecorded(modelRows) ? "RECORDED" : "NOT_RECORDED");
+    states.put("jitSkillIndex", jitState(assemblies));
+    states.put("subagentLedgerEntries", ledgerRows.size());
     states.put("runtimeRagAuthorization", "NOT_ENABLED");
     // M2 起这四门进入真实门序：有判定记录即 RECORDED（SKIP / NOT_EXECUTED 也是被记录的判定），
     // 只有历史旧轨迹才会是 NOT_RECORDED，绝不把未记录的旧能力冒充为已交付。
@@ -210,6 +253,158 @@ public final class RecordedSampleCaptureTool {
         "postWriteVerifyGate",
         gateRecorded(captures, "POST_WRITE_VERIFY") ? "RECORDED" : "NOT_RECORDED");
     return states;
+  }
+
+  /** 声明式安全 Hook 的真实状态，只看记录里真实出现的判定。 */
+  static String hookState(List<ToolCapture> captures) {
+    boolean notEnabled = false;
+    for (var capture : captures) {
+      if (capture.checks() == null) continue;
+      for (JsonNode check : capture.checks()) {
+        if (!"DECLARATIVE_SECURITY_HOOK".equals(check.path("gate").asText())) continue;
+        String status = check.path("status").asText();
+        if ("PASS".equals(status) || "DENY".equals(status) || "REQUIRE_APPROVAL".equals(status))
+          return "RECORDED";
+        if ("NOT_ENABLED".equals(status)) notEnabled = true;
+      }
+    }
+    return notEnabled ? "NOT_ENABLED" : "NOT_RECORDED";
+  }
+
+  /** 厂商缓存账单：只有模型行真的带值时才写入，否则保持 null 并如实标注来源。 */
+  private void putVendorCacheStates(ObjectNode states, List<Map<String, Object>> modelRows) {
+    Integer hit = null;
+    Integer miss = null;
+    Integer write = null;
+    String source = null;
+    for (var row : modelRows) {
+      hit = firstNonNull(hit, integerOf(row.get("VENDOR_CACHE_HIT_TOKENS")));
+      miss = firstNonNull(miss, integerOf(row.get("VENDOR_CACHE_MISS_TOKENS")));
+      write = firstNonNull(write, integerOf(row.get("VENDOR_CACHE_WRITE_TOKENS")));
+      if (source == null) source = textOf(row.get("CACHE_BILLING_SOURCE"));
+    }
+    states.put("vendorCacheHitTokens", hit);
+    states.put("vendorCacheMissTokens", miss);
+    states.put("vendorCacheWriteTokens", write);
+    if (hit == null && miss == null && write == null) {
+      states.putNull("vendorCacheHitTokens");
+      states.putNull("vendorCacheMissTokens");
+      states.putNull("vendorCacheWriteTokens");
+      // 没有厂商上报：有调用记录就是 UNREPORTED（模型没报），没有调用记录才是 NOT_RECORDED。
+      states.put("cacheBillingSource", source == null ? (modelRows.isEmpty() ? "NOT_RECORDED" : "UNREPORTED") : source);
+      states.put("kvCacheBilling", modelRows.isEmpty() ? "NOT_RECORDED" : "UNREPORTED");
+      return;
+    }
+    states.put("cacheBillingSource", source == null ? "VENDOR_API_UNSPECIFIED" : source);
+    states.put("kvCacheBilling", "RECORDED");
+  }
+
+  /**
+   * 本地前缀对齐诊断（账单 B）：与厂商账单严格分开，缺失时保持 null。
+   *
+   * <p>前缀摘要按 prompt 块序列计算，跨运行会随动态消息变化，因此只作为证据原样保留，不参与
+   * 「标本可复现」的逐字节比对。
+   */
+  private ObjectNode prefixView(List<Map<String, Object>> modelRows) {
+    String prefixSha = null;
+    Double ratio = null;
+    Integer breakIndex = null;
+    for (var row : modelRows) {
+      if (prefixSha == null) prefixSha = textOf(row.get("PREFIX_SHA256"));
+      if (ratio == null && row.get("LOCAL_PREFIX_HIT_RATIO") instanceof Number number)
+        ratio = number.doubleValue();
+      breakIndex = firstNonNull(breakIndex, integerOf(row.get("PREFIX_BREAK_BLOCK_INDEX")));
+    }
+    ObjectNode prefix = json.createObjectNode();
+    prefix.put("prefixSha256", prefixSha);
+    prefix.put("localPrefixHitRatio", ratio);
+    prefix.put("prefixBreakBlockIndex", breakIndex);
+    prefix.put("note", "账单 B：本地前缀对齐诊断，来自 model_invocations.prefix_*；与厂商账单严格分开。");
+    return prefix;
+  }
+
+  private static boolean prefixRecorded(List<Map<String, Object>> modelRows) {
+    for (var row : modelRows) {
+      if (textOf(row.get("PREFIX_SHA256")) != null
+          || row.get("LOCAL_PREFIX_HIT_RATIO") instanceof Number
+          || row.get("PREFIX_BREAK_BLOCK_INDEX") instanceof Number) return true;
+    }
+    return false;
+  }
+
+  private static Integer integerOf(Object value) {
+    return value instanceof Number number ? number.intValue() : null;
+  }
+
+  private static String textOf(Object value) {
+    String text = value == null ? null : String.valueOf(value);
+    return text == null || text.isBlank() ? null : text;
+  }
+
+  private static <T> T firstNonNull(T current, T candidate) {
+    return current == null ? candidate : current;
+  }
+
+  /**
+   * JIT 索引的真实状态：没有装配快照是未记录；有快照但一张索引卡都没有是 {@code RECORDED_EMPTY}。
+   *
+   * <p>后者必须与 {@code RECORDED} 分开：把「采到了空索引」写成「已记录索引卡」会让前端误以为有 JIT 减负。
+   */
+  static String jitState(
+      List<dev.workbench.framework.agent.assembly.AgentAssemblySnapshot.Recorded> assemblies) {
+    if (assemblies.isEmpty()) return "NOT_RECORDED";
+    for (var recorded : assemblies) {
+      var components = recorded.snapshot() == null ? null : recorded.snapshot().components();
+      if (components != null && !components.skillIndexCards().isEmpty()) return "RECORDED";
+    }
+    return "RECORDED_EMPTY";
+  }
+
+  /** JIT 装配证据：只搬运快照里的索引卡与度量，正文永不进入标本。 */
+  private ObjectNode jitView(List<dev.workbench.framework.agent.assembly.AgentAssemblySnapshot.Recorded> assemblies) {
+    ObjectNode jit = json.createObjectNode();
+    jit.put("source", "agent_assemblies.payload.components");
+    ArrayNode cards = jit.putArray("cards");
+    Integer durationMs = null;
+    Long savedTokens = null;
+    java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+    for (var recorded : assemblies) {
+      var components = recorded.snapshot() == null ? null : recorded.snapshot().components();
+      if (components == null) continue;
+      if (durationMs == null) durationMs = components.assemblyDurationMs();
+      if (savedTokens == null) savedTokens = components.estimatedFirstTurnSavedTokens();
+      for (var card : components.skillIndexCards()) {
+        if (card == null || !seen.add(card.skillId())) continue;
+        ObjectNode item = cards.addObject();
+        item.put("skillId", card.skillId());
+        item.put("name", card.name());
+        item.put("source", card.source());
+        item.put("summary", card.summary());
+      }
+    }
+    jit.put("assemblyDurationMs", durationMs);
+    jit.put("estimatedFirstTurnSavedTokens", savedTokens);
+    return jit;
+  }
+
+  /** 子分队账本行：标识哈希化，Token/费用缺值保持 null。 */
+  private ArrayNode subagentLedgerView(List<dev.workbench.store.SubagentLedgerStore.Entry> rows) {
+    ArrayNode ledger = json.createArrayNode();
+    for (var row : rows) {
+      ObjectNode item = ledger.addObject();
+      item.put("ledgerId", "ledger_" + sha256Text(String.valueOf(row.id())).substring(0, 10));
+      item.put("subagentCallId", "sub_" + sha256Text(String.valueOf(row.subagentCallId())).substring(0, 10));
+      item.put("purpose", row.purpose());
+      item.put("depth", row.depth());
+      item.put("toolCalls", row.toolCalls());
+      item.put("parentSavedTokensEst", row.parentSavedTokensEst());
+      item.put("subagentInputTokens", row.subagentInputTokens());
+      item.put("subagentOutputTokens", row.subagentOutputTokens());
+      item.put("subagentCostMicros", row.subagentCostMicros());
+      item.put("status", row.status());
+      item.put("createdAt", row.createdAt());
+    }
+    return ledger;
   }
 
   /** 该门在当前标本的真实 gatewayChecks 里是否有判定记录（SKIP / NOT_EXECUTED 同样算已记录）。 */

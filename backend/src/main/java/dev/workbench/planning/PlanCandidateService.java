@@ -19,7 +19,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * 运行创建前的候选计划兼容门面。
  *
- * <p>公开方法与嵌套请求/视图类型保持不变；生成状态机、工作区租约和确认物化分别委派给生成、工作区与确认服务。候选只做建议：服务端校验通过才进入 READY，任何状态都不会创建任务、运行、节点、工作区或工具授权。
+ * <p>公开方法与嵌套请求/视图类型保持不变；生成状态机、工作区租约和确认物化分别委派给生成、工作区与确认服务。候选只做建议：服务端校验通过才进入
+ * READY，任何状态都不会创建任务、运行、节点、工作区或工具授权。
  */
 @Service
 public class PlanCandidateService {
@@ -142,7 +143,79 @@ public class PlanCandidateService {
       String settledAt,
       String previousCandidateId,
       String groupId,
-      String runId) {}
+      String runId,
+      /** 三道格式/结构防线的结论；顺序固定，历史候选可能只有 NOT_RECORDED。 */
+      List<PlanDefenseCheck> planDefenseChecks) {
+    public CandidateView {
+      planDefenseChecks = planDefenseChecks == null ? List.of() : List.copyOf(planDefenseChecks);
+    }
+
+    /** 兼容 M4 之前按 18 项构造的调用方：没有防线记录时如实为空，不伪造通过。 */
+    public CandidateView(
+        String id,
+        String status,
+        int schemaVersion,
+        int inputVersion,
+        String inputSha256,
+        String candidateSha256,
+        PlanCandidateInput input,
+        PlanCandidateDraft candidate,
+        java.util.Map<String, Object> agentBindings,
+        List<String> errors,
+        String modelName,
+        Integer inputTokens,
+        Integer outputTokens,
+        String createdAt,
+        String settledAt,
+        String previousCandidateId,
+        String groupId,
+        String runId) {
+      this(
+          id,
+          status,
+          schemaVersion,
+          inputVersion,
+          inputSha256,
+          candidateSha256,
+          input,
+          candidate,
+          agentBindings,
+          errors,
+          modelName,
+          inputTokens,
+          outputTokens,
+          createdAt,
+          settledAt,
+          previousCandidateId,
+          groupId,
+          runId,
+          List.of());
+    }
+
+    /** 只替换防线结论，其余字段保持同一份快照。 */
+    public CandidateView withPlanDefenseChecks(List<PlanDefenseCheck> checks) {
+      return new CandidateView(
+          id,
+          status,
+          schemaVersion,
+          inputVersion,
+          inputSha256,
+          candidateSha256,
+          input,
+          candidate,
+          agentBindings,
+          errors,
+          modelName,
+          inputTokens,
+          outputTokens,
+          createdAt,
+          settledAt,
+          previousCandidateId,
+          groupId,
+          runId,
+          checks);
+    }
+  }
 
   /**
    * 保存一次生成请求并异步调用模型。
@@ -213,7 +286,8 @@ public class PlanCandidateService {
   /**
    * 人工修订结果。
    *
-   * <p>{@code applied=false} 表示结构校验未通过：候选保持原样，{@code errors} 是可直接展示的原因； 只有 {@code applied=true} 时 {@code candidate} 才是改写后的候选。
+   * <p>{@code applied=false} 表示结构校验未通过：候选保持原样，{@code errors} 是可直接展示的原因； 只有 {@code applied=true} 时
+   * {@code candidate} 才是改写后的候选。
    */
   public record Revised(boolean applied, List<String> errors, CandidateView candidate) {
     public Revised {

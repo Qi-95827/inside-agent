@@ -71,5 +71,17 @@ public interface RunControlStore {
       String error,
       long duration);
 
+  /** M4 观测值默认降级为旧结算，保持既有实现零破坏；RunRecordService 覆写后真正落库。 */
+  default void finishModel(
+      String id,
+      InvocationStatus status,
+      Integer input,
+      Integer output,
+      String error,
+      long duration,
+      ModelCallObservation observation) {
+    finishModel(id, status, input, output, error, duration);
+  }
+
   record ReportedTokenUsage(long knownTokens, long unknownCalls) {}
 }

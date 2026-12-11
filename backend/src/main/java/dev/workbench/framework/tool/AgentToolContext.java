@@ -3,6 +3,7 @@ package dev.workbench.framework.tool;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.workbench.domain.Scenario;
 import dev.workbench.framework.agent.execution.AgentRuntime;
+import dev.workbench.framework.skill.SkillManual;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
@@ -18,7 +19,98 @@ public record AgentToolContext(
     List<String> writePaths,
     String locale,
     String runId,
-    boolean runtimeRagEnabled) {
+    boolean runtimeRagEnabled,
+    List<SkillManual> skillManuals,
+    SecurityHookPort securityHooks,
+    WorkspaceSnapshotPort workspaceSnapshots,
+    SubagentGrant subagent) {
+
+  /** 兼容未携带只读子分队授权的旧装配：端口缺失，派发工具在装配阶段即被拒绝。 */
+  public AgentToolContext(
+      ObjectMapper json,
+      String workspaceId,
+      List<String> authorizedPaths,
+      Scenario scenario,
+      AgentRuntime runtime,
+      AtomicReference<RuntimeException> failure,
+      List<String> writePaths,
+      String locale,
+      String runId,
+      boolean runtimeRagEnabled,
+      List<SkillManual> skillManuals,
+      SecurityHookPort securityHooks,
+      WorkspaceSnapshotPort workspaceSnapshots) {
+    this(
+        json,
+        workspaceId,
+        authorizedPaths,
+        scenario,
+        runtime,
+        failure,
+        writePaths,
+        locale,
+        runId,
+        runtimeRagEnabled,
+        skillManuals,
+        securityHooks,
+        workspaceSnapshots,
+        SubagentGrant.disabled());
+  }
+
+  /** 兼容未携带 H1 端口的旧装配；H1 槽位保持未启用。 */
+  public AgentToolContext(
+      ObjectMapper json,
+      String workspaceId,
+      List<String> authorizedPaths,
+      Scenario scenario,
+      AgentRuntime runtime,
+      AtomicReference<RuntimeException> failure,
+      List<String> writePaths,
+      String locale,
+      String runId,
+      boolean runtimeRagEnabled,
+      List<SkillManual> skillManuals) {
+    this(
+        json,
+        workspaceId,
+        authorizedPaths,
+        scenario,
+        runtime,
+        failure,
+        writePaths,
+        locale,
+        runId,
+        runtimeRagEnabled,
+        skillManuals,
+        null,
+        null);
+  }
+  /** 兼容未携带 JIT 技能手册的旧装配：手册集为空，按需翻书工具无法装配。 */
+  public AgentToolContext(
+      ObjectMapper json,
+      String workspaceId,
+      List<String> authorizedPaths,
+      Scenario scenario,
+      AgentRuntime runtime,
+      AtomicReference<RuntimeException> failure,
+      List<String> writePaths,
+      String locale,
+      String runId,
+      boolean runtimeRagEnabled) {
+    this(
+        json,
+        workspaceId,
+        authorizedPaths,
+        scenario,
+        runtime,
+        failure,
+        writePaths,
+        locale,
+        runId,
+        runtimeRagEnabled,
+        List.of());
+  }
+
   /** 兼容未携带运行期 RAG 授权的旧装配：默认关闭。 */
   public AgentToolContext(
       ObjectMapper json,
@@ -40,7 +132,8 @@ public record AgentToolContext(
         writePaths,
         locale,
         runId,
-        false);
+        false,
+        List.of());
   }
 
   /** 旧调用没有运行标识；需要运行归属的工具会拒绝装配。 */
@@ -62,7 +155,9 @@ public record AgentToolContext(
         failure,
         writePaths,
         locale,
-        null);
+        null,
+        false,
+        List.of());
   }
 
   /** 旧调用没有任务语言；工具描述回退中文。 */
@@ -111,6 +206,11 @@ public record AgentToolContext(
     writePaths = writePaths == null ? List.of() : List.copyOf(writePaths);
     if (!authorizedPaths.containsAll(writePaths))
       throw new IllegalArgumentException("工具写入范围必须属于读取范围。");
+    skillManuals =
+        skillManuals == null
+            ? List.of()
+            : List.copyOf(skillManuals.stream().filter(Objects::nonNull).toList());
+    subagent = subagent == null ? SubagentGrant.disabled() : subagent;
     locale =
         locale == null || locale.isBlank()
             ? "zh-CN"
@@ -118,5 +218,11 @@ public record AgentToolContext(
                 ? "en-US"
                 : "zh-CN";
     runId = runId == null || runId.isBlank() ? null : runId.strip();
+  }
+
+  /** 按标识查本次节点授权的手册；未授权的标识一律不可见。 */
+  public java.util.Optional<SkillManual> skillManual(String skillId) {
+    if (skillId == null) return java.util.Optional.empty();
+    return skillManuals.stream().filter(manual -> manual.matches(skillId)).findFirst();
   }
 }

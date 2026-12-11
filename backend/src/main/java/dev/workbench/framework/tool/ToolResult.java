@@ -26,7 +26,8 @@ public record ToolResult<T>(
   public enum ErrorCode {
     INVALID_ARGUMENT,
     STALE_VERSION,
-    APPROVAL_REJECTED
+    APPROVAL_REJECTED,
+    SECURITY_HOOK_DENIED
   }
 
   /** 可在修正输入后重试，不允许绕过全局预算及权限。 */

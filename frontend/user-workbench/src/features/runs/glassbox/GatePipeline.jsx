@@ -29,6 +29,7 @@ function tone(status) {
       };
     case 'SKIP_UPSTREAM':
     case 'NOT_ENABLED':
+    case 'REQUIRE_APPROVAL':
       return {
         bg: 'var(--wb-warning-bg)',
         fg: 'var(--wb-warning-fg)',
@@ -396,6 +397,43 @@ export default function GatePipeline({ checks = [], selected = -1, onSelect, con
                         }}
                       >
                         {JSON.stringify(item.evidence, null, 2)}
+                      </Box>
+                    )}
+                    {item.gate === 'DECLARATIVE_SECURITY_HOOK' && (
+                      <Box
+                        data-testid="gate-hook-evidence"
+                        sx={{
+                          mt: 0.5,
+                          p: 0.75,
+                          borderRadius: 1.5,
+                          bgcolor: 'var(--wb-surface)',
+                          border: '1px solid var(--wb-outline)'
+                        }}
+                      >
+                        <Typography variant="caption" sx={{ display: 'block' }}>
+                          {t('gateway.hook.ruleId')}：
+                          {item.evidence?.ruleId ?? t('gateway.hook.notRecorded')}
+                        </Typography>
+                        <Typography variant="caption" sx={{ display: 'block' }}>
+                          {t('gateway.hook.stage')}：
+                          {item.evidence?.shortCircuitStage ?? t('gateway.hook.notRecorded')}
+                        </Typography>
+                        <Typography variant="caption" sx={{ display: 'block' }}>
+                          {t('gateway.hook.before')}：
+                          {item.evidence?.beforeWorkspaceSha256 ?? t('gateway.hook.notRecorded')}
+                        </Typography>
+                        <Typography variant="caption" sx={{ display: 'block' }}>
+                          {t('gateway.hook.after')}：
+                          {item.evidence?.afterWorkspaceSha256 ?? t('gateway.hook.notRecorded')}
+                        </Typography>
+                        <Typography variant="caption" sx={{ display: 'block' }}>
+                          {t('gateway.hook.workspaceMatch')}：
+                          {item.evidence?.workspaceUnchanged === true
+                            ? t('gateway.hook.matched')
+                            : item.evidence?.workspaceUnchanged === false
+                              ? t('gateway.hook.mismatched')
+                              : t('gateway.hook.notRecorded')}
+                        </Typography>
                       </Box>
                     )}
                   </Box>
