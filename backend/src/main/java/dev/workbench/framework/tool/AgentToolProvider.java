@@ -19,7 +19,18 @@ public interface AgentToolProvider {
       List<String> authorizedPaths,
       Scenario scenario,
       String locale,
-      String runId) {
+      String runId,
+      boolean runtimeRagEnabled) {
+    /** 兼容未携带运行期 RAG 授权的旧装配：默认关闭。 */
+    public Scope(
+        String workspaceId,
+        List<String> authorizedPaths,
+        Scenario scenario,
+        String locale,
+        String runId) {
+      this(workspaceId, authorizedPaths, scenario, locale, runId, false);
+    }
+
     /** 旧调用没有任务语言；工具描述回退中文。 */
     public Scope(String workspaceId, List<String> authorizedPaths, Scenario scenario) {
       this(workspaceId, authorizedPaths, scenario, null, null);

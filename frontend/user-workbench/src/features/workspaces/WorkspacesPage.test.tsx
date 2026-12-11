@@ -214,4 +214,62 @@ describe('WorkspacesPage 保存后状态新鲜度', () => {
       '以下差异来自上次成功读取的缓存结果'
     );
   });
+
+  it('M3：首次读取即失败且无快照时展示错误恢复卡，禁用提交且不渲染绿色干净', async () => {
+    api.status.mockRejectedValue(new Error('首次读取失败'));
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } }
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <I18nProvider initialLocale="zh-CN">
+            <ToastProvider>
+              <WorkspacesPage />
+            </ToastProvider>
+          </I18nProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByTestId('workspace-status-error-card')).toHaveTextContent(
+      '工作区状态读取失败'
+    );
+    expect(screen.getByTestId('workspace-status-error-card')).toHaveTextContent('首次读取失败');
+    expect(screen.queryByTestId('workspace-clean-chip')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('workspace-stale-snapshot-meta')).not.toBeInTheDocument();
+    expect(screen.queryByText('工作区干净')).not.toBeInTheDocument();
+  });
+
+  it('M3：刷新失败但持有旧快照时展示琥珀警示条与缓存时间戳/sha256，且不显示绿色干净', async () => {
+    api.status
+      .mockResolvedValueOnce({ changes: '', diff: '', sha256: 'b'.repeat(64) })
+      .mockRejectedValueOnce(new Error('刷新失败'));
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } }
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <I18nProvider initialLocale="zh-CN">
+            <ToastProvider>
+              <WorkspacesPage />
+            </ToastProvider>
+          </I18nProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('workspace-clean-chip')).toHaveTextContent('工作区干净')
+    );
+    fireEvent.click(screen.getByRole('button', { name: '刷新状态' }));
+    expect(await screen.findByTestId('workspace-stale-banner')).toBeInTheDocument();
+    expect(screen.getByTestId('workspace-stale-snapshot-meta')).toHaveTextContent('sha256');
+    expect(screen.getByTestId('workspace-stale-snapshot-meta')).toHaveTextContent('b'.repeat(64));
+    expect(screen.getByTestId('workspace-clean-chip')).toHaveTextContent('当前状态未知');
+    expect(screen.getByTestId('workspace-clean-chip')).not.toHaveTextContent('工作区干净');
+  });
 });

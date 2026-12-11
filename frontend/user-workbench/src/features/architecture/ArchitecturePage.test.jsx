@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import ArchitectureCanvas from './ArchitectureCanvas';
@@ -6,6 +6,12 @@ import ArchitectureLensButton from './ArchitectureLensButton';
 import ArchitecturePage from './ArchitecturePage';
 import { ALL_ARCHITECTURE_TOPICS } from './architectureCatalog';
 import { I18nProvider } from '../../i18n/I18nProvider';
+import { tasksApi } from '../../api/tasks';
+
+const taskList = vi.hoisted(() => vi.fn());
+vi.mock('../../api/tasks', () => ({
+  tasksApi: { list: taskList, create: vi.fn() }
+}));
 
 vi.mock('../../api/agents', () => ({
   agentsApi: {
@@ -23,6 +29,10 @@ function renderWithProviders(ui, { locale = 'zh-CN' } = {}) {
 }
 
 describe('Architecture visualization', () => {
+  beforeEach(() => {
+    taskList.mockResolvedValue([]);
+  });
+
   it('renders all 20 architecture topics (9 main + 11 deep-dive) without crashing', () => {
     expect(ALL_ARCHITECTURE_TOPICS.length).toBe(20);
     for (const topic of ALL_ARCHITECTURE_TOPICS) {
@@ -74,6 +84,24 @@ describe('Architecture visualization', () => {
     fireEvent.click(trigger);
     expect(screen.getByText('Handoff Envelope & Verification')).toBeInTheDocument();
     expect(screen.getByText('Explore all 20 diagrams in Architecture Atlas')).toBeInTheDocument();
+  });
+
+  it('L1 六环节顺序固定且默认绑定只读标本，不创建任务', async () => {
+    renderWithProviders(<ArchitecturePage />);
+    expect(await screen.findByTestId('agent-kernel-lifecycle')).toBeInTheDocument();
+    const rings = screen.getAllByTestId(/^kernel-ring-\d\d$/);
+    expect(rings.map(ring => ring.getAttribute('data-testid'))).toEqual([
+      'kernel-ring-01',
+      'kernel-ring-02',
+      'kernel-ring-03',
+      'kernel-ring-04',
+      'kernel-ring-05',
+      'kernel-ring-06'
+    ]);
+    expect(screen.getByTestId('kernel-source-banner')).toHaveTextContent('sample_84f_bubble_sort');
+    expect(screen.getByTestId('kernel-ring-01')).toHaveTextContent('01 入场装配');
+    expect(screen.getByTestId('kernel-ring-06')).toHaveTextContent('06 交付与演进');
+    expect(tasksApi.create).not.toHaveBeenCalled();
   });
 
   it('switches ArchitecturePage between static, internals inventory, and jumps back to highlighted node', () => {

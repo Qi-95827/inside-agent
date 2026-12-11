@@ -55,7 +55,7 @@ export function deliveryActiveStep({
  * Git 交付进度：差异核对 → 审查批准 → 本地提交 → 推送/合并。
  * 每一步只由服务端已保存的差异、审批、提交或交付记录推导，不根据按钮点击推断成功。
  */
-export default function DeliveryStepper({ workspaceId }) {
+export default function DeliveryStepper({ workspaceId, statusState = null }) {
   const { t, locale } = useI18n();
   const theme = useTheme();
   const narrow = useMediaQuery(theme.breakpoints.down('lg'));
@@ -169,6 +169,11 @@ export default function DeliveryStepper({ workspaceId }) {
         仅按服务端记录推导；当前在独立隔离分支
         {status.data?.branch ? `（${status.data.branch}）` : ''}提交，推送 / 合并是可选的最后一步。
       </Typography>
+      {statusState && statusState !== 'CLEAN' && statusState !== 'DIRTY' && (
+        <Typography variant="body2" color="error.main" sx={{ mt: 0.75 }}>
+          {t('workspace.commitBlocked')}
+        </Typography>
+      )}
       {approvalInvalid && (
         <Typography variant="body2" color="error.main" sx={{ mt: 0.75 }}>
           当前差异的审批已失效或被拒绝，请重新发起审查；此前本地提交或推送记录不会被视为当前差异的有效证据。

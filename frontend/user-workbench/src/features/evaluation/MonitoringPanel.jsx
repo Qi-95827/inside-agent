@@ -120,6 +120,8 @@ export default function MonitoringPanel() {
   const [trendMode, setTrendMode] = useState('runs');
   const [donutMode, setDonutMode] = useState('taskStatus');
   const [anomaliesOnly, setAnomaliesOnly] = useState(false);
+  // L2 异常分诊优先：默认首屏是队列，KPI/趋势大盘只在显式切换后渲染。
+  const [section, setSection] = useState('triage');
   const [diagnosticsRunId, setDiagnosticsRunId] = useState(null);
   // 任务筛选以 URL 为唯一真相：刷新页面或分享链接都不丢筛选状态。
   const selectedTaskId = searchParams.get('taskId') || '';
@@ -149,11 +151,21 @@ export default function MonitoringPanel() {
   const data = dashboard.data;
   const summary = data?.summary;
   const recentRuns = useMemo(() => data?.rankings?.recentRuns ?? [], [data]);
-  const visibleRuns = useMemo(
-    () => (anomaliesOnly ? recentRuns.filter(run => run.hasAnomaly) : recentRuns),
-    [anomaliesOnly, recentRuns]
-  );
+  // 后端在完整时间窗上先筛异常再限 50 条；旧响应无该字段时才回退最近 50 条。
+  const anomalyRuns = useMemo(() => {
+    const fullWindow = data?.rankings?.anomalyRuns;
+    if (Array.isArray(fullWindow)) return fullWindow;
+    return recentRuns.filter(run => run.hasAnomaly);
+  }, [data, recentRuns]);
+  const visibleRuns = useMemo(() => {
+    const rows = anomaliesOnly ? [...anomalyRuns] : [...recentRuns];
+    // L2 异常优先分诊：异常运行置顶，其余保持服务端最近顺序。
+    return rows.sort(
+      (left, right) => Number(Boolean(right.hasAnomaly)) - Number(Boolean(left.hasAnomaly))
+    );
+  }, [anomaliesOnly, anomalyRuns, recentRuns]);
   const modelOptions = data?.distributions?.modelBreakdown ?? [];
+  const anomalyTotal = Math.max(Number(summary?.anomalyRunCount ?? 0), anomalyRuns.length);
   const taskOptions = useMemo(() => data?.taskOptions ?? [], [data]);
   const selectedTaskOption = useMemo(
     () => taskOptions.find(option => option.taskId === selectedTaskId) ?? null,
@@ -248,6 +260,21 @@ export default function MonitoringPanel() {
                 {t(`monitoring.range.${item}`)}
               </ToggleButton>
             ))}
+          </ToggleButtonGroup>
+
+          <ToggleButtonGroup
+            exclusive
+            size="small"
+            value={section}
+            onChange={(_, value) => value && setSection(value)}
+            aria-label={t('monitoring.sectionAria')}
+          >
+            <ToggleButton value="triage" data-testid="monitoring-section-triage">
+              {t('monitoring.section.triage')}
+            </ToggleButton>
+            <ToggleButton value="trends" data-testid="monitoring-section-trends">
+              {t('monitoring.section.trends')}
+            </ToggleButton>
           </ToggleButtonGroup>
 
           <FormControl size="small" sx={{ minWidth: 128 }}>
@@ -426,187 +453,290 @@ export default function MonitoringPanel() {
 
       {data && summary?.totalRuns > 0 && (
         <>
-          <Box
-            sx={{
-              display: 'grid',
-              gridTemplateColumns: {
-                xs: 'repeat(2, minmax(0,1fr))',
-                md: 'repeat(3, minmax(0,1fr))',
-                xl: 'repeat(5, minmax(0,1fr))'
-              },
-              gap: 1.5
-            }}
-          >
-            <PanelCard title={t('monitoring.kpi.successTitle')}>
-              <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
-                <GaugeArc value={summary.successRate} label={t('monitoring.successRate')} />
-                <Stack spacing={0.3} sx={{ minWidth: 0 }}>
-                  <Typography variant="caption" color="text.secondary">
-                    {t('monitoring.kpi.completed', {
-                      completed: formatNumber(summary.completedRuns, locale),
-                      total: formatNumber(summary.totalRuns, locale)
+          {section === 'triage' && (
+            <Box data-testid="monitoring-triage-queue">
+              <PanelCard
+                title={t('monitoring.triage.title')}
+                subtitle={t('monitoring.triage.subtitle')}
+                action={
+                  <Chip
+                    size="small"
+                    color={anomalyRuns.length > 0 ? 'error' : 'default'}
+                    label={
+                      anomalyTotal > anomalyRuns.length
+                        ? t('monitoring.triage.countLimited', {
+                            shown: anomalyRuns.length,
+                            total: anomalyTotal
+                          })
+                        : t('monitoring.triage.count', { count: anomalyRuns.length })
+                    }
+                  />
+                }
+              >
+                {anomalyRuns.length === 0 ? (
+                  anomalyTotal > 0 ? (
+                    <Alert severity="warning" data-testid="monitoring-triage-unavailable">
+                      {t('monitoring.triage.listUnavailable', { total: anomalyTotal })}
+                    </Alert>
+                  ) : (
+                    <EmptyState
+                      compact
+                      title={t('monitoring.triage.empty')}
+                      description={t('monitoring.triage.emptyHint')}
+                    />
+                  )
+                ) : (
+                  <Stack spacing={0.75}>
+                    {anomalyRuns.map(run => (
+                      <Stack
+                        key={run.runId}
+                        data-testid={`monitoring-triage-${run.runId}`}
+                        direction={{ xs: 'column', sm: 'row' }}
+                        spacing={0.75}
+                        sx={{
+                          alignItems: { xs: 'stretch', sm: 'center' },
+                          p: 1,
+                          borderRadius: 2.5,
+                          bgcolor: 'var(--wb-error-bg)'
+                        }}
+                      >
+                        <WarningAmberRounded
+                          sx={{ fontSize: 17, color: googleTokens.errorFg, flexShrink: 0 }}
+                        />
+                        <Box sx={{ flex: 1, minWidth: 0 }}>
+                          <Typography
+                            variant="body2"
+                            sx={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}
+                            title={run.taskTitle}
+                          >
+                            {oneLine(run.taskTitle || t('common.unnamedTask'), 42)}
+                          </Typography>
+                          <Typography
+                            variant="caption"
+                            color="text.secondary"
+                            sx={{ fontFamily: googleTokens.mono }}
+                          >
+                            #{shortId(run.runId)} · {duration(run.durationMs)} ·{' '}
+                            {formatNumber(run.inputTokens)} / {formatNumber(run.outputTokens)}{' '}
+                            tokens
+                          </Typography>
+                        </Box>
+                        <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap' }}>
+                          <StatusChip value={run.runStatus} />
+                          <Button
+                            size="small"
+                            variant="contained"
+                            data-testid={`triage-diagnose-${run.runId}`}
+                            onClick={() => setDiagnosticsRunId(run.runId)}
+                            sx={{ minHeight: 28, fontSize: 12 }}
+                          >
+                            {t('run.quickTriage')}
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="text"
+                            onClick={() => openRunNode(run.runId)}
+                            sx={{ minHeight: 28, fontSize: 12 }}
+                          >
+                            {t('history.openRun')}
+                          </Button>
+                        </Stack>
+                      </Stack>
+                    ))}
+                  </Stack>
+                )}
+              </PanelCard>
+            </Box>
+          )}
+
+          {section === 'trends' && (
+            <>
+              <Box
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: {
+                    xs: 'repeat(2, minmax(0,1fr))',
+                    md: 'repeat(3, minmax(0,1fr))',
+                    xl: 'repeat(5, minmax(0,1fr))'
+                  },
+                  gap: 1.5
+                }}
+              >
+                <PanelCard title={t('monitoring.kpi.successTitle')}>
+                  <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+                    <GaugeArc value={summary.successRate} label={t('monitoring.successRate')} />
+                    <Stack spacing={0.3} sx={{ minWidth: 0 }}>
+                      <Typography variant="caption" color="text.secondary">
+                        {t('monitoring.kpi.completed', {
+                          completed: formatNumber(summary.completedRuns, locale),
+                          total: formatNumber(summary.totalRuns, locale)
+                        })}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {t('monitoring.kpi.deliveredFailed', {
+                          delivered: formatNumber(summary.deliveredRuns, locale),
+                          failed: formatNumber(summary.failedRuns, locale)
+                        })}
+                      </Typography>
+                    </Stack>
+                  </Stack>
+                </PanelCard>
+
+                <PanelCard title={t('monitoring.kpi.totalTitle')}>
+                  <MetricValue>{formatNumber(summary.totalRuns, locale)}</MetricValue>
+                  <Button
+                    size="small"
+                    variant="text"
+                    onClick={() => setAnomaliesOnly(true)}
+                    startIcon={<WarningAmberRounded sx={{ fontSize: 15 }} />}
+                    sx={{
+                      mt: 0.5,
+                      px: 0.5,
+                      minHeight: 26,
+                      fontSize: 12.5,
+                      color:
+                        summary.anomalyRunCount > 0 ? googleTokens.errorFg : googleTokens.successFg
+                    }}
+                  >
+                    {t('monitoring.kpi.anomaly', {
+                      count: formatNumber(summary.anomalyRunCount, locale)
                     })}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    {t('monitoring.kpi.deliveredFailed', {
-                      delivered: formatNumber(summary.deliveredRuns, locale),
+                  </Button>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                    {t('monitoring.kpi.blockedFailed', {
+                      blocked: formatNumber(summary.blockedRuns, locale),
                       failed: formatNumber(summary.failedRuns, locale)
                     })}
                   </Typography>
-                </Stack>
-              </Stack>
-            </PanelCard>
+                </PanelCard>
 
-            <PanelCard title={t('monitoring.kpi.totalTitle')}>
-              <MetricValue>{formatNumber(summary.totalRuns, locale)}</MetricValue>
-              <Button
-                size="small"
-                variant="text"
-                onClick={() => setAnomaliesOnly(true)}
-                startIcon={<WarningAmberRounded sx={{ fontSize: 15 }} />}
-                sx={{
-                  mt: 0.5,
-                  px: 0.5,
-                  minHeight: 26,
-                  fontSize: 12.5,
-                  color: summary.anomalyRunCount > 0 ? googleTokens.errorFg : googleTokens.successFg
-                }}
-              >
-                {t('monitoring.kpi.anomaly', {
-                  count: formatNumber(summary.anomalyRunCount, locale)
-                })}
-              </Button>
-              <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-                {t('monitoring.kpi.blockedFailed', {
-                  blocked: formatNumber(summary.blockedRuns, locale),
-                  failed: formatNumber(summary.failedRuns, locale)
-                })}
-              </Typography>
-            </PanelCard>
+                <PanelCard title={t('monitoring.kpi.durationTitle')}>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
+                    <SpeedRounded sx={{ fontSize: 18, color: googleTokens.infoFg, mt: 0.6 }} />
+                    <Box>
+                      <MetricValue>{duration(summary.avgRunDurationMs)}</MetricValue>
+                      <Typography variant="caption" color="text.secondary">
+                        P95 {duration(summary.p95RunDurationMs)}
+                      </Typography>
+                    </Box>
+                  </Stack>
+                </PanelCard>
 
-            <PanelCard title={t('monitoring.kpi.durationTitle')}>
-              <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
-                <SpeedRounded sx={{ fontSize: 18, color: googleTokens.infoFg, mt: 0.6 }} />
-                <Box>
-                  <MetricValue>{duration(summary.avgRunDurationMs)}</MetricValue>
-                  <Typography variant="caption" color="text.secondary">
-                    P95 {duration(summary.p95RunDurationMs)}
-                  </Typography>
-                </Box>
-              </Stack>
-            </PanelCard>
-
-            <PanelCard title={t('monitoring.kpi.tokensTitle')}>
-              <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
-                <TokenRounded sx={{ fontSize: 18, color: chartPalette.purple, mt: 0.6 }} />
-                <Box sx={{ minWidth: 0 }}>
-                  <MetricValue>
-                    {formatNumber(summary.totalInputTokens + summary.totalOutputTokens)}
-                  </MetricValue>
-                  <Typography variant="caption" color="text.secondary">
-                    In {formatNumber(summary.totalInputTokens, locale)} · Out{' '}
-                    {formatNumber(summary.totalOutputTokens, locale)}
-                  </Typography>
-                </Box>
-              </Stack>
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                sx={{ display: 'block', mt: 0.5 }}
-              >
-                {t('monitoring.kpi.modelCalls', {
-                  count: formatNumber(summary.totalModelCalls, locale),
-                  cost:
-                    summary.estimatedCost == null
-                      ? t('list.notRecorded')
-                      : Number(summary.estimatedCost).toFixed(4)
-                })}
-              </Typography>
-            </PanelCard>
-
-            <PanelCard title={t('monitoring.kpi.gatewayTitle')}>
-              <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
-                <VerifiedUserOutlined sx={{ fontSize: 18, color: chartPalette.warning, mt: 0.6 }} />
-                <Box>
-                  <MetricValue
-                    color={
-                      summary.toolDenyCount > 0 ? googleTokens.errorFg : googleTokens.successFg
-                    }
+                <PanelCard title={t('monitoring.kpi.tokensTitle')}>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
+                    <TokenRounded sx={{ fontSize: 18, color: chartPalette.purple, mt: 0.6 }} />
+                    <Box sx={{ minWidth: 0 }}>
+                      <MetricValue>
+                        {formatNumber(summary.totalInputTokens + summary.totalOutputTokens)}
+                      </MetricValue>
+                      <Typography variant="caption" color="text.secondary">
+                        In {formatNumber(summary.totalInputTokens, locale)} · Out{' '}
+                        {formatNumber(summary.totalOutputTokens, locale)}
+                      </Typography>
+                    </Box>
+                  </Stack>
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ display: 'block', mt: 0.5 }}
                   >
-                    {formatNumber(summary.toolDenyCount)}
-                  </MetricValue>
-                  <Typography variant="caption" color="text.secondary">
-                    {t('monitoring.kpi.denyRate', {
-                      rate: rateText(summary.toolDenyRate),
-                      calls: formatNumber(summary.totalToolCalls, locale)
+                    {t('monitoring.kpi.modelCalls', {
+                      count: formatNumber(summary.totalModelCalls, locale),
+                      cost:
+                        summary.estimatedCost == null
+                          ? t('list.notRecorded')
+                          : Number(summary.estimatedCost).toFixed(4)
                     })}
                   </Typography>
-                </Box>
-              </Stack>
-            </PanelCard>
-          </Box>
+                </PanelCard>
 
-          <Box
-            sx={{
-              display: 'grid',
-              gridTemplateColumns: { xs: '1fr', lg: 'minmax(0,1.65fr) minmax(300px,.95fr)' },
-              gap: 2
-            }}
-          >
-            <PanelCard
-              title={t('monitoring.trendTitle')}
-              subtitle={t('monitoring.trendSubtitle')}
-              action={
-                <ToggleButtonGroup
-                  exclusive
-                  size="small"
-                  value={trendMode}
-                  onChange={(_, value) => value && setTrendMode(value)}
-                  aria-label={t('monitoring.trendTitle')}
-                >
-                  {TREND_MODES.map(item => (
-                    <ToggleButton key={item} value={item}>
-                      {t(`monitoring.trend.${item}`)}
-                    </ToggleButton>
-                  ))}
-                </ToggleButtonGroup>
-              }
-            >
-              <TrendChart points={data.timeSeries ?? []} metric={trendMode} />
-            </PanelCard>
+                <PanelCard title={t('monitoring.kpi.gatewayTitle')}>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
+                    <VerifiedUserOutlined
+                      sx={{ fontSize: 18, color: chartPalette.warning, mt: 0.6 }}
+                    />
+                    <Box>
+                      <MetricValue
+                        color={
+                          summary.toolDenyCount > 0 ? googleTokens.errorFg : googleTokens.successFg
+                        }
+                      >
+                        {formatNumber(summary.toolDenyCount)}
+                      </MetricValue>
+                      <Typography variant="caption" color="text.secondary">
+                        {t('monitoring.kpi.denyRate', {
+                          rate: rateText(summary.toolDenyRate),
+                          calls: formatNumber(summary.totalToolCalls, locale)
+                        })}
+                      </Typography>
+                    </Box>
+                  </Stack>
+                </PanelCard>
+              </Box>
 
-            <PanelCard
-              title={t('monitoring.donutTitle')}
-              subtitle={t('monitoring.donutSubtitle')}
-              action={
-                <ToggleButtonGroup
-                  exclusive
-                  size="small"
-                  value={donutMode}
-                  onChange={(_, value) => value && setDonutMode(value)}
-                  aria-label={t('monitoring.donutTitle')}
+              <Box
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: { xs: '1fr', lg: 'minmax(0,1.65fr) minmax(300px,.95fr)' },
+                  gap: 2
+                }}
+              >
+                <PanelCard
+                  title={t('monitoring.trendTitle')}
+                  subtitle={t('monitoring.trendSubtitle')}
+                  action={
+                    <ToggleButtonGroup
+                      exclusive
+                      size="small"
+                      value={trendMode}
+                      onChange={(_, value) => value && setTrendMode(value)}
+                      aria-label={t('monitoring.trendTitle')}
+                    >
+                      {TREND_MODES.map(item => (
+                        <ToggleButton key={item} value={item}>
+                          {t(`monitoring.trend.${item}`)}
+                        </ToggleButton>
+                      ))}
+                    </ToggleButtonGroup>
+                  }
                 >
-                  {DONUT_MODES.map(item => (
-                    <ToggleButton key={item} value={item}>
-                      {t(`monitoring.donut.${item}`)}
-                    </ToggleButton>
-                  ))}
-                </ToggleButtonGroup>
-              }
-            >
-              <DonutChart
-                slices={donutSlices}
-                totalLabel={
-                  donutMode === 'taskStatus'
-                    ? t('monitoring.donut.runs')
-                    : donutMode === 'model'
-                      ? t('monitoring.donut.calls')
-                      : t('monitoring.donut.tools')
-                }
-                valueSuffix=""
-              />
-            </PanelCard>
-          </Box>
+                  <TrendChart points={data.timeSeries ?? []} metric={trendMode} />
+                </PanelCard>
+
+                <PanelCard
+                  title={t('monitoring.donutTitle')}
+                  subtitle={t('monitoring.donutSubtitle')}
+                  action={
+                    <ToggleButtonGroup
+                      exclusive
+                      size="small"
+                      value={donutMode}
+                      onChange={(_, value) => value && setDonutMode(value)}
+                      aria-label={t('monitoring.donutTitle')}
+                    >
+                      {DONUT_MODES.map(item => (
+                        <ToggleButton key={item} value={item}>
+                          {t(`monitoring.donut.${item}`)}
+                        </ToggleButton>
+                      ))}
+                    </ToggleButtonGroup>
+                  }
+                >
+                  <DonutChart
+                    slices={donutSlices}
+                    totalLabel={
+                      donutMode === 'taskStatus'
+                        ? t('monitoring.donut.runs')
+                        : donutMode === 'model'
+                          ? t('monitoring.donut.calls')
+                          : t('monitoring.donut.tools')
+                    }
+                    valueSuffix=""
+                  />
+                </PanelCard>
+              </Box>
+            </>
+          )}
 
           <PanelCard
             title={t('monitoring.detailTitle')}
@@ -646,7 +776,12 @@ export default function MonitoringPanel() {
                   </TableHead>
                   <TableBody>
                     {visibleRuns.map(run => (
-                      <TableRow key={run.runId} hover>
+                      <TableRow
+                        key={run.runId}
+                        hover
+                        data-testid={`monitoring-run-${run.runId}`}
+                        data-anomaly={run.hasAnomaly ? 'true' : 'false'}
+                      >
                         <TableCell sx={{ maxWidth: 260 }}>
                           <Typography
                             variant="body2"

@@ -518,7 +518,28 @@ public class WorkspaceService {
       String branchName,
       String createdAt) {}
 
-  public record Status(String changes, String diff, boolean baseChanged, String currentBase) {}
+  public record Status(
+      String changes, String diff, boolean baseChanged, String currentBase, String sha256) {
+    /** 兼容未携带快照摘要的旧调用：由同一份状态正文确定性计算，绝不随机。 */
+    public Status(String changes, String diff, boolean baseChanged, String currentBase) {
+      this(changes, diff, baseChanged, currentBase, digest(changes, diff, currentBase));
+    }
+
+    private static String digest(String changes, String diff, String currentBase) {
+      try {
+        var digest = java.security.MessageDigest.getInstance("SHA-256");
+        digest.update(String.valueOf(changes).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        digest.update((byte) '\n');
+        digest.update(String.valueOf(diff).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        digest.update((byte) '\n');
+        digest.update(
+            String.valueOf(currentBase).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return java.util.HexFormat.of().formatHex(digest.digest());
+      } catch (java.security.NoSuchAlgorithmException e) {
+        throw new IllegalStateException("工作区状态摘要算法不可用。", e);
+      }
+    }
+  }
 
   public record UntrackedFile(
       String path, long size, String sha256, boolean declared, String declarationSource) {}

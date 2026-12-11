@@ -150,6 +150,17 @@ export default function WorkspaceAuthorizationBar({
           }
           label={<Typography variant="body2">{t('composer.authMode.memory')}</Typography>}
         />
+        <FormControlLabel
+          sx={{ m: 0 }}
+          control={
+            <Checkbox
+              size="small"
+              checked={Boolean(draft.runtimeRagEnabled)}
+              onChange={event => update({ runtimeRagEnabled: event.target.checked })}
+            />
+          }
+          label={<Typography variant="body2">{t('composer.authMode.runtimeRag')}</Typography>}
+        />
         <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', ml: 'auto' }}>
           <LockOpenOutlined
             sx={{

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   Alert,
   Box,
@@ -115,9 +116,11 @@ export default function StudioPage() {
   const [validating, setValidating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState(false);
+  const canvasShellRef = useRef<HTMLDivElement | null>(null);
   const [published, setPublished] = useState<{ version: number; graphSha256: string } | null>(null);
   const [launchOpen, setLaunchOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [keyboardLinkFrom, setKeyboardLinkFrom] = useState<string | null>(null);
 
   usePageChrome({
     trail: [{ label: t('nav.workspace') }, { label: t('nav.studio') }],
@@ -218,6 +221,55 @@ export default function StudioPage() {
   const selectNode = (key: string | null) => {
     setSelectedNodeKey(key);
     setSelectedEdgeId(null);
+    // 选中节点后把焦点留在画布容器内，键盘用户可立即按 C 进入连线，而不会落到整页。
+    if (key) canvasShellRef.current?.focus({ preventScroll: true });
+  };
+
+  /** 画布内键盘辅助：C 连线、连线态 Tab 轮换目标、方向键微调；画布外与系统组合键完全放行。 */
+  const handleCanvasKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement | null;
+    const tag = target?.tagName?.toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+      return;
+    }
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    // Ctrl/Cmd+C 等系统组合键绝不进入连线/改图分支；Shift 仅作为方向键步长修饰。
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key.toLowerCase() === 'c') {
+      if (!selectedNodeKey) return;
+      event.preventDefault();
+      if (!keyboardLinkFrom) {
+        setKeyboardLinkFrom(selectedNodeKey);
+        toast.info(t('studio.keyboard.source', { node: selectedNodeKey }));
+        return;
+      }
+      if (keyboardLinkFrom !== selectedNodeKey) handleConnect(keyboardLinkFrom, selectedNodeKey);
+      setKeyboardLinkFrom(null);
+      return;
+    }
+    if (event.key === 'Tab' && keyboardLinkFrom && draft.nodes.length > 0) {
+      event.preventDefault();
+      const index = draft.nodes.findIndex(item => item.key === selectedNodeKey);
+      const delta = event.shiftKey ? -1 : 1;
+      const next =
+        draft.nodes[((index < 0 ? 0 : index) + delta + draft.nodes.length) % draft.nodes.length];
+      selectNode(next.key);
+      return;
+    }
+    if (event.key.startsWith('Arrow') && selectedNodeKey) {
+      event.preventDefault();
+      const node = draft.nodes.find(item => item.key === selectedNodeKey);
+      if (!node) return;
+      const delta = event.shiftKey ? 24 : 8;
+      const dx = event.key === 'ArrowLeft' ? -delta : event.key === 'ArrowRight' ? delta : 0;
+      const dy = event.key === 'ArrowUp' ? -delta : event.key === 'ArrowDown' ? delta : 0;
+      handleChangeNode(selectedNodeKey, {
+        posX: Math.max(0, Number(node.posX ?? 0) + dx),
+        posY: Math.max(0, Number(node.posY ?? 0) + dy)
+      });
+      return;
+    }
+    if (event.key === 'Escape') setKeyboardLinkFrom(null);
   };
   const selectEdge = (id: string | null) => {
     setSelectedEdgeId(id);
@@ -514,7 +566,7 @@ export default function StudioPage() {
               variant="outlined"
               startIcon={<PublishOutlined />}
               onClick={handlePublish}
-              disabled={busy || !blueprintId || dirty}
+              disabled={busy || !blueprintId || dirty || Boolean(validation && !validation.valid)}
             >
               {t('studio.action.publish')}
             </Button>
@@ -598,7 +650,20 @@ export default function StudioPage() {
           onSelectEdge={selectEdge}
         />
 
-        <Box sx={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+        <Box
+          ref={canvasShellRef}
+          tabIndex={0}
+          data-testid="studio-canvas-focus"
+          aria-label={t('studio.keyboard.canvasAria')}
+          onKeyDown={handleCanvasKeyDown}
+          sx={{
+            flex: 1,
+            minWidth: 0,
+            minHeight: 0,
+            position: 'relative',
+            outline: 'none'
+          }}
+        >
           <StudioCanvas
             draft={draft}
             selectedNodeKey={selectedNodeKey}
@@ -616,25 +681,53 @@ export default function StudioPage() {
               })
             }
           />
+          <Box
+            data-testid="studio-keyboard-capsule"
+            sx={{
+              position: 'absolute',
+              left: '50%',
+              bottom: 14,
+              transform: 'translateX(-50%)',
+              px: 1.25,
+              py: 0.7,
+              borderRadius: 999,
+              bgcolor: 'var(--wb-surface)',
+              border: `1px solid ${googleTokens.outline}`,
+              boxShadow: 2,
+              display: 'flex',
+              gap: 0.75,
+              alignItems: 'center',
+              pointerEvents: 'none'
+            }}
+          >
+            <Chip size="small" label={t('studio.keyboard.title')} />
+            <Typography variant="caption" color="text.secondary">
+              {keyboardLinkFrom
+                ? t('studio.keyboard.source', { node: keyboardLinkFrom })
+                : t('studio.keyboard.hint')}
+            </Typography>
+          </Box>
         </Box>
 
-        <StudioInspector
-          draft={draft}
-          node={node}
-          edge={edge}
-          agents={agents}
-          connections={connections}
-          onChangeNode={handleChangeNode}
-          onRemoveNode={handleRemoveNode}
-          onChangeEdge={handleChangeEdge}
-          onRemoveEdge={handleRemoveEdge}
-          onUpsertRevisionEdge={(reviewer, target, maxRevisions) =>
-            setDraft(previous => upsertRevisionEdge(previous, reviewer, target, maxRevisions))
-          }
-          onRemoveRevisionEdge={reviewer =>
-            setDraft(previous => removeRevisionEdge(previous, reviewer))
-          }
-        />
+        {(node || edge) && (
+          <StudioInspector
+            draft={draft}
+            node={node}
+            edge={edge}
+            agents={agents}
+            connections={connections}
+            onChangeNode={handleChangeNode}
+            onRemoveNode={handleRemoveNode}
+            onChangeEdge={handleChangeEdge}
+            onRemoveEdge={handleRemoveEdge}
+            onUpsertRevisionEdge={(reviewer, target, maxRevisions) =>
+              setDraft(previous => upsertRevisionEdge(previous, reviewer, target, maxRevisions))
+            }
+            onRemoveRevisionEdge={reviewer =>
+              setDraft(previous => removeRevisionEdge(previous, reviewer))
+            }
+          />
+        )}
       </Box>
 
       <Divider />

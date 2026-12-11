@@ -233,4 +233,88 @@ describe('MonitoringPanel per-task focus', () => {
       expect(within(options[0]).getByText(/教学剧本：工具限额演示/)).toBeInTheDocument();
     });
   });
+
+  it('L2 默认首屏先展示异常队列与一键诊断，趋势图仅在次级入口出现', async () => {
+    renderPanel('/monitoring');
+    const queue = await screen.findByTestId('monitoring-triage-queue');
+    expect(queue).toHaveTextContent('异常分诊队列');
+    expect(screen.getByTestId('monitoring-triage-run-b1')).toHaveTextContent(
+      '教学剧本：工具限额演示'
+    );
+    expect(screen.getByTestId('triage-diagnose-run-b1')).toBeInTheDocument();
+    expect(screen.queryByTestId('trend-chart')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('donut-chart')).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId('monitoring-section-trends'));
+    expect(await screen.findByTestId('trend-chart')).toBeInTheDocument();
+    expect(screen.getByTestId('donut-chart')).toBeInTheDocument();
+    expect(screen.queryByTestId('monitoring-triage-queue')).not.toBeInTheDocument();
+  });
+
+  it('最近 50 条全正常时，首屏仍从全时间窗 anomalyRuns 展示更早的第 51 条异常', async () => {
+    const data = dashboardFor();
+    const normal = data.rankings.recentRuns.find(run => !run.hasAnomaly);
+    const earlierAnomaly = {
+      ...data.rankings.recentRuns.find(run => run.hasAnomaly),
+      runId: 'run-anomaly-51',
+      taskTitle: '第 51 条异常运行',
+      taskStatus: 'FAILED',
+      runStatus: 'FAILED',
+      hasAnomaly: true
+    };
+    data.rankings.recentRuns = Array.from({ length: 50 }, (_, index) => ({
+      ...normal,
+      runId: `run-normal-${index}`,
+      taskTitle: `正常运行 ${index}`,
+      hasAnomaly: false
+    }));
+    data.rankings.anomalyRuns = [earlierAnomaly];
+    data.summary.anomalyRunCount = 1;
+    useMonitoringDashboard.mockReturnValue({
+      data,
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn()
+    });
+
+    renderPanel('/monitoring');
+
+    const queue = await screen.findByTestId('monitoring-triage-queue');
+    expect(queue).toHaveTextContent('第 51 条异常运行');
+    expect(screen.getByTestId('monitoring-triage-run-anomaly-51')).toBeInTheDocument();
+    expect(screen.getByTestId('triage-diagnose-run-anomaly-51')).toBeInTheDocument();
+    expect(screen.queryByText('当前时间范围内没有异常运行。')).not.toBeInTheDocument();
+
+    // 明细表切「仅看异常」同样消费全时间窗 anomalyRuns，而不是最近 50 条。
+    await userEvent.click(screen.getByRole('button', { name: '仅看异常' }));
+    expect(await screen.findByTestId('monitoring-run-run-anomaly-51')).toBeInTheDocument();
+  });
+
+  it('全时间窗异常超过 50 条时，队列计数明确区分已展示与总数', async () => {
+    const data = dashboardFor();
+    const normal = data.rankings.recentRuns.find(run => !run.hasAnomaly);
+    const earlierAnomaly = {
+      ...data.rankings.recentRuns.find(run => run.hasAnomaly),
+      runId: 'run-anomaly-51',
+      taskTitle: '最新一条已展示异常',
+      hasAnomaly: true
+    };
+    data.rankings.recentRuns = [{ ...normal, hasAnomaly: false }];
+    data.rankings.anomalyRuns = [earlierAnomaly];
+    data.summary.anomalyRunCount = 51;
+    useMonitoringDashboard.mockReturnValue({
+      data,
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn()
+    });
+
+    renderPanel('/monitoring');
+
+    expect(await screen.findByText('展示最新 1 / 共 51 条异常')).toBeInTheDocument();
+  });
 });

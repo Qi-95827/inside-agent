@@ -94,7 +94,8 @@ public final class AgentToolRegistry {
                 writes ? context.writePaths() : context.authorizedPaths(),
                 context.scenario(),
                 context.locale(),
-                context.runId()));
+                context.runId(),
+                context.runtimeRagEnabled()));
     if (spec == null) throw new IllegalStateException("工具提供者未声明工具：" + kind);
     if (toolkit.getTool(spec.name()) != null)
       throw new IllegalStateException("工具名称重复：" + spec.name());
@@ -123,7 +124,8 @@ public final class AgentToolRegistry {
             context.failure(),
             kind == ToolKind.WORKSPACE_WRITE ? allowed : java.util.List.of(),
             context.locale(),
-            context.runId());
+            context.runId(),
+            context.runtimeRagEnabled());
     var original =
         provider.create(
             new AgentToolProvider.Scope(
@@ -131,7 +133,8 @@ public final class AgentToolRegistry {
                 allowed,
                 context.scenario(),
                 context.locale(),
-                context.runId()));
+                context.runId(),
+                context.runtimeRagEnabled()));
     if (original == null) throw new IllegalStateException("私有工具执行器未声明工具。");
     var spec = privateSpec(original, grant, context.locale());
     if (toolkit.getTool(spec.name()) != null)

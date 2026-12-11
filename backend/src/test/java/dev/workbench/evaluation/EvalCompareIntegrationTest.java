@@ -40,6 +40,21 @@ class EvalCompareIntegrationTest {
 
     Map<String, Object> result = compare.compare(baseline, candidate);
     assertEquals(Boolean.TRUE, result.get("comparable"));
+    // 压缩 + 反思 + MCP 同时变化：绝不允许把差异归因给任一单变量。
+    assertEquals("CONFOUNDED_MULTI_FACTOR", result.get("attributionVerdict"), result.toString());
+    @SuppressWarnings("unchecked")
+    var changedDimensions = (List<String>) result.get("changedDimensions");
+    assertTrue(changedDimensions.contains("contextAndMemory"), changedDimensions.toString());
+    assertTrue(changedDimensions.contains("toolAndHookPolicy"), changedDimensions.toString());
+    assertTrue(changedDimensions.size() >= 2, changedDimensions.toString());
+    @SuppressWarnings("unchecked")
+    var deltas = (List<Map<String, Object>>) result.get("metricDeltas");
+    assertTrue(
+        deltas.stream()
+            .anyMatch(
+                row ->
+                    "passRate".equals(row.get("metric")) && "pp".equals(row.get("unit"))),
+        "通过率差值必须明确标注百分点单位：" + deltas);
     @SuppressWarnings("unchecked")
     var configDiff = (List<Map<String, Object>>) result.get("configDiff");
     assertTrue(configDiff.stream().anyMatch(row -> "enableCompaction".equals(row.get("field"))));
@@ -84,6 +99,9 @@ class EvalCompareIntegrationTest {
     wait(candidate);
 
     Map<String, Object> result = compare.compare(baseline, candidate);
+    assertEquals("SINGLE_FACTOR_ATTRIBUTABLE", result.get("attributionVerdict"), result.toString());
+    assertEquals(List.of("contextAndMemory"), result.get("changedDimensions"));
+    assertTrue(((List<?>) result.get("missingSnapshotDimensions")).isEmpty());
 
     assertEquals(Boolean.TRUE, result.get("fullyAttributable"), "仅差压缩开关时必须完全可归因：" + result);
     @SuppressWarnings("unchecked")
@@ -120,6 +138,101 @@ class EvalCompareIntegrationTest {
         ((dev.workbench.evaluation.EvalCompactionEvidence) caseRow.get("baselineCompaction"))
             .triggered(),
         caseRow.toString());
+  }
+
+  @Test
+  void missingSnapshotDimensionsAreUnknownRatherThanGuessed() {
+    Map<String, Object> baseline =
+        Map.of(
+            "modelMode", "mock",
+            "modelConnectionId", "",
+            "judgeModelConnectionId", "",
+            "packIds", List.of("mini"),
+            "enableMcp", false,
+            "enableReflection", false,
+            "enableCompaction", true,
+            "enableLongTermMemory", true);
+    var missingJudge = new java.util.LinkedHashMap<String, Object>(baseline);
+    missingJudge.remove("judgeModelConnectionId");
+    var candidate = new java.util.LinkedHashMap<String, Object>(baseline);
+    candidate.put("enableCompaction", false);
+
+    var attribution = EvalCompareService.configAttribution(missingJudge, candidate);
+    assertEquals("UNKNOWN_UNRECORDED", attribution.verdict());
+    assertTrue(attribution.missingDimensions().contains("model"));
+  }
+
+  @Test
+  void wholeDimensionMissingOnBothSidesStillBlocksSingleFactor() {
+    var baseline = fullSnapshot();
+    var candidate = fullSnapshot();
+    baseline.remove("enableMcp");
+    baseline.remove("enableReflection");
+    candidate.remove("enableMcp");
+    candidate.remove("enableReflection");
+    candidate.put("modelMode", "user");
+
+    var hub =
+        EvalCompareService.configAttribution(baseline, candidate, "HUB", "HUB");
+    assertEquals("UNKNOWN_UNRECORDED", hub.verdict());
+    assertTrue(hub.missingDimensions().contains("toolAndHookPolicy"));
+    assertFalse(hub.changedDimensions().contains("toolAndHookPolicy"));
+  }
+
+  @Test
+  void miniPromptDimensionIsTheOnlyWhitelistedNotApplicableDimension() {
+    var baseline = fullSnapshot();
+    var candidate = fullSnapshot();
+    baseline.remove("packIds");
+    candidate.remove("packIds");
+    candidate.put("modelMode", "user");
+
+    var mini = EvalCompareService.configAttribution(baseline, candidate, "MINI", "MINI");
+    assertEquals("SINGLE_FACTOR_ATTRIBUTABLE", mini.verdict(), mini.toString());
+    assertEquals(List.of("model"), mini.changedDimensions());
+    assertTrue(mini.missingDimensions().isEmpty());
+    assertEquals(List.of("promptAndSkills"), mini.notApplicableDimensions());
+
+    var miniMissingModel = new java.util.LinkedHashMap<String, Object>(candidate);
+    miniMissingModel.remove("modelMode");
+    var unknown =
+        EvalCompareService.configAttribution(baseline, miniMissingModel, "MINI", "MINI");
+    assertEquals("UNKNOWN_UNRECORDED", unknown.verdict());
+    assertTrue(unknown.missingDimensions().contains("model"));
+
+    // 两参旧入口不携带实验类型：MINI 白名单不得被隐式触发。
+    var legacy = EvalCompareService.configAttribution(baseline, candidate);
+    assertEquals("UNKNOWN_UNRECORDED", legacy.verdict());
+    assertTrue(legacy.missingDimensions().contains("promptAndSkills"));
+  }
+
+  @Test
+  void completeSnapshotOnlyAllowsSingleFactorWhenExactlyOneDimensionChanges() {
+    var baseline = fullSnapshot();
+    var single = fullSnapshot();
+    single.put("enableCompaction", false);
+    assertEquals(
+        "SINGLE_FACTOR_ATTRIBUTABLE",
+        EvalCompareService.configAttribution(baseline, single, "HUB", "HUB").verdict());
+
+    var confounded = new java.util.LinkedHashMap<String, Object>(single);
+    confounded.put("enableMcp", true);
+    assertEquals(
+        "CONFOUNDED_MULTI_FACTOR",
+        EvalCompareService.configAttribution(baseline, confounded, "HUB", "HUB").verdict());
+  }
+
+  private Map<String, Object> fullSnapshot() {
+    var snapshot = new java.util.LinkedHashMap<String, Object>();
+    snapshot.put("modelMode", "mock");
+    snapshot.put("modelConnectionId", "");
+    snapshot.put("judgeModelConnectionId", "");
+    snapshot.put("packIds", List.of("mini"));
+    snapshot.put("enableMcp", false);
+    snapshot.put("enableReflection", false);
+    snapshot.put("enableCompaction", true);
+    snapshot.put("enableLongTermMemory", true);
+    return snapshot;
   }
 
   private void wait(String id) {

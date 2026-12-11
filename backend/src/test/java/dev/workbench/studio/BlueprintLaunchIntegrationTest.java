@@ -199,8 +199,57 @@ class BlueprintLaunchIntegrationTest {
   }
 
   @Test
-  void sameRequestKeyWithDifferentGoalIsConflict() {
+  void runtimeRagFlagPersistsAndLegacyDigestStaysByteCompatible() {
     String blueprintId = publishedBlueprint();
+    // 旧 7 参请求与显式 false 的新 8 参请求必须命中同一幂等摘要，不能因新增键改变历史回放。
+    var legacy =
+        launches.launch(
+            blueprintId,
+            1,
+            new LaunchRequest(
+                null, "M3 摘要兼容", "mock", null, "m3-digest-compat", List.of(), List.of()));
+    var explicitFalse =
+        launches.launch(
+            blueprintId,
+            1,
+            new LaunchRequest(
+                null,
+                "M3 摘要兼容",
+                "mock",
+                null,
+                "m3-digest-compat",
+                List.of(),
+                List.of(),
+                null,
+                false));
+    assertTrue(explicitFalse.replayed(), "runtimeRagEnabled=false 不得改变旧幂等摘要");
+    assertEquals(legacy.runId(), explicitFalse.runId());
+
+    var authorized =
+        launches.launch(
+            blueprintId,
+            1,
+            new LaunchRequest(
+                null,
+                "M3 运行期 RAG",
+                "mock",
+                null,
+                "m3-runtime-rag-true",
+                List.of(),
+                List.of(),
+                null,
+                true));
+    assertEquals(
+        Boolean.TRUE,
+        jdbc.queryForObject(
+            "SELECT runtime_rag_enabled FROM tasks WHERE id = ?",
+            Boolean.class,
+            authorized.taskId()),
+        "Studio 显式授权必须持久化到任务行");
+  }
+
+  @Test
+  void sameRequestKeyWithDifferentGoalIsConflict() {    String blueprintId = publishedBlueprint();
     launches.launch(blueprintId, 1, request("launch-key-2", "目标 A"));
     var conflict =
         assertThrows(

@@ -108,7 +108,12 @@ class MonitoringDashboardServiceTest {
     assertEquals(50.0, result.summary().toolDenyRate());
 
     assertFalse(result.timeSeries().isEmpty());
-    assertTrue(result.timeSeries().stream().mapToLong(point -> point.totalTokens()).sum() >= 175);
+    assertTrue(
+        result.timeSeries().stream()
+                .map(point -> point.totalTokens() == null ? 0L : point.totalTokens())
+                .mapToLong(Long::longValue)
+                .sum()
+            >= 175);
     assertEquals(2, result.distributions().modelBreakdown().size());
     assertTrue(
         result.distributions().modelBreakdown().stream()
@@ -137,6 +142,79 @@ class MonitoringDashboardServiceTest {
 
     var lastDay = dashboard.dashboard("24h", null, null);
     assertEquals(2, lastDay.summary().totalRuns());
+  }
+
+  @Test
+  void anomalyRunsScansWholeWindowBeforeLimitingRecentRuns() {
+    Instant now = Instant.now();
+    task("task-anomaly-window", "第 51 条异常仍必须进入分诊", now.toString());
+    // 最近 50 条全部正常。
+    for (int index = 0; index < 50; index++) {
+      String at = now.minusSeconds(index).toString();
+      run("run-normal-" + index, "task-anomaly-window", "COMPLETED", 1000, null, at);
+    }
+    // 同一 7 天时间窗内更早的第 51 条为异常；recentRuns 会被截断，anomalyRuns 不得漏掉。
+    String anomalyAt = now.minusSeconds(120).toString();
+    run("run-anomaly-51", "task-anomaly-window", "FAILED", 1000, "MODEL_FAILED", anomalyAt);
+
+    var result = dashboard.dashboard("7d", null, null);
+    var rankings = result.rankings();
+
+    assertEquals(1, result.summary().anomalyRunCount());
+    assertEquals(50, rankings.recentRuns().size());
+    assertTrue(
+        rankings.recentRuns().stream().noneMatch(run -> "run-anomaly-51".equals(run.runId())),
+        "最近 50 条正常运行不应包含更早的第 51 条异常");
+    assertEquals(1, rankings.anomalyRuns().size());
+    assertEquals("run-anomaly-51", rankings.anomalyRuns().getFirst().runId());
+    assertTrue(rankings.anomalyRuns().getFirst().hasAnomaly());
+  }
+
+  @Test
+  void timeSeriesDistinguishesObservedZeroFromMissingObservation() {
+    Instant now = Instant.now();
+    String taskId = java.util.UUID.randomUUID().toString();
+    task(taskId, "Token 观测三态", now.toString());
+    // 当前小时：有观测且 Token > 0。
+    String positiveAt = now.truncatedTo(java.time.temporal.ChronoUnit.HOURS).plusSeconds(60).toString();
+    run("run-positive", taskId, "COMPLETED", 1000L, null, positiveAt);
+    model(
+        "model-positive",
+        "run-positive",
+        "agent-a",
+        "mock",
+        "COMPLETED",
+        10,
+        5,
+        100L,
+        null,
+        positiveAt);
+    // 上一小时：有观测且实测合计为 0。
+    String zeroAt =
+        now.truncatedTo(java.time.temporal.ChronoUnit.HOURS)
+            .minus(1, java.time.temporal.ChronoUnit.HOURS)
+            .plusSeconds(60)
+            .toString();
+    run("run-zero", taskId, "COMPLETED", 1000L, null, zeroAt);
+    model("model-zero", "run-zero", "agent-a", "mock", "COMPLETED", 0, 0, 100L, null, zeroAt);
+    // 上上小时：运行存在但没有任何模型调用/Token 观测。
+    String missingAt =
+        now.truncatedTo(java.time.temporal.ChronoUnit.HOURS)
+            .minus(2, java.time.temporal.ChronoUnit.HOURS)
+            .plusSeconds(60)
+            .toString();
+    run("run-missing", taskId, "COMPLETED", 1000L, null, missingAt);
+
+    var points = dashboard.dashboard("24h", null, null).timeSeries();
+    assertTrue(
+        points.stream().anyMatch(point -> point.totalTokens() == null),
+        "空桶/无观测桶必须输出 null，不能补 0：" + points);
+    assertTrue(
+        points.stream().anyMatch(point -> Long.valueOf(0L).equals(point.totalTokens())),
+        "有观测且实测为 0 的桶必须输出 0L：" + points);
+    assertTrue(
+        points.stream().anyMatch(point -> point.totalTokens() != null && point.totalTokens() > 0),
+        "有观测且大于 0 的桶必须保留真实合计：" + points);
   }
 
   @Test
@@ -437,8 +515,8 @@ class MonitoringDashboardServiceTest {
       String agentId,
       String modelName,
       String status,
-      int input,
-      int output,
+      Integer input,
+      Integer output,
       long duration,
       String error,
       String now) {

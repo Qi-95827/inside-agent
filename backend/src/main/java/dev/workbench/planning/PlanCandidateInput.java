@@ -35,7 +35,50 @@ public record PlanCandidateInput(
     String locale,
     List<String> directoryScopes,
     List<String> excludedPaths,
-    String planningModelMode) {
+    String planningModelMode,
+    boolean runtimeRagEnabled) {
+  /** 兼容未记录运行期 RAG 授权的旧候选：默认关闭。 */
+  public PlanCandidateInput(
+      String goal,
+      TaskEntryKind entryKind,
+      String workspaceId,
+      boolean writeEnabled,
+      List<String> fileScopes,
+      List<String> constraints,
+      List<String> acceptanceCriteria,
+      String deliverable,
+      String agentMode,
+      String manualAgentId,
+      Integer manualAgentVersion,
+      List<String> candidateAgentIds,
+      boolean readOnly,
+      String modelConnectionId,
+      String locale,
+      List<String> directoryScopes,
+      List<String> excludedPaths,
+      String planningModelMode) {
+    this(
+        goal,
+        entryKind,
+        workspaceId,
+        writeEnabled,
+        fileScopes,
+        constraints,
+        acceptanceCriteria,
+        deliverable,
+        agentMode,
+        manualAgentId,
+        manualAgentVersion,
+        candidateAgentIds,
+        readOnly,
+        modelConnectionId,
+        locale,
+        directoryScopes,
+        excludedPaths,
+        planningModelMode,
+        false);
+  }
+
   /** 兼容未选择自带 Key 连接、也未记录语言的旧候选与客户端。 */
   public PlanCandidateInput(
       String goal,
@@ -226,7 +269,8 @@ public record PlanCandidateInput(
         normalized,
         directoryScopes,
         excludedPaths,
-        planningModelMode);
+        planningModelMode,
+        runtimeRagEnabled);
   }
 
   /** 冻结本次规划实际使用的模式与连接；两者一起落库，供候选读取与再次校验。 */
@@ -251,7 +295,8 @@ public record PlanCandidateInput(
         locale,
         directoryScopes,
         excludedPaths,
-        mode);
+        mode,
+        runtimeRagEnabled);
   }
 
   /** 已确认的授权快照；模型节点只能引用其中的文件。 */
@@ -280,7 +325,8 @@ public record PlanCandidateInput(
         locale,
         directoryScopes,
         excludedPaths,
-        planningModelMode);
+        planningModelMode,
+        runtimeRagEnabled);
   }
 
   /** 目录展开后的服务端快照：保留目录与排除规则，同时冻结有效文件集合。 */
@@ -304,7 +350,8 @@ public record PlanCandidateInput(
         locale,
         directories,
         exclusions,
-        planningModelMode);
+        planningModelMode,
+        runtimeRagEnabled);
   }
 
   /** 输入摘要进入候选摘要；同一内容的重复请求得到同一指纹。 */

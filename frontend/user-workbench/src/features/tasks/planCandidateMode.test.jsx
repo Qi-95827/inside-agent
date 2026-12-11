@@ -14,6 +14,13 @@ const workspace = {
   baseBranch: 'main'
 };
 
+const workspaceB = {
+  id: 'ws-2',
+  branchName: 'agent/work-2',
+  repositoryPath: 'D:/repos/demo-b',
+  baseBranch: 'main'
+};
+
 const connections = {
   connections: [
     { id: 'conn-1', displayName: '我的模型', modelName: 'deepseek-chat', enabled: true }
@@ -97,6 +104,7 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
   let draftPayloads;
   let planPayloads;
   let runPayloads;
+  let taskPayloads;
   let polledIds;
   let candidatesById;
   let createGates;
@@ -107,6 +115,7 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
     draftPayloads = [];
     planPayloads = [];
     runPayloads = [];
+    taskPayloads = [];
     polledIds = [];
     candidatesById = new Map();
     createGates = [];
@@ -116,8 +125,22 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
       'fetch',
       vi.fn(async (url, options) => {
         if (url === '/api/auth/csrf') return json(200, { token: 'csrf-token' });
-        if (url === '/api/workspaces') return json(200, [workspace]);
+        if (url === '/api/workspaces' && options?.method === 'POST') {
+          const body = JSON.parse(options.body);
+          return json(200, {
+            id: 'ws-new',
+            branchName: 'agent/new',
+            repositoryPath: body.repositoryPath,
+            baseBranch: body.baseBranch
+          });
+        }
+        if (url === '/api/workspaces') return json(200, [workspace, workspaceB]);
         if (url === '/api/entry-policies') return json(200, []);
+        if (url === '/api/tasks' && options?.method === 'POST') {
+          const body = JSON.parse(options.body);
+          taskPayloads.push(body);
+          return json(200, { runId: 'run-direct' });
+        }
         if (url === '/api/entry-routes/preview')
           return json(200, {
             ruleCode: 'DEFAULT',
@@ -635,5 +658,130 @@ describe('候选规划显式模式与会话隔离（B1 + M1）', () => {
     });
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
     expect(onCreated).toHaveBeenCalledWith('run-from-B');
+  });
+
+  it('M3 项1 同一授权值贯穿直建与候选确认：工作区 A 勾选后两路载荷均为 true 且候选 READY 如实展示', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderWithProviders(<TaskComposer onCreated={() => {}} />);
+
+    await user.click(await screen.findByRole('button', { name: /选择工作区/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /agent\/work-1/ }));
+    const rag = screen.getByRole('checkbox', { name: /授权运行期知识库向量检索/ });
+    await user.click(rag);
+    expect(rag).toBeChecked();
+    await user.click(screen.getByRole('button', { name: /未选择模型连接/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /我的模型/ }));
+    expect(screen.getByRole('button', { name: /我的模型/ })).toBeInTheDocument();
+    await user.type(
+      screen.getByPlaceholderText(/描述你想构建的功能/),
+      '制作可单步演示的冒泡排序网页'
+    );
+    await user.click(screen.getByRole('button', { name: /高级运行配置/ }));
+    await user.type(
+      screen.getByLabelText('验收条件（每行一条，可选）'),
+      '输入 5,1,4,2,8 后显示升序结果'
+    );
+    await user.click(await screen.findByRole('button', { name: '生成执行计划草稿' }));
+    await waitFor(() => expect(planPayloads).toHaveLength(1));
+    expect(planPayloads[0].input).toMatchObject({
+      workspaceId: 'ws-1',
+      runtimeRagEnabled: true
+    });
+    expect(await screen.findByTestId('plan-runtime-rag')).toHaveTextContent(
+      '本次运行已授权运行期知识库向量检索'
+    );
+  });
+
+  it('M3 项1 工作区 A 勾选后直建载荷同样为 true，与候选确认共用同一归一化授权值', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderWithProviders(<TaskComposer onCreated={() => {}} />);
+
+    await user.click(await screen.findByRole('button', { name: /选择工作区/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /agent\/work-1/ }));
+    await user.click(screen.getByRole('checkbox', { name: /授权运行期知识库向量检索/ }));
+    await user.click(screen.getByRole('button', { name: /未选择模型连接/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /我的模型/ }));
+    await user.type(
+      screen.getByPlaceholderText(/描述你想构建的功能/),
+      '制作可单步演示的冒泡排序网页'
+    );
+    await user.click(screen.getByRole('button', { name: /高级运行配置/ }));
+    await user.click(screen.getByRole('checkbox', { name: '先审阅计划再运行' }));
+    await user.click(screen.getByRole('button', { name: '开始运行' }));
+    await waitFor(() => expect(taskPayloads).toHaveLength(1));
+    expect(taskPayloads[0]).toMatchObject({ workspaceId: 'ws-1', runtimeRagEnabled: true });
+  });
+
+  it('M3 项1 切换工作区后授权清零：未重新勾选时直建载荷为 false', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderWithProviders(<TaskComposer onCreated={() => {}} />);
+
+    await user.click(await screen.findByRole('button', { name: /选择工作区/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /agent\/work-1/ }));
+    const rag = screen.getByRole('checkbox', { name: /授权运行期知识库向量检索/ });
+    await user.click(rag);
+    expect(rag).toBeChecked();
+
+    await user.click(screen.getByRole('button', { name: /agent\/work-1/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /agent\/work-2/ }));
+    expect(screen.getByRole('checkbox', { name: /授权运行期知识库向量检索/ })).not.toBeChecked();
+
+    await user.click(screen.getByRole('button', { name: /未选择模型连接/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /我的模型/ }));
+    await user.type(
+      screen.getByPlaceholderText(/描述你想构建的功能/),
+      '制作可单步演示的冒泡排序网页'
+    );
+    await user.click(screen.getByRole('button', { name: /高级运行配置/ }));
+    await user.click(screen.getByRole('checkbox', { name: '先审阅计划再运行' }));
+    await user.click(screen.getByRole('button', { name: '开始运行' }));
+    await waitFor(() => expect(taskPayloads).toHaveLength(1));
+    expect(taskPayloads[0]).toMatchObject({ workspaceId: 'ws-2', runtimeRagEnabled: false });
+  });
+
+  it('M3 项1 移除工作区与新建工作区均清零授权，候选载荷不得沿用 A 的外呼许可', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderWithProviders(<TaskComposer onCreated={() => {}} />);
+
+    await user.click(await screen.findByRole('button', { name: /选择工作区/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /agent\/work-1/ }));
+    const ragLabel = /授权运行期知识库向量检索/;
+    await user.click(screen.getByRole('checkbox', { name: ragLabel }));
+    await user.click(screen.getByRole('button', { name: /agent\/work-1/ }));
+    await user.click(await screen.findByRole('menuitem', { name: '不使用工作区' }));
+    expect(screen.queryByRole('checkbox', { name: ragLabel })).not.toBeInTheDocument();
+
+    await user.click(await screen.findByRole('button', { name: /选择工作区/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /agent\/work-1/ }));
+    await user.click(screen.getByRole('checkbox', { name: ragLabel }));
+    expect(screen.getByRole('checkbox', { name: ragLabel })).toBeChecked();
+
+    await user.click(screen.getByRole('button', { name: /agent\/work-1/ }));
+    await user.click(await screen.findByRole('menuitem', { name: '新建工作区' }));
+    await user.type(screen.getByLabelText('本地仓库目录'), 'D:/repos/new-workspace');
+    await user.click(screen.getByRole('button', { name: '创建独立分支和工作区' }));
+    await waitFor(() => expect(screen.queryByLabelText('本地仓库目录')).not.toBeInTheDocument());
+    expect(screen.getByRole('checkbox', { name: ragLabel })).not.toBeChecked();
+
+    await user.click(screen.getByRole('button', { name: /未选择模型连接/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /我的模型/ }));
+    await user.type(
+      screen.getByPlaceholderText(/描述你想构建的功能/),
+      '制作可单步演示的冒泡排序网页'
+    );
+    await user.click(screen.getByRole('button', { name: /高级运行配置/ }));
+    await user.type(
+      screen.getByLabelText('验收条件（每行一条，可选）'),
+      '输入 5,1,4,2,8 后显示升序结果'
+    );
+    await user.click(await screen.findByRole('button', { name: '生成执行计划草稿' }));
+    await waitFor(() => expect(planPayloads).toHaveLength(1));
+    expect(planPayloads[0].input).toMatchObject({
+      workspaceId: 'ws-new',
+      runtimeRagEnabled: false
+    });
+    expect(await screen.findByTestId('plan-runtime-rag')).toHaveTextContent(
+      '本次运行未授权运行期知识库向量检索'
+    );
   });
 });

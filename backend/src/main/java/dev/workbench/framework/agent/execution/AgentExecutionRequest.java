@@ -29,7 +29,49 @@ public record AgentExecutionRequest(
     String modelConnectionId,
     String locale,
     List<dev.workbench.framework.agent.assembly.AgentAssemblySnapshot.MemoryMatchView>
-        resolvedMemories) {
+        resolvedMemories,
+    boolean runtimeRagEnabled) {
+  /** 兼容未携带运行期 RAG 授权的旧调用：默认关闭。 */
+  public AgentExecutionRequest(
+      AgentRole role,
+      String agentId,
+      AgentInput context,
+      String workspaceId,
+      List<String> fileScopes,
+      boolean writeEnabled,
+      Scenario scenario,
+      ModelMode modelMode,
+      CheckpointStage stage,
+      String previous,
+      AgentRuntime runtime,
+      AgentDefinitionRef definitionRef,
+      String expectedDefinitionSha256,
+      List<String> writeFiles,
+      String modelConnectionId,
+      String locale,
+      List<dev.workbench.framework.agent.assembly.AgentAssemblySnapshot.MemoryMatchView>
+          resolvedMemories) {
+    this(
+        role,
+        agentId,
+        context,
+        workspaceId,
+        fileScopes,
+        writeEnabled,
+        scenario,
+        modelMode,
+        stage,
+        previous,
+        runtime,
+        definitionRef,
+        expectedDefinitionSha256,
+        writeFiles,
+        modelConnectionId,
+        locale,
+        resolvedMemories,
+        false);
+  }
+
 
   /** 兼容未预解析记忆的直跑路径；装配时再回退按 runId 查询。 */
   public AgentExecutionRequest(
@@ -280,7 +322,8 @@ public record AgentExecutionRequest(
         writeFiles,
         modelMode == ModelMode.USER ? modelConnectionId : null,
         locale,
-        resolvedMemories);
+        resolvedMemories,
+        runtimeRagEnabled);
   }
 
   /** 把调度器一次性解析出的记忆证据挂到请求上；执行器不再二次查库。 */
@@ -303,7 +346,8 @@ public record AgentExecutionRequest(
         writeFiles,
         modelConnectionId,
         locale,
-        memories);
+        memories,
+        runtimeRagEnabled);
   }
 
   public AgentExecutionRequest withModelConnection(String connectionId) {
@@ -325,7 +369,8 @@ public record AgentExecutionRequest(
         writeFiles,
         connectionId,
         locale,
-        resolvedMemories);
+        resolvedMemories,
+        runtimeRagEnabled);
   }
 
   /** 任务语言随执行请求向下传递；Prompt 与工具描述按此选择语言。 */
@@ -347,7 +392,32 @@ public record AgentExecutionRequest(
         writeFiles,
         modelConnectionId,
         value,
-        resolvedMemories);
+        resolvedMemories,
+        runtimeRagEnabled);
+  }
+
+  /** M3：把任务级运行期 RAG 授权带到工具装配点。 */
+  public AgentExecutionRequest withRuntimeRagEnabled(boolean value) {
+    if (runtimeRagEnabled == value) return this;
+    return new AgentExecutionRequest(
+        role,
+        agentId,
+        context,
+        workspaceId,
+        fileScopes,
+        writeEnabled,
+        scenario,
+        modelMode,
+        stage,
+        previous,
+        runtime,
+        definitionRef,
+        expectedDefinitionSha256,
+        writeFiles,
+        modelConnectionId,
+        locale,
+        resolvedMemories,
+        value);
   }
 
   public AgentExecutionRequest {

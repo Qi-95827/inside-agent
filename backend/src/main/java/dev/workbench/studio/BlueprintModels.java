@@ -111,7 +111,30 @@ public final class BlueprintModels {
       String clientRequestId,
       List<String> constraints,
       List<String> acceptanceCriteria,
-      Long maxCostMicros) {
+      Long maxCostMicros,
+      Boolean runtimeRagEnabled) {
+    /** 兼容既有 8 参调用方：未显式授权运行期 RAG。 */
+    public LaunchRequest(
+        String workspaceId,
+        String goal,
+        String modelMode,
+        String modelConnectionId,
+        String clientRequestId,
+        List<String> constraints,
+        List<String> acceptanceCriteria,
+        Long maxCostMicros) {
+      this(
+          workspaceId,
+          goal,
+          modelMode,
+          modelConnectionId,
+          clientRequestId,
+          constraints,
+          acceptanceCriteria,
+          maxCostMicros,
+          false);
+    }
+
     /** 兼容既有 7 参调用方：不启用费用硬预算。 */
     public LaunchRequest(
         String workspaceId,

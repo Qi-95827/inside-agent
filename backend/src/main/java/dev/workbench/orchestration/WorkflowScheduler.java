@@ -697,6 +697,7 @@ class WorkflowScheduler {
                 writeFiles)
             .withModelConnection(effectiveConnectionId)
             .withLocale(task.locale())
+            .withRuntimeRagEnabled(task.runtimeRagEnabled())
             // 同一次尝试的 Prompt 与装配快照必须使用同一批记忆证据，避免两次查库之间被删除导致矛盾。
             .withResolvedMemories(loadedMemory.matches());
     // 交给执行器的是完整正文；摘要与截断只发生在落库与页面展示层。
@@ -870,7 +871,8 @@ class WorkflowScheduler {
                   task.roleBudgets(),
                   task.toolBudgets(),
                   overrideConnection,
-                  task.locale());
+                  task.locale(),
+                  task.runtimeRagEnabled());
             })
         .orElse(task);
   }

@@ -249,7 +249,10 @@ public class MonitoringDashboardService {
         bucket.durationSum += run.elapsedMs();
         bucket.durationCount++;
       }
-      if (aggregate != null) bucket.totalTokens += aggregate.totalTokens();
+      if (aggregate != null) {
+        bucket.totalTokens += aggregate.totalTokens();
+        if (aggregate.tokenObservedCount > 0) bucket.tokenObservedCount++;
+      }
     }
     return buckets.stream()
         .map(
@@ -261,7 +264,7 @@ public class MonitoringDashboardService {
                     bucket.successCount,
                     bucket.failedCount,
                     bucket.durationCount == 0 ? null : bucket.durationSum / bucket.durationCount,
-                    bucket.totalTokens))
+                    bucket.tokenObservedCount == 0 ? null : bucket.totalTokens))
         .toList();
   }
 
@@ -416,26 +419,15 @@ public class MonitoringDashboardService {
     List<MonitoringDashboard.RecentRun> recent =
         runs.stream()
             .limit(50)
-            .map(
-                run -> {
-                  RunAggregate aggregate = aggregates.getOrDefault(run.id(), new RunAggregate());
-                  return new MonitoringDashboard.RecentRun(
-                      run.id(),
-                      run.taskId(),
-                      run.taskGoal(),
-                      taskStatuses.get(run.id()),
-                      run.status(),
-                      run.stopCause(),
-                      aggregate.modelLabel(),
-                      aggregate.nodeCount,
-                      run.elapsedMs() > 0 ? run.elapsedMs() : null,
-                      aggregate.inputTokens,
-                      aggregate.outputTokens,
-                      aggregate.toolCalls,
-                      aggregate.toolDenies,
-                      isAnomaly(run, aggregate),
-                      run.createdAt());
-                })
+            .map(run -> recentRun(run, aggregates, taskStatuses))
+            .toList();
+    // 全时间窗先筛异常再截断：最近 50 条全正常时，也不能漏掉更早的异常运行。
+    // runs 已按 created_at 倒序；保留前 50 条异常即“最新 50 条异常”。
+    List<MonitoringDashboard.RecentRun> anomalies =
+        runs.stream()
+            .filter(run -> isAnomaly(run, aggregates.get(run.id())))
+            .limit(50)
+            .map(run -> recentRun(run, aggregates, taskStatuses))
             .toList();
 
     List<MonitoringDashboard.SlowNode> slowest =
@@ -482,7 +474,30 @@ public class MonitoringDashboardService {
             .limit(10)
             .toList();
 
-    return new MonitoringDashboard.Rankings(recent, slowest, highTokens);
+    return new MonitoringDashboard.Rankings(recent, slowest, highTokens, anomalies);
+  }
+
+  private MonitoringDashboard.RecentRun recentRun(
+      RunRow run,
+      Map<String, RunAggregate> aggregates,
+      Map<String, String> taskStatuses) {
+    RunAggregate aggregate = aggregates.getOrDefault(run.id(), new RunAggregate());
+    return new MonitoringDashboard.RecentRun(
+        run.id(),
+        run.taskId(),
+        run.taskGoal(),
+        taskStatuses.get(run.id()),
+        run.status(),
+        run.stopCause(),
+        aggregate.modelLabel(),
+        aggregate.nodeCount,
+        run.elapsedMs() > 0 ? run.elapsedMs() : null,
+        aggregate.inputTokens,
+        aggregate.outputTokens,
+        aggregate.toolCalls,
+        aggregate.toolDenies,
+        isAnomaly(run, aggregate),
+        run.createdAt());
   }
 
   private Map<String, RunAggregate> aggregate(
@@ -500,6 +515,10 @@ public class MonitoringDashboardService {
           .add(call.modelName());
       if (call.inputTokens() != null) aggregate.inputTokens += call.inputTokens();
       if (call.outputTokens() != null) aggregate.outputTokens += call.outputTokens();
+      // 只有真实上报了至少一个 Token 字段的调用才算「已观测」；0/0 也是有效观测。
+      if (call.inputTokens() != null || call.outputTokens() != null) {
+        aggregate.tokenObservedCount++;
+      }
       if ("FAILED".equals(call.status())) aggregate.modelFailures++;
     }
     for (ToolCallRow call : toolCalls) {
@@ -695,6 +714,7 @@ public class MonitoringDashboardService {
     private long durationSum;
     private long durationCount;
     private long totalTokens;
+    private long tokenObservedCount;
 
     private Bucket(Instant start, String label) {
       this.start = start;
@@ -709,6 +729,7 @@ public class MonitoringDashboardService {
     private long outputTokens;
     private long toolCalls;
     private long toolDenies;
+    private long tokenObservedCount;
     private int nodeCount;
     private long failedNodes;
     private final Set<String> models = new java.util.LinkedHashSet<>();

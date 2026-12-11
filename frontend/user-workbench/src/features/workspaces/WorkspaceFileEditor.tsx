@@ -58,6 +58,20 @@ interface EditorError {
   message: string;
 }
 
+interface CachedEditorState {
+  snapshot: LoadedFileSnapshot;
+  draft: string;
+  error: EditorError | null;
+  conflict: ConflictState | null;
+}
+
+interface ConflictState {
+  loading: boolean;
+  diskContent: string | null;
+  diskSha256: string | null;
+  error: string | null;
+}
+
 export interface WorkspaceFileEditorProps {
   workspaceId: string;
 }
@@ -95,9 +109,40 @@ export default function WorkspaceFileEditor({ workspaceId }: WorkspaceFileEditor
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<EditorError | null>(null);
+  const [conflict, setConflict] = useState<ConflictState | null>(null);
   const [viewMode, setViewMode] = useState<'edit' | 'diff'>('edit');
   const [pendingFilePath, setPendingFilePath] = useState<string | null>(null);
   const [pendingWorkspaceId, setPendingWorkspaceId] = useState<string | null>(null);
+
+  // 按 (workspaceId, path) 缓存快照/草稿/错误：A 的迟到保存只更新 A 的缓存，绝不覆写 B。
+  const draftCacheRef = useRef(new Map<string, CachedEditorState>());
+  const lastPathByWorkspaceRef = useRef(new Map<string, string>());
+  // 每个目标文件已应用的最新保存代际，防止迟到旧保存覆盖新保存。
+  const appliedSaveEpochByKeyRef = useRef(new Map<string, number>());
+  // 每个目标文件独立的保存代际与在途保存数：A/B 交错保存时，屏上状态只服从各自代际。
+  const saveEpochByKeyRef = useRef(new Map<string, number>());
+  const inFlightSavesByKeyRef = useRef(new Map<string, number>());
+  // 409 磁盘重读代际：同一文件多次冲突只接受最后一次重读。
+  const conflictReadEpochByKeyRef = useRef(new Map<string, number>());
+  const snapshotRef = useRef<LoadedFileSnapshot | null>(null);
+  snapshotRef.current = snapshot;
+  const errorRef = useRef<EditorError | null>(null);
+  errorRef.current = error;
+  const conflictRef = useRef<ConflictState | null>(null);
+  conflictRef.current = conflict;
+
+  const cacheKey = (workspace: string, path: string) => `${workspace}\u0000${path}`;
+  const rememberCurrent = useCallback(() => {
+    const current = snapshotRef.current;
+    if (!current) return;
+    draftCacheRef.current.set(cacheKey(current.workspaceId, current.path), {
+      snapshot: current,
+      draft: draftRef.current,
+      error: errorRef.current,
+      conflict: conflictRef.current
+    });
+    lastPathByWorkspaceRef.current.set(current.workspaceId, current.path);
+  }, []);
 
   const [keyword, setKeyword] = useState('');
   const [candidates, setCandidates] = useState<FileCandidates>({ paths: [], truncated: false });
@@ -105,22 +150,47 @@ export default function WorkspaceFileEditor({ workspaceId }: WorkspaceFileEditor
 
   const dirty = Boolean(snapshot) && draft !== snapshot?.content;
 
-  const applyWorkspace = useCallback((nextWorkspaceId: string) => {
-    // 递增序号让所有在途读取失效，并同步复位 reading，避免旧工作区读取卡死新工作区按钮。
-    readSeqRef.current += 1;
-    editorWorkspaceRef.current = nextWorkspaceId;
-    setEditorWorkspaceId(nextWorkspaceId);
-    setReading(false);
-    setSnapshot(null);
-    setDraft('');
-    setPathInput('');
-    setError(null);
-    setViewMode('edit');
-    setKeyword('');
-    setCandidates({ paths: [], truncated: false });
-    setPendingWorkspaceId(null);
-    setPendingFilePath(null);
-  }, []);
+  const applyWorkspace = useCallback(
+    (nextWorkspaceId: string) => {
+      // 先保存当前工作区的草稿快照，再恢复目标工作区上次打开的文件；两者互不串味。
+      rememberCurrent();
+      readSeqRef.current += 1;
+      editorWorkspaceRef.current = nextWorkspaceId;
+      setEditorWorkspaceId(nextWorkspaceId);
+      setReading(false);
+      setError(null);
+      setConflict(null);
+      setViewMode('edit');
+      setKeyword('');
+      setCandidates({ paths: [], truncated: false });
+      setPendingWorkspaceId(null);
+      setPendingFilePath(null);
+      const lastPath = lastPathByWorkspaceRef.current.get(nextWorkspaceId);
+      const cached = lastPath
+        ? draftCacheRef.current.get(cacheKey(nextWorkspaceId, lastPath))
+        : null;
+      // 保存态属于具体文件：切入仍在保存的目标时恢复 loading，切入其他文件时立即清除。
+      setSaving(
+        Boolean(
+          lastPath &&
+          (inFlightSavesByKeyRef.current.get(cacheKey(nextWorkspaceId, lastPath)) ?? 0) > 0
+        )
+      );
+      if (cached) {
+        setSnapshot(cached.snapshot);
+        setDraft(cached.draft);
+        setPathInput(cached.snapshot.path);
+        setError(cached.error);
+        setConflict(cached.conflict);
+        setViewMode(cached.conflict?.diskContent != null ? 'diff' : 'edit');
+      } else {
+        setSnapshot(null);
+        setDraft('');
+        setPathInput('');
+      }
+    },
+    [rememberCurrent]
+  );
 
   // 父级切换工作区：有未保存修改时先确认，确认后才清空旧快照并作废在途读取。
   useEffect(() => {
@@ -181,12 +251,33 @@ export default function WorkspaceFileEditor({ workspaceId }: WorkspaceFileEditor
       setDraft(next.content);
       setPathInput(trimmed);
       setViewMode('edit');
+      setConflict(null);
+      setSaving((inFlightSavesByKeyRef.current.get(cacheKey(targetWorkspace, trimmed)) ?? 0) > 0);
+      draftCacheRef.current.set(cacheKey(targetWorkspace, trimmed), {
+        snapshot: next,
+        draft: next.content,
+        error: null,
+        conflict: null
+      });
+      lastPathByWorkspaceRef.current.set(targetWorkspace, trimmed);
     } catch (failure) {
       if (seq !== readSeqRef.current || editorWorkspaceRef.current !== targetWorkspace) return;
       setError({ kind: 'read', message: messageOf(failure) });
     } finally {
       if (seq === readSeqRef.current) setReading(false);
     }
+  }, []);
+
+  const editDraft = useCallback((next: string) => {
+    setDraft(next);
+    const current = snapshotRef.current;
+    if (!current) return;
+    draftCacheRef.current.set(cacheKey(current.workspaceId, current.path), {
+      snapshot: current,
+      draft: next,
+      error: errorRef.current,
+      conflict: conflictRef.current
+    });
   }, []);
 
   const requestOpen = useCallback(
@@ -202,11 +293,79 @@ export default function WorkspaceFileEditor({ workspaceId }: WorkspaceFileEditor
     [dirty, readFile]
   );
 
+  const isCurrentTarget = useCallback(
+    (workspace: string, path: string) =>
+      editorWorkspaceRef.current === workspace && snapshotRef.current?.path === path,
+    []
+  );
+
+  /**
+   * 409 后读取磁盘最新版本，只写入冲突目标的缓存。
+   *
+   * <p>代际同时校验「同一文件后一次重读」与「后一次保存已成功」；任一更新都丢弃本次迟到响应。
+   */
+  const readConflictDisk = useCallback(
+    async (targetSnapshot: LoadedFileSnapshot, targetKey: string, saveEpoch: number) => {
+      const seq = (conflictReadEpochByKeyRef.current.get(targetKey) ?? 0) + 1;
+      conflictReadEpochByKeyRef.current.set(targetKey, seq);
+      try {
+        const disk = await workspacesApi.readFile(targetSnapshot.workspaceId, targetSnapshot.path);
+        if (
+          conflictReadEpochByKeyRef.current.get(targetKey) !== seq ||
+          saveEpoch < (appliedSaveEpochByKeyRef.current.get(targetKey) ?? 0)
+        ) {
+          return;
+        }
+        const nextConflict: ConflictState = {
+          loading: false,
+          diskContent: String(disk?.content ?? ''),
+          diskSha256: String(disk?.sha256 ?? ''),
+          error: null
+        };
+        const cached = draftCacheRef.current.get(targetKey);
+        if (cached) {
+          draftCacheRef.current.set(targetKey, { ...cached, error: null, conflict: nextConflict });
+        }
+        if (isCurrentTarget(targetSnapshot.workspaceId, targetSnapshot.path)) {
+          setError(null);
+          setConflict(nextConflict);
+          setViewMode('diff');
+        }
+      } catch (failure) {
+        if (
+          conflictReadEpochByKeyRef.current.get(targetKey) !== seq ||
+          saveEpoch < (appliedSaveEpochByKeyRef.current.get(targetKey) ?? 0)
+        ) {
+          return;
+        }
+        const nextConflict: ConflictState = {
+          loading: false,
+          diskContent: null,
+          diskSha256: null,
+          error: messageOf(failure)
+        };
+        const cached = draftCacheRef.current.get(targetKey);
+        if (cached) {
+          draftCacheRef.current.set(targetKey, { ...cached, error: null, conflict: nextConflict });
+        }
+        if (isCurrentTarget(targetSnapshot.workspaceId, targetSnapshot.path)) {
+          setConflict(nextConflict);
+        }
+      }
+    },
+    [isCurrentTarget]
+  );
+
   const save = useCallback(async () => {
     if (!snapshot) return;
     const targetSnapshot = snapshot;
     const submittedDraft = draft;
-    const saveSeq = readSeqRef.current;
+    const targetKey = cacheKey(targetSnapshot.workspaceId, targetSnapshot.path);
+    // 代际与在途计数都按具体文件递增；其他文件保存成功/失败绝不改写本文件序号。
+    const saveEpoch = (saveEpochByKeyRef.current.get(targetKey) ?? 0) + 1;
+    saveEpochByKeyRef.current.set(targetKey, saveEpoch);
+    const inFlight = (inFlightSavesByKeyRef.current.get(targetKey) ?? 0) + 1;
+    inFlightSavesByKeyRef.current.set(targetKey, inFlight);
     setSaving(true);
     setError(null);
     try {
@@ -216,21 +375,39 @@ export default function WorkspaceFileEditor({ workspaceId }: WorkspaceFileEditor
         expectedHash: targetSnapshot.sha256,
         content: submittedDraft
       });
-      // 同工作区切换文件或切换工作区后，迟到的保存响应不得覆写当前正在编辑的新文件。
-      if (
-        saveSeq === readSeqRef.current &&
-        editorWorkspaceRef.current === targetSnapshot.workspaceId
-      ) {
-        const next: LoadedFileSnapshot = {
-          workspaceId: targetSnapshot.workspaceId,
-          path: targetSnapshot.path,
-          sha256: String(saved?.sha256 ?? ''),
-          content: String(saved?.content ?? submittedDraft),
-          // 保持原 loadEpoch 与 lineSeparator：保存成功后保留当前文件的撤销历史与换行约定。
-          loadEpoch: targetSnapshot.loadEpoch,
-          lineSeparator: targetSnapshot.lineSeparator
-        };
+      // 同一文件已有更晚保存落盘时，迟到的旧成功响应直接丢弃，绝不反向回写缓存。
+      if (saveEpoch < (appliedSaveEpochByKeyRef.current.get(targetKey) ?? 0)) return;
+      appliedSaveEpochByKeyRef.current.set(targetKey, saveEpoch);
+      const next: LoadedFileSnapshot = {
+        workspaceId: targetSnapshot.workspaceId,
+        path: targetSnapshot.path,
+        sha256: String(saved?.sha256 ?? ''),
+        content: String(saved?.content ?? submittedDraft),
+        // 保持原 loadEpoch 与 lineSeparator：保存成功后保留当前文件的撤销历史与换行约定。
+        loadEpoch: targetSnapshot.loadEpoch,
+        lineSeparator: targetSnapshot.lineSeparator
+      };
+      const viewingTarget = isCurrentTarget(targetSnapshot.workspaceId, targetSnapshot.path);
+      const cachedDraft = draftCacheRef.current.get(targetKey)?.draft;
+      // 当前视口才可读取 draftRef；已切到 B 时只能读取目标自身的缓存，绝不串入 B 的正文。
+      const mergedDraft = viewingTarget
+        ? draftRef.current === submittedDraft
+          ? next.content
+          : draftRef.current
+        : cachedDraft == null || cachedDraft === submittedDraft
+          ? next.content
+          : cachedDraft;
+      draftCacheRef.current.set(targetKey, {
+        snapshot: next,
+        draft: mergedDraft,
+        error: null,
+        conflict: null
+      });
+      lastPathByWorkspaceRef.current.set(targetSnapshot.workspaceId, targetSnapshot.path);
+      if (viewingTarget) {
+        // 切回 A 时，A 的迟到成功已经是该键最新代际；必须同步屏上新 SHA 与干净态。
         setSnapshot(next);
+        setConflict(null);
         if (draftRef.current === submittedDraft) {
           setDraft(next.content);
         }
@@ -247,17 +424,99 @@ export default function WorkspaceFileEditor({ workspaceId }: WorkspaceFileEditor
       });
       toast.success(t('workspaceFile.saved'));
     } catch (failure) {
-      // 冲突或普通报错都完整保留 draft，只高亮告警；若已切离该快照则不污染新视图。
-      if (
-        saveSeq === readSeqRef.current &&
-        editorWorkspaceRef.current === targetSnapshot.workspaceId
-      ) {
-        setError({ kind: 'save', message: messageOf(failure) });
+      if (saveEpoch < (appliedSaveEpochByKeyRef.current.get(targetKey) ?? 0)) return;
+      const viewedFailure = failure as { status?: number; errorCode?: string | null } | null;
+      const isConflict =
+        viewedFailure?.status === 409 ||
+        String(viewedFailure?.errorCode ?? '')
+          .toUpperCase()
+          .includes('CONFLICT');
+      const failureState = { kind: 'save' as const, message: messageOf(failure) };
+      const cached = draftCacheRef.current.get(targetKey);
+      if (isConflict) {
+        const pendingConflict: ConflictState = {
+          loading: true,
+          diskContent: null,
+          diskSha256: null,
+          error: null
+        };
+        if (cached) {
+          draftCacheRef.current.set(targetKey, {
+            ...cached,
+            error: null,
+            conflict: pendingConflict
+          });
+        }
+        // 冲突或普通报错都完整保留 draft，只高亮告警；若已切离该快照则不污染新视图。
+        if (isCurrentTarget(targetSnapshot.workspaceId, targetSnapshot.path)) {
+          setError(null);
+          setConflict(pendingConflict);
+          setViewMode('edit');
+        }
+        void readConflictDisk(targetSnapshot, targetKey, saveEpoch);
+      } else if (cached) {
+        draftCacheRef.current.set(targetKey, { ...cached, error: failureState });
+        if (isCurrentTarget(targetSnapshot.workspaceId, targetSnapshot.path)) {
+          setError(failureState);
+        }
+      } else if (isCurrentTarget(targetSnapshot.workspaceId, targetSnapshot.path)) {
+        setError(failureState);
       }
     } finally {
-      setSaving(false);
+      // 只扣减本文件在途数；若当前屏仍停在该文件，保存态严格等于该文件剩余在途数。
+      const remaining = Math.max(0, (inFlightSavesByKeyRef.current.get(targetKey) ?? 1) - 1);
+      if (remaining === 0) inFlightSavesByKeyRef.current.delete(targetKey);
+      else inFlightSavesByKeyRef.current.set(targetKey, remaining);
+      if (isCurrentTarget(targetSnapshot.workspaceId, targetSnapshot.path)) {
+        setSaving(remaining > 0);
+      }
     }
-  }, [draft, queryClient, snapshot, t, toast]);
+  }, [draft, isCurrentTarget, queryClient, readConflictDisk, snapshot, t, toast]);
+
+  /** 冲突恢复 A：把磁盘版本作为新基线，当前本地草稿原样保留，Diff 仍可继续查看。 */
+  const adoptConflictBaseline = () => {
+    const current = snapshotRef.current;
+    if (!current || conflict?.diskContent == null) return;
+    const next: LoadedFileSnapshot = {
+      ...current,
+      content: conflict.diskContent,
+      sha256: conflict.diskSha256 ?? ''
+    };
+    const key = cacheKey(current.workspaceId, current.path);
+    setSnapshot(next);
+    setConflict(null);
+    setViewMode('diff');
+    draftCacheRef.current.set(key, {
+      snapshot: next,
+      draft: draftRef.current,
+      error: null,
+      conflict: null
+    });
+  };
+
+  /** 冲突恢复 B：放弃本地草稿，载入磁盘最新正文并把基线推进到该版本。 */
+  const discardConflictDraft = () => {
+    const current = snapshotRef.current;
+    if (!current || conflict?.diskContent == null) return;
+    const next: LoadedFileSnapshot = {
+      ...current,
+      content: conflict.diskContent,
+      sha256: conflict.diskSha256 ?? '',
+      lineSeparator: detectLineSeparator(conflict.diskContent)
+    };
+    const key = cacheKey(current.workspaceId, current.path);
+    setSnapshot(next);
+    setDraft(conflict.diskContent);
+    setConflict(null);
+    setError(null);
+    setViewMode('edit');
+    draftCacheRef.current.set(key, {
+      snapshot: next,
+      draft: conflict.diskContent,
+      error: null,
+      conflict: null
+    });
+  };
 
   const confirmDiscardFile = () => {
     const target = pendingFilePath;
@@ -381,6 +640,61 @@ export default function WorkspaceFileEditor({ workspaceId }: WorkspaceFileEditor
         </Alert>
       )}
 
+      {conflict && (
+        <Alert
+          severity={conflict.error ? 'error' : 'warning'}
+          data-testid="workspace-file-conflict"
+        >
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            {t('workspaceFile.conflict.title')}
+          </Typography>
+          <Typography variant="caption" sx={{ display: 'block', mt: 0.35 }}>
+            {t('workspaceFile.conflict.draftKept')}
+          </Typography>
+          {conflict.loading && (
+            <Typography variant="caption" sx={{ display: 'block', mt: 0.5 }}>
+              {t('workspaceFile.conflict.readingDisk')}
+            </Typography>
+          )}
+          {conflict.error && (
+            <Typography variant="caption" sx={{ display: 'block', mt: 0.5 }}>
+              {t('workspaceFile.conflict.readFailed', { message: conflict.error })}
+            </Typography>
+          )}
+          {conflict.diskContent != null && (
+            <>
+              <Typography
+                variant="caption"
+                data-testid="workspace-conflict-disk-sha"
+                sx={{ display: 'block', mt: 0.5, fontFamily: googleTokens.mono }}
+              >
+                {t('workspaceFile.conflict.diskSha', {
+                  hash: conflict.diskSha256 ? `${conflict.diskSha256.slice(0, 16)}…` : '—'
+                })}
+              </Typography>
+              <Stack direction="row" spacing={1} sx={{ mt: 0.75, flexWrap: 'wrap' }}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  data-testid="workspace-conflict-adopt"
+                  onClick={adoptConflictBaseline}
+                >
+                  {t('workspaceFile.conflict.adoptDisk')}
+                </Button>
+                <Button
+                  size="small"
+                  color="warning"
+                  data-testid="workspace-conflict-discard"
+                  onClick={discardConflictDraft}
+                >
+                  {t('workspaceFile.conflict.discardDraft')}
+                </Button>
+              </Stack>
+            </>
+          )}
+        </Alert>
+      )}
+
       {snapshot ? (
         <>
           <Stack
@@ -435,7 +749,7 @@ export default function WorkspaceFileEditor({ workspaceId }: WorkspaceFileEditor
               value={draft}
               onChange={next => {
                 // 切文件读取在途期间锁定编辑，防止新输入在未确认的情况下被新文件正文静默覆盖。
-                if (!reading) setDraft(next);
+                if (!reading) editDraft(next);
               }}
               minHeight={320}
               maxHeight={560}
@@ -444,7 +758,7 @@ export default function WorkspaceFileEditor({ workspaceId }: WorkspaceFileEditor
           ) : (
             <CodeDiffViewer
               mode="side-by-side"
-              original={snapshot.content}
+              original={conflict?.diskContent ?? snapshot.content}
               modified={draft}
               path={snapshot.path}
               maxHeight={560}

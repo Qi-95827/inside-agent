@@ -8,6 +8,7 @@ import { useI18n } from '../i18n/I18nProvider';
 import { useThemeMode } from '../theme/ThemeModeProvider';
 import { tasksApi } from '../api/tasks';
 import { workspacesApi } from '../api/workspaces';
+import { isTop, pop, push, resolveContainer, top } from './overlayStack';
 import {
   NEW_TASK_PATH,
   taskCommandItems,
@@ -26,6 +27,13 @@ type FocusIntent = 'restore' | 'none';
 
 const FOCUSABLE_SELECTOR =
   'input:not([disabled]), button:not([disabled]), [href], select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** 真正可接入焦点的元素：已连接、未禁用、未显式 aria-disabled。 */
+function isUsableFocusTarget(node: HTMLElement | null | undefined): node is HTMLElement {
+  if (!node || !node.isConnected || typeof node.focus !== 'function') return false;
+  if (node.hasAttribute('disabled') || node.getAttribute('aria-disabled') === 'true') return false;
+  return node !== document.body && node !== document.documentElement;
+}
 
 /** 外观三态命令：标签走 i18n，键与 `ThemeModeOption` 完全一致。 */
 const THEME_COMMAND_OPTIONS = [
@@ -87,6 +95,15 @@ export default function CommandPalette({
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
 
+  /** 记录打开瞬间真正被用户操作的控件；body/documentElement/面板内部元素都不是合法还焦源。 */
+  const captureFocusOrigin = useCallback((): HTMLElement | null => {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement)) return null;
+    if (active === document.body || active === document.documentElement) return null;
+    if (dialogRef.current?.contains(active)) return null;
+    return active;
+  }, []);
+
   // Portal 异步挂载后立即把焦点移入搜索框，避免父级 useLayoutEffect 时尚未拿到 input DOM。
   const handleInputRef = useCallback((node: HTMLInputElement | null) => {
     inputRef.current = node;
@@ -124,27 +141,27 @@ export default function CommandPalette({
         return;
       }
       // 打开之前就记录当前活跃元素，早于 Modal FocusTrap 接管焦点。
-      const active = document.activeElement;
-      previousFocusRef.current = active instanceof HTMLElement ? active : null;
+      // 绝不优先存下层浮层的开启按钮：它通常位于浮层外部，会覆盖用户真正停留的输入框。
+      previousFocusRef.current = captureFocusOrigin();
       onOpenChangeRef.current(true);
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, []);
+  }, [captureFocusOrigin]);
 
   // 通过顶栏按钮等受控路径打开时，在 DOM 提交阶段立即记录非面板内的来源元素，再把焦点移入搜索框。
   useLayoutEffect(() => {
     if (!open) return;
-    const active = document.activeElement;
-    if (
-      !previousFocusRef.current &&
-      active instanceof HTMLElement &&
-      !dialogRef.current?.contains(active)
-    ) {
-      previousFocusRef.current = active;
-    }
+    if (!previousFocusRef.current) previousFocusRef.current = captureFocusOrigin();
     setSearch('');
     inputRef.current?.focus();
+  }, [open, captureFocusOrigin]);
+
+  // 栈生命周期：每次打开压入，关闭/卸载必须弹出，绝不留下幽灵栈顶。
+  useEffect(() => {
+    if (!open) return undefined;
+    push('command-palette', previousFocusRef.current, dialogRef);
+    return () => pop('command-palette');
   }, [open]);
 
   // 关闭后按意图归还焦点；导航类动作不抢新页面的自动聚焦。
@@ -158,8 +175,25 @@ export default function CommandPalette({
     pendingFocusRef.current = 'none';
     const previous = previousFocusRef.current;
     previousFocusRef.current = null;
-    if (previous?.isConnected) previous.focus();
-    else document.getElementById('workspace')?.focus();
+    if (isUsableFocusTarget(previous)) {
+      previous.focus();
+      return;
+    }
+    // 原控件已卸载或禁用时，先回到下层浮层内部的有效控件，再退到其触发按钮，最后才是工作区。
+    const lower = top();
+    const container = resolveContainer(lower);
+    const containerTarget = Array.from(
+      container?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) ?? []
+    ).find(node => isUsableFocusTarget(node));
+    if (isUsableFocusTarget(containerTarget)) {
+      containerTarget.focus();
+      return;
+    }
+    if (isUsableFocusTarget(lower?.triggerEl)) {
+      lower.triggerEl.focus();
+      return;
+    }
+    document.getElementById('workspace')?.focus();
   }, [open]);
 
   // 身份变化（登出/换号）立即关闭并清空搜索词与焦点引用，绝不让上一个账号的条目或焦点残留。
@@ -217,6 +251,7 @@ export default function CommandPalette({
       return;
     }
     if (event.key !== 'Escape') return;
+    if (!isTop('command-palette')) return;
     event.preventDefault();
     event.stopPropagation();
     close('restore');
@@ -226,7 +261,8 @@ export default function CommandPalette({
     <Modal
       open={open}
       onClose={(_event, reason) => {
-        if (reason === 'backdropClick') close('restore');
+        if (reason === 'escapeKeyDown' && !isTop('command-palette')) return;
+        if (reason === 'backdropClick' || reason === 'escapeKeyDown') close('restore');
       }}
       // 焦点进入聚焦输入框、退出按「取消/非导航 vs 导航」差异归还，均由本组件显式托管；
       // Escape 由面板内 handleKeyDown（含 IME 保护）接管；保持 FocusTrap 强制圈定并隔离背景。

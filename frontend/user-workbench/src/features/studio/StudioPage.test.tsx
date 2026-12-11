@@ -68,6 +68,12 @@ describe('/studio 保存冲突', () => {
     updateMock.mockRejectedValue({ status: 409, message: 'conflict' });
   });
 
+  it('C1 未选中节点时不渲染空白侧栏，并显示键盘连线辅助胶囊', async () => {
+    renderPage();
+    expect(await screen.findByTestId('studio-keyboard-capsule')).toHaveTextContent('C 激活连线');
+    expect(screen.queryByTestId('studio-inspector')).not.toBeInTheDocument();
+  });
+
   it('409 后保留本地草稿并展示冲突提示', async () => {
     const user = userEvent.setup();
     renderPage();

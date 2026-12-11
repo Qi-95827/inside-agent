@@ -21,6 +21,7 @@ import { usePageChrome } from '../../layout/pageChrome';
 import ArchitectureCanvas from './ArchitectureCanvas';
 import ArchitectureXrayPanel from './ArchitectureXrayPanel';
 import BuiltInInternalsView from './BuiltInInternalsView';
+import AgentKernelLifecycle from './AgentKernelLifecycle';
 
 /**
  * X 光锚点跳到运行详情的深链。
@@ -57,9 +58,18 @@ export default function ArchitecturePage() {
   const parentTopic = getParentTopic(activeTopic);
   const activeBranchId = parentTopic ? parentTopic.id : activeTopic.id;
   const navigate = useNavigate();
-  // 三态模式挂在 URL 上：static（静态架构图，默认）/ internals（内置内核与安全图鉴）/ xray（实时 X 光）。
+  // 三态模式挂在 URL 上：kernel（六环内核，默认）/ static（静态架构图）/ internals（内置内核与安全图鉴）/ xray（实时 X 光）。
   const rawMode = params.get('mode');
-  const mode = rawMode === 'xray' ? 'xray' : rawMode === 'internals' ? 'internals' : 'static';
+  const mode =
+    rawMode === 'xray'
+      ? 'xray'
+      : rawMode === 'internals'
+        ? 'internals'
+        : rawMode === 'static'
+          ? 'static'
+          : params.get('topic')
+            ? 'static'
+            : 'kernel';
   // X 光已加载运行、回放步数与白名单触发控件均落在 URL 上：后退/刷新可恢复，运行 A→B 时步数清空。
   const xrayRun = params.get('run') ?? '';
   const rawStep = Number(params.get('step'));
@@ -88,7 +98,7 @@ export default function ArchitecturePage() {
   );
   const setMode = next => {
     const copy = new URLSearchParams(params);
-    if (next === 'static') copy.delete('mode');
+    if (next === 'kernel') copy.delete('mode');
     else copy.set('mode', next);
     setParams(copy, { replace: true });
   };
@@ -118,7 +128,8 @@ export default function ArchitecturePage() {
 
   const selectTopic = (id, nodeId = null) => {
     const next = new URLSearchParams(params);
-    next.delete('mode');
+    // 从六环/图鉴跳回具体图谱时显式进入静态图，避免默认六环吞掉目标节点高亮。
+    next.set('mode', 'static');
     next.set('topic', id);
     if (nodeId) next.set('node', nodeId);
     else next.delete('node');
@@ -140,6 +151,9 @@ export default function ArchitecturePage() {
       onChange={(_, value) => value && setMode(value)}
       sx={sx}
     >
+      <ToggleButton value="kernel" data-testid="architecture-mode-kernel">
+        {t('architecture.kernel.mode')}
+      </ToggleButton>
       <ToggleButton value="static" data-testid="architecture-mode-static">
         {t('architecture.mode.static')}
       </ToggleButton>
@@ -151,6 +165,30 @@ export default function ArchitecturePage() {
       </ToggleButton>
     </ToggleButtonGroup>
   );
+
+  // 六环内核：默认视图，最近真实运行或只读标本；绝不创建任务。
+  if (mode === 'kernel') {
+    return (
+      <Box
+        data-testid="architecture-kernel-mode"
+        sx={{ height: '100%', overflow: 'auto', pt: 2, bgcolor: googleTokens.canvas }}
+      >
+        <Box sx={{ maxWidth: 1180, mx: 'auto', px: { xs: 2, sm: 3 } }}>
+          <Stack
+            direction="row"
+            spacing={1}
+            sx={{ alignItems: 'center', mb: 1.5, flexWrap: 'wrap' }}
+          >
+            {renderModeSwitch()}
+            <Typography variant="caption" color="text.secondary">
+              {t('architecture.kernel.subtitle')}
+            </Typography>
+          </Stack>
+          <AgentKernelLifecycle />
+        </Box>
+      </Box>
+    );
+  }
 
   // 内置内核与生产安全图鉴：全量透明列出已有工具、角色、模板、系统检查、守卫类与 ArchUnit 规则。
   if (mode === 'internals') {

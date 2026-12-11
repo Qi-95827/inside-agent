@@ -94,7 +94,8 @@ class BuiltInToolProviders {
         scope -> {
           if (scope.workspaceId() == null || scope.workspaceId().isBlank())
             throw new IllegalStateException("知识库检索需要工作区范围。");
-          return KnowledgeSearchTool.specification(rag, scope.workspaceId(), scope.locale());
+          return KnowledgeSearchTool.specification(
+              rag, scope.workspaceId(), scope.locale(), scope.runtimeRagEnabled());
         });
   }
 

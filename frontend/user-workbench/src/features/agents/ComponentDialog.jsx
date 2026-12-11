@@ -81,7 +81,6 @@ export function buildInitialForm(type, initial) {
     const source = initial ?? {};
     return {
       ...empty.tool,
-      ...source,
       name: asString(source.name),
       description: asString(source.description),
       executorKind: source.executorKind || 'SEARCH',
@@ -107,7 +106,6 @@ export function buildInitialForm(type, initial) {
     );
     return {
       ...empty.agent,
-      ...source,
       name: asString(source.name),
       description: asString(source.description),
       responsibility: asString(source.responsibility),
@@ -135,7 +133,6 @@ export function buildInitialForm(type, initial) {
   const source = initial ?? {};
   return {
     ...empty.skill,
-    ...source,
     name: asString(source.name),
     summary: asString(source.summary),
     usageNotes: asString(source.usageNotes),

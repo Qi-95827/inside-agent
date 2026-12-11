@@ -44,7 +44,8 @@ public record CreateTaskRequest(
     List<String> excludedPaths,
     Long maxCostMicros,
     String modelConnectionId,
-    String locale) {
+    String locale,
+    Boolean runtimeRagEnabled) {
 
   /**
    * 兼容历史测试调用点的前缀参数写法。
@@ -85,7 +86,8 @@ public record CreateTaskRequest(
         cast(values, 26, List.class),
         longValue(values, 27),
         text(values, 28),
-        text(values, 29));
+        text(values, 29),
+        bool(values, 30));
   }
 
   public static Builder builder() {
@@ -93,9 +95,9 @@ public record CreateTaskRequest(
   }
 
   private static Object[] validated(Object[] values) {
-    if (values != null && values.length > 30)
+    if (values != null && values.length > 31)
       throw new IllegalArgumentException(
-          "CreateTaskRequest 参数过多：" + values.length + "（最多 30 个，请改用 builder()）。");
+          "CreateTaskRequest 参数过多：" + values.length + "（最多 31 个，请改用 builder()）。");
     return values;
   }
 
@@ -166,6 +168,7 @@ public record CreateTaskRequest(
     private Long maxCostMicros;
     private String modelConnectionId;
     private String locale;
+    private Boolean runtimeRagEnabled;
 
     public Builder goal(String value) {
       goal = value;
@@ -302,6 +305,12 @@ public record CreateTaskRequest(
       return this;
     }
 
+    /** 显式授权运行期知识库查询向量检索；缺省或 false 均保持零隐式外呼。 */
+    public Builder runtimeRagEnabled(Boolean value) {
+      runtimeRagEnabled = value;
+      return this;
+    }
+
     public CreateTaskRequest build() {
       return new CreateTaskRequest(
           goal,
@@ -333,7 +342,8 @@ public record CreateTaskRequest(
           excludedPaths,
           maxCostMicros,
           modelConnectionId,
-          locale);
+          locale,
+          runtimeRagEnabled);
     }
   }
 }

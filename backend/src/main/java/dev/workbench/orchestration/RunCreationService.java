@@ -158,6 +158,7 @@ final class RunCreationService {
       throw new IllegalArgumentException("请使用文件列表或单文件字段，不能同时指定。");
     draft.writeEnabled = Boolean.TRUE.equals(request.writeEnabled());
     draft.memoryEnabled = Boolean.TRUE.equals(request.memoryEnabled());
+    draft.runtimeRagEnabled = Boolean.TRUE.equals(request.runtimeRagEnabled());
     draft.bugId = request.bugId() == null || request.bugId().isBlank() ? null : request.bugId();
     if (draft.bugId != null
         && (draft.workspaceId == null
@@ -303,7 +304,8 @@ final class RunCreationService {
             draft.roleBudgets,
             draft.toolBudgets,
             draft.modelConnectionId,
-            draft.locale);
+            draft.locale,
+            draft.runtimeRagEnabled);
     draft.limits =
         new RunLimits(
             request.maxRounds(),
@@ -409,6 +411,7 @@ final class RunCreationService {
     boolean hasFileList;
     boolean writeEnabled;
     boolean memoryEnabled;
+    boolean runtimeRagEnabled;
     String bugId;
     List<String> directoryScopes;
     List<String> excludedPaths;

@@ -203,6 +203,8 @@ export default function PlanCandidateDialog({
     const source = inputRef.current;
     return {
       ...source,
+      // 与直建入口使用完全相同的归一化规则：无工作区时绝不放行运行期向量外呼。
+      runtimeRagEnabled: Boolean(source.workspaceId && source.runtimeRagEnabled),
       agentMode: state.mode,
       manualAgentId: state.mode === 'MANUAL' ? state.manualId : null,
       manualAgentVersion: null,
@@ -266,6 +268,7 @@ export default function PlanCandidateDialog({
   const selectedNode = current?.candidate?.nodes?.find(node => node.key === selected) ?? null;
   const busy = plan.isLoading || current?.status === 'GENERATING';
   const finalError = error || plan.error?.message;
+  const runtimeRagEnabled = Boolean(input.workspaceId && input.runtimeRagEnabled);
   // 已结算候选回传服务端归一化后的模式与连接；生成中先展示本次选择，避免下拉改动但未重新生成时误导用户。
   const effectiveMode =
     current?.input?.planningModelMode ?? planSelection(planModel).planningModelMode;
@@ -592,6 +595,14 @@ export default function PlanCandidateDialog({
               <Alert severity="success">
                 <Stack spacing={1.1}>
                   <Typography>{t('plan.ready')}</Typography>
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    data-testid="plan-runtime-rag"
+                    color={runtimeRagEnabled ? 'warning' : 'default'}
+                    label={t(runtimeRagEnabled ? 'plan.runtimeRagOn' : 'plan.runtimeRagOff')}
+                    sx={{ alignSelf: 'flex-start' }}
+                  />
                   <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
                     <TextField
                       select

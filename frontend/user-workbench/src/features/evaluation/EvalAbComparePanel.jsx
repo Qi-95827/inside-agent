@@ -27,6 +27,7 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { shortId } from '../../utils/format';
 import { googleTokens } from '../../theme/googleTheme';
 import EvalRadarChart from './EvalRadarChart';
+import { formatMetricDelta, parseEvalAttribution } from './evalAttributionGuard';
 
 const STATUS_COLOR = {
   IMPROVED: 'success',
@@ -100,6 +101,7 @@ export default function EvalAbComparePanel({ meta }) {
   const [candidate, setCandidate] = useState('');
   const [comparison, setComparison] = useState(null);
   const [busy, setBusy] = useState(false);
+  const attribution = useMemo(() => parseEvalAttribution(comparison), [comparison]);
 
   const categories = useMemo(
     () =>
@@ -212,6 +214,26 @@ export default function EvalAbComparePanel({ meta }) {
           {!comparison.comparable && (
             <Alert severity="warning">{t('evalLab.compare.datasetMismatch')}</Alert>
           )}
+          {attribution.confounded && (
+            <Alert severity="error" data-testid="compare-confounded">
+              <Typography sx={{ fontSize: 12.5, fontWeight: 700 }}>
+                {t('evalLab.compare.confoundedTitle')}
+              </Typography>
+              <Typography variant="caption" sx={{ display: 'block', mt: 0.35 }}>
+                {t('evalLab.compare.confoundedBody')}
+              </Typography>
+              <Typography variant="caption" sx={{ display: 'block', mt: 0.35 }}>
+                {t('evalLab.compare.changedDimensions')}：{attribution.changedDimensions.join('、')}
+              </Typography>
+            </Alert>
+          )}
+          {attribution.verdict === 'UNKNOWN_UNRECORDED' &&
+            attribution.missingSnapshotDimensions.length > 0 && (
+              <Alert severity="warning" data-testid="compare-missing-snapshot">
+                {t('evalLab.compare.missingSnapshot')}：
+                {attribution.missingSnapshotDimensions.join('、')}
+              </Alert>
+            )}
           {(comparison.attributionWarnings?.length > 0 ||
             comparison.fullyAttributable === false) && (
             <Alert severity="warning" data-testid="compare-attribution-warning">
@@ -285,9 +307,7 @@ export default function EvalAbComparePanel({ meta }) {
                       <TableCell
                         sx={{ fontSize: 12, color: deltaColor(row.delta), fontWeight: 600 }}
                       >
-                        {row.delta == null
-                          ? '—'
-                          : (row.delta > 0 ? '+' : '') + Number(row.delta).toFixed(4)}
+                        {row.delta == null ? '—' : formatMetricDelta(row, locale)}
                       </TableCell>
                     </TableRow>
                   ))}

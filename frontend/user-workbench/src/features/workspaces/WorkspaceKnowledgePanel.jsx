@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, Chip, Paper, Stack, TextField, Typography } from '@mui/material';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { workspacesApi } from '../../api/workspaces';
@@ -22,6 +22,16 @@ export default function WorkspaceKnowledgePanel({ workspaceId }) {
   const [hits, setHits] = useState(null);
   const [xray, setXray] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const searchEpochRef = useRef(0);
+
+  // 切工作区立即作废在途检索，旧响应不得覆盖新工作区结果。
+  useEffect(() => {
+    searchEpochRef.current += 1;
+    setHits(null);
+    setXray(null);
+    setSearching(false);
+  }, [workspaceId]);
 
   const documents = useQuery({
     queryKey: ['workspace-knowledge', workspaceId],
@@ -62,16 +72,34 @@ export default function WorkspaceKnowledgePanel({ workspaceId }) {
 
   const search = async () => {
     if (!query.trim()) return;
+    const epoch = searchEpochRef.current + 1;
+    searchEpochRef.current = epoch;
+    setSearching(true);
     try {
-      const [result, evidence] = await Promise.all([
-        workspacesApi.searchKnowledge(workspaceId, query.trim(), 5),
-        // 同一次检索另取一份带 BM25/向量/RRF 明细的证据，供「召回透视」漏斗使用。
-        memoryApi.knowledgeXray(workspaceId, query.trim(), 5)
-      ]);
-      setHits(result);
+      // W2 单击严格单请求：只调用一次 /knowledge/xray，命中列表从同一响应的 selected 项派生。
+      const evidence = await memoryApi.knowledgeXray(workspaceId, query.trim(), 5);
+      if (epoch !== searchEpochRef.current) return;
       setXray(evidence);
+      setHits(
+        (evidence?.items ?? [])
+          .filter(item => item.selected)
+          .map(item => ({
+            chunkId: item.chunkId,
+            documentId: item.documentId,
+            title: item.title,
+            sourcePath: item.sourcePath,
+            sectionTitle: item.sectionTitle,
+            content: item.content,
+            score: item.score,
+            breakdown: `bm25=${Number(item.bm25 ?? 0).toFixed(2)}, vector=${Number(
+              item.vector ?? 0
+            ).toFixed(2)}, rrf=${Number(item.rrf ?? 0).toFixed(2)}`
+          }))
+      );
     } catch (error) {
-      toast.error(error.message);
+      if (epoch === searchEpochRef.current) toast.error(error.message);
+    } finally {
+      if (epoch === searchEpochRef.current) setSearching(false);
     }
   };
 
@@ -140,7 +168,13 @@ export default function WorkspaceKnowledgePanel({ workspaceId }) {
           sx={{ flex: 1 }}
           slotProps={{ htmlInput: { maxLength: 300 } }}
         />
-        <Button variant="outlined" onClick={search} disabled={!query.trim()}>
+        <Button
+          variant="outlined"
+          onClick={search}
+          disabled={!query.trim()}
+          loading={searching}
+          data-testid="knowledge-xray-search"
+        >
           {t('knowledge.searchAction')}
         </Button>
         {hits && (
@@ -156,6 +190,14 @@ export default function WorkspaceKnowledgePanel({ workspaceId }) {
           </Button>
         )}
       </Stack>
+
+      {xray && !xray.vectorEnabled && (
+        <Alert severity="info" data-testid="knowledge-vector-degraded">
+          {xray.vectorDisabledReason === 'RUNTIME_RAG_NOT_AUTHORIZED'
+            ? t('knowledge.vectorDisabledRuntime')
+            : t('knowledge.vectorDisabledConfig')}
+        </Alert>
+      )}
 
       {xray && (
         <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3 }}>

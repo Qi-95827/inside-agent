@@ -189,6 +189,9 @@ function formatTrendTooltip(metric, points, params) {
       `${L('monitoring.chart.avgDuration')} ${durationMs == null ? '—' : `${durationMs}ms`}`
     ].join('\n');
   }
+  if (point.totalTokens == null) {
+    return [bucketLabel, L('monitoring.chart.tokensMissing')].join('\n');
+  }
   return [
     bucketLabel,
     `${escapeEchartsRichText(L('monitoring.chart.tokens'))} ${toCount(
@@ -246,12 +249,15 @@ function buildTrendSeries(metric, points, colors) {
       name: escapeEchartsRichText(L('monitoring.chart.tokens')),
       type: 'line',
       smooth: false,
-      showSymbol: false,
+      // 孤立 0 点必须可见；null 不插值，折线在缺观测处断开。
+      showSymbol: true,
+      symbol: 'circle',
+      symbolSize: 6,
       connectNulls: false,
       lineStyle: { width: 2.5, color: colors.primary },
       itemStyle: { color: colors.primary },
       areaStyle: { color: colors.primarySoft, opacity: 0.75 },
-      data: points.map(point => toCount(point?.totalTokens))
+      data: points.map(point => (point?.totalTokens == null ? null : toCount(point?.totalTokens)))
     }
   ];
 }

@@ -13,6 +13,7 @@ import {
 } from '@mui/material';
 import ExpandMoreRounded from '@mui/icons-material/ExpandMoreRounded';
 import { useI18n } from '../../i18n/I18nProvider';
+import { pop, push } from '../../components/overlayStack';
 
 export type ApprovalPhase = 'editing' | 'accepted' | 'revalidated' | 'revalidation_denied';
 
@@ -84,8 +85,15 @@ export default function ApprovalFloatingSheet({
   const approvalEpochRef = useRef(0);
   const argsInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const reasonInputRef = useRef<HTMLInputElement | null>(null);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
   const errorField = localError?.field || null;
   const argsError = Boolean(localError) && errorField !== 'reason';
+
+  // 审批片也入栈：其上方打开 ⌘K 时，命令面板关闭后焦点仍回到本浮层原触发控件。
+  useEffect(() => {
+    push('approval-floating-sheet', document.activeElement as HTMLElement | null, sheetRef);
+    return () => pop('approval-floating-sheet');
+  }, []);
 
   useEffect(() => {
     if (!localError) return;
@@ -155,6 +163,7 @@ export default function ApprovalFloatingSheet({
 
   return (
     <Box
+      ref={sheetRef}
       className="ia-glass"
       data-testid="approval-floating-sheet"
       data-approval-id={approval.id}

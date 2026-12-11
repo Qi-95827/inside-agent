@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Alert, Box, Button, Chip, Divider, Stack, Tab, Tabs, Typography } from '@mui/material';
 import AddRounded from '@mui/icons-material/AddRounded';
 import RefreshRounded from '@mui/icons-material/RefreshRounded';
@@ -8,6 +8,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useWorkspaces, useWorkspaceStatus } from '../../hooks/useWorkspaces';
 import { usePageChrome } from '../../layout/pageChrome';
 import EmptyState from '../../components/EmptyState';
+import AccessibleEllipsisText from '../../components/AccessibleEllipsisText';
 import CodeDiffViewer from '../../components/CodeDiffViewer';
 import NewWorkspaceDialog from './NewWorkspaceDialog';
 import WorkspaceFileEditor from './WorkspaceFileEditor';
@@ -46,6 +47,28 @@ export default function WorkspacesPage() {
 
   const list = workspaces.data ?? [];
   const selected = list.find(item => item.id === selectedId) ?? null;
+  const hasSnapshot = Boolean(status.data);
+  // W1 五态严格互斥机：双失败子态由“是否持有旧快照”区分，绝不把未知状态渲染成绿色干净。
+  const statusState = useMemo(() => {
+    if (status.isError) return 'STALE_ERROR';
+    if (status.isLoading && !hasSnapshot) return 'INITIAL_LOADING';
+    if (status.isFetching && hasSnapshot) return 'REFRESHING';
+    if (!hasSnapshot) return 'INITIAL_LOADING';
+    return status.data?.changes ? 'DIRTY' : 'CLEAN';
+  }, [hasSnapshot, status.data?.changes, status.isError, status.isFetching, status.isLoading]);
+  const statusRefreshing = statusState === 'INITIAL_LOADING' || statusState === 'REFRESHING';
+  const statusUnknown = statusState === 'STALE_ERROR';
+  const commitBlocked = statusState !== 'CLEAN' && statusState !== 'DIRTY';
+  const staleSnapshot = statusState === 'STALE_ERROR' && hasSnapshot;
+  const firstReadFailed = statusState === 'STALE_ERROR' && !hasSnapshot;
+
+  const refreshStatus = () => {
+    queryClient.invalidateQueries({ queryKey: ['workspace-status', selectedId] });
+    queryClient.invalidateQueries({ queryKey: ['workspace-approvals', selectedId] });
+    queryClient.invalidateQueries({ queryKey: ['workspace-commits', selectedId] });
+    queryClient.invalidateQueries({ queryKey: ['workspace-deliveries', selectedId] });
+    queryClient.invalidateQueries({ queryKey: ['workspace-untracked', selectedId] });
+  };
 
   const select = id => {
     setSelectedId(id);
@@ -133,12 +156,10 @@ export default function WorkspacesPage() {
                         }}
                       />
 
-                      <Typography
-                        noWrap
-                        sx={{ fontSize: 13, fontWeight: active ? 600 : 500, flex: 1, minWidth: 0 }}
-                      >
-                        {item.branchName}
-                      </Typography>
+                      <AccessibleEllipsisText
+                        text={item.branchName}
+                        sx={{ fontSize: 13, fontWeight: active ? 600 : 500, flex: 1 }}
+                      />
                     </Stack>
                     <Typography
                       variant="caption"
@@ -219,23 +240,7 @@ export default function WorkspacesPage() {
                       variant="outlined"
                       startIcon={<RefreshRounded />}
                       sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}
-                      onClick={() => {
-                        queryClient.invalidateQueries({
-                          queryKey: ['workspace-status', selectedId]
-                        });
-                        queryClient.invalidateQueries({
-                          queryKey: ['workspace-approvals', selectedId]
-                        });
-                        queryClient.invalidateQueries({
-                          queryKey: ['workspace-commits', selectedId]
-                        });
-                        queryClient.invalidateQueries({
-                          queryKey: ['workspace-deliveries', selectedId]
-                        });
-                        queryClient.invalidateQueries({
-                          queryKey: ['workspace-untracked', selectedId]
-                        });
-                      }}
+                      onClick={refreshStatus}
                     >
                       {t('workspace.refresh')}
                     </Button>
@@ -259,17 +264,64 @@ export default function WorkspacesPage() {
                 <Box sx={{ p: { xs: 2, sm: 2.5 } }}>
                   {tab === 'overview' &&
                     (() => {
-                      const statusRefreshing = status.isFetching || status.isLoading;
-                      const statusUnknown = !statusRefreshing && (status.isError || !status.data);
-                      const hasStaleDiff = status.isError && Boolean(status.data?.diff);
+                      const hasStaleDiff = staleSnapshot && Boolean(status.data?.diff);
                       return (
                         <Stack spacing={1.5}>
-                          {status.isLoading && (
-                            <Typography variant="body2" color="text.secondary">
-                              {t('workspace.loadingStatus')}
+                          {firstReadFailed && (
+                            <Alert
+                              severity="error"
+                              data-testid="workspace-status-error-card"
+                              action={
+                                <Button color="inherit" size="small" onClick={refreshStatus}>
+                                  {t('workspace.retryRefresh')}
+                                </Button>
+                              }
+                            >
+                              <Typography sx={{ fontWeight: 600 }}>
+                                {t('workspace.firstReadFailedTitle')}
+                              </Typography>
+                              <Typography variant="body2">
+                                {status.error?.message || t('workspace.firstReadFailedBody')}
+                              </Typography>
+                            </Alert>
+                          )}
+                          {staleSnapshot && (
+                            <Alert
+                              severity="warning"
+                              data-testid="workspace-stale-banner"
+                              action={
+                                <Button color="inherit" size="small" onClick={refreshStatus}>
+                                  {t('workspace.retryRefresh')}
+                                </Button>
+                              }
+                            >
+                              <Typography sx={{ fontWeight: 600 }}>
+                                {t('workspace.staleBanner')}
+                              </Typography>
+                              <Typography
+                                variant="caption"
+                                sx={{ display: 'block', fontFamily: googleTokens.mono }}
+                                data-testid="workspace-stale-snapshot-meta"
+                              >
+                                {t('workspace.cachedSnapshot', {
+                                  time: dateTime(status.dataUpdatedAt, locale),
+                                  sha: status.data?.sha256 || '—'
+                                })}
+                              </Typography>
+                            </Alert>
+                          )}
+                          {statusState === 'INITIAL_LOADING' && (
+                            <Typography
+                              variant="body2"
+                              color="text.secondary"
+                              data-testid="workspace-status-loading"
+                            >
+                              {t('workspace.initialLoading')}
                             </Typography>
                           )}
-                          {status.isError && <Alert severity="error">{status.error.message}</Alert>}
+                          {status.isError && !firstReadFailed && (
+                            <Alert severity="error">{status.error.message}</Alert>
+                          )}
                           {!status.isError && status.data?.baseChanged && (
                             <Alert severity="warning">{t('workspace.baseChanged')}</Alert>
                           )}
@@ -296,35 +348,39 @@ export default function WorkspacesPage() {
                                 time: dateTime(selected.createdAt, locale)
                               })}
                             />
-                            <Chip
-                              size="small"
-                              data-testid="workspace-clean-chip"
-                              label={
-                                statusRefreshing
-                                  ? t('workspace.statusRefreshing')
-                                  : statusUnknown
-                                    ? t('workspace.statusUnknown')
-                                    : status.data?.changes
-                                      ? t('workspace.hasChanges')
-                                      : t('workspace.clean')
-                              }
-                              sx={{
-                                bgcolor: statusRefreshing
-                                  ? 'action.hover'
-                                  : statusUnknown
-                                    ? 'var(--wb-error-bg)'
-                                    : status.data?.changes
-                                      ? 'var(--wb-warning-bg)'
-                                      : 'var(--wb-success-bg)',
-                                color: statusRefreshing
-                                  ? 'text.secondary'
-                                  : statusUnknown
-                                    ? 'var(--wb-error-fg)'
-                                    : status.data?.changes
-                                      ? 'var(--wb-warning-fg)'
-                                      : 'var(--wb-success-fg)'
-                              }}
-                            />
+                            {!firstReadFailed && (
+                              <Chip
+                                size="small"
+                                data-testid="workspace-clean-chip"
+                                label={
+                                  statusState === 'INITIAL_LOADING'
+                                    ? t('workspace.loadingStatus')
+                                    : statusRefreshing
+                                      ? t('workspace.statusRefreshing')
+                                      : statusUnknown
+                                        ? t('workspace.statusUnknown')
+                                        : status.data?.changes
+                                          ? t('workspace.hasChanges')
+                                          : t('workspace.clean')
+                                }
+                                sx={{
+                                  bgcolor: statusRefreshing
+                                    ? 'action.hover'
+                                    : statusUnknown
+                                      ? 'var(--wb-error-bg)'
+                                      : status.data?.changes
+                                        ? 'var(--wb-warning-bg)'
+                                        : 'var(--wb-success-bg)',
+                                  color: statusRefreshing
+                                    ? 'text.secondary'
+                                    : statusUnknown
+                                      ? 'var(--wb-error-fg)'
+                                      : status.data?.changes
+                                        ? 'var(--wb-warning-fg)'
+                                        : 'var(--wb-success-fg)'
+                                }}
+                              />
+                            )}
                           </Stack>
                           <Box>
                             <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
@@ -386,7 +442,13 @@ export default function WorkspacesPage() {
                   {tab === 'memory' && <WorkspaceMemoryPanel workspaceId={selectedId} />}
                   {tab === 'knowledge' && <WorkspaceKnowledgePanel workspaceId={selectedId} />}
                   {tab === 'insight' && <MemoryAndChunksPanel workspaceId={selectedId} />}
-                  {tab === 'git' && <WorkspaceGitPanel workspace={selected} />}
+                  {tab === 'git' && (
+                    <WorkspaceGitPanel
+                      workspace={selected}
+                      statusState={statusState}
+                      commitBlocked={commitBlocked}
+                    />
+                  )}
                 </Box>
               </>
             )}

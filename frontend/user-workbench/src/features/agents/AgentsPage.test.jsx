@@ -106,6 +106,26 @@ describe('AgentsPage 新建与编辑弹窗', () => {
     expect(screen.getAllByText('工具 0').length).toBeGreaterThan(0);
   });
 
+  it('C2 右侧浮空详情片内嵌 4 层中性灰权限漏斗，未授予工具不标红', async () => {
+    agents = [
+      {
+        id: 'a-funnel',
+        name: '漏斗 Agent',
+        status: 'DRAFT',
+        currentVersion: 1,
+        permissionRole: 'ANALYST',
+        skills: [],
+        tools: [],
+        definitionRef: null
+      }
+    ];
+    renderPage();
+    expect(await screen.findByTestId('agent-floating-detail')).toBeInTheDocument();
+    expect(screen.getByTestId('agent-funnel-layer-1')).toBeInTheDocument();
+    expect(screen.getByTestId('agent-funnel-layer-4')).toBeInTheDocument();
+    expect(screen.getByTestId('agent-floating-detail')).toHaveTextContent('中性灰');
+  });
+
   it('新建 Agent 保存载荷纯净且默认 v2 协议', async () => {
     const user = userEvent.setup({ delay: null });
     renderPage();

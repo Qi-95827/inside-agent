@@ -686,7 +686,8 @@ public class BlueprintLaunchService {
         Map.of(),
         Map.of(),
         connectionId,
-        dev.workbench.framework.prompt.PromptResourceLoader.ZH_CN);
+        dev.workbench.framework.prompt.PromptResourceLoader.ZH_CN,
+        Boolean.TRUE.equals(request.runtimeRagEnabled()));
   }
 
   /** 工作区归属校验：不属于当前账号一律 404，不泄露存在性。 */
@@ -711,6 +712,9 @@ public class BlueprintLaunchService {
     // 升级前旧摘要没有该键：只有显式填写预算时才参与摘要，保证无预算请求仍命中历史幂等记录。
     if (request.maxCostMicros() != null)
       canonical.put("maxCostMicros", request.maxCostMicros());
+    // 升级前旧摘要没有该键：只有显式 true 才参与摘要，null/false 必须保持历史摘要字节一致。
+    if (Boolean.TRUE.equals(request.runtimeRagEnabled()))
+      canonical.put("runtimeRagEnabled", true);
     return dev.workbench.framework.tool.CanonicalJson.digest(json, canonical);
   }
 

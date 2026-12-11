@@ -114,7 +114,13 @@ export default function SettingsPage() {
 
           <McpServerPanel />
 
-          <RagEmbeddingPanel />
+          {user?.role === 'ADMIN' ? (
+            <RagEmbeddingPanel />
+          ) : (
+            <Alert severity="info" data-testid="settings-admin-ops-note">
+              {t('settings.adminOpsOnly')}
+            </Alert>
+          )}
 
           <Box
             sx={{

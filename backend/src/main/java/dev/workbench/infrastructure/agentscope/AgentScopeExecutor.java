@@ -260,7 +260,8 @@ public class AgentScopeExecutor implements AgentExecutor {
             failure,
             scopedWrites,
             request.locale(),
-            request.context().runId());
+            request.context().runId(),
+            request.runtimeRagEnabled());
     // 统一混合装配：内置、私有文件/写入/HTTP 与 MCP 子集同存于一个 Toolkit，不再二选一。
     var grants = new java.util.ArrayList<dev.workbench.framework.tool.EffectiveToolGrant>();
     for (var kind : assembly.builtinTools()) {

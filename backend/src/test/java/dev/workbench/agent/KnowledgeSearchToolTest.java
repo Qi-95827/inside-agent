@@ -89,6 +89,14 @@ class KnowledgeSearchToolTest {
   }
 
   @Test
+  void authorizedRuntimeRagPassesExplicitTrueToTheService() throws Exception {
+    when(rag.retrieveWithEvidence("ws-1", "排序", 5, true)).thenReturn(evidence());
+    var spec = KnowledgeSearchTool.specification(rag, "ws-1", "zh-CN", true);
+    spec.action().execute(Map.of("query", "排序"), () -> {});
+    verify(rag).retrieveWithEvidence("ws-1", "排序", 5, true);
+  }
+
+  @Test
   void modelFacingSummaryCarriesCountsAndNoPassageBodies() throws Exception {
     when(rag.retrieveWithEvidence("ws-1", "排序", 5)).thenReturn(evidence());
     var spec = KnowledgeSearchTool.specification(rag, "ws-1", "zh-CN");

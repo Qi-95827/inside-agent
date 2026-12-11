@@ -1,4 +1,4 @@
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { Box, Drawer } from '@mui/material';
 import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
@@ -7,6 +7,7 @@ import FloatingDock from './FloatingDock';
 import RouteFallback from './RouteFallback';
 import ErrorBoundary from '../components/ErrorBoundary';
 import CommandPalette from '../components/CommandPalette';
+import { isTop, pop, push } from '../components/overlayStack';
 import { PageChromeProvider } from './pageChrome';
 import { googleTokens } from '../theme/googleTheme';
 import { readSidebarCollapsed, writeSidebarCollapsed } from './navPreferences';
@@ -23,7 +24,19 @@ export default function WorkbenchShell() {
   const [, setCollapsed] = useState(() => readSidebarCollapsed());
   // 命令面板由壳层持有开关：顶栏按钮与全局 Ctrl/⌘+K 共用同一份状态。
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const navDrawerRef = useRef(null);
   const location = useLocation();
+
+  // 移动导航抽屉也入栈：其上方打开 ⌘K 时，命令面板关闭只弹自己，不连带关闭抽屉。
+  useEffect(() => {
+    if (!navOpen) return undefined;
+    push(
+      'mobile-nav-drawer',
+      document.activeElement instanceof HTMLElement ? document.activeElement : null,
+      navDrawerRef
+    );
+    return () => pop('mobile-nav-drawer');
+  }, [navOpen]);
 
   const handleToggleCollapsed = () => {
     setCollapsed(previous => {
@@ -83,9 +96,15 @@ export default function WorkbenchShell() {
 
         <Drawer
           open={navOpen}
-          onClose={() => setNavOpen(false)}
+          onClose={(_event, reason) => {
+            if (reason === 'escapeKeyDown' && !isTop('mobile-nav-drawer')) return;
+            setNavOpen(false);
+          }}
           slotProps={{
-            paper: { sx: { width: 260, bgcolor: googleTokens.sidebar, backgroundImage: 'none' } }
+            paper: {
+              ref: navDrawerRef,
+              sx: { width: 260, bgcolor: googleTokens.sidebar, backgroundImage: 'none' }
+            }
           }}
         >
           <Sidebar onNavigate={() => setNavOpen(false)} />

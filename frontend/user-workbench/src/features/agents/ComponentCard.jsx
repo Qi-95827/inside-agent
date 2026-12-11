@@ -10,15 +10,26 @@ export default function ComponentCard({
   onPublish,
   onArchive,
   onVersions,
-  extraActions
+  extraActions,
+  onSelect
 }) {
   return (
     <Box
+      onClick={onSelect}
+      role={onSelect ? 'button' : undefined}
+      tabIndex={onSelect ? 0 : undefined}
+      onKeyDown={event => {
+        if (onSelect && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          onSelect();
+        }
+      }}
       sx={{
         bgcolor: 'var(--wb-surface)',
         border: `1px solid ${googleTokens.outline}`,
         borderRadius: 4,
-        p: { xs: 2, sm: 2.25 }
+        p: { xs: 2, sm: 2.25 },
+        cursor: onSelect ? 'pointer' : 'default'
       }}
     >
       <Stack
@@ -51,16 +62,43 @@ export default function ComponentCard({
           )}
         </Stack>
         <Stack direction="row" spacing={0.5} sx={{ flexShrink: 0 }}>
-          <Button size="small" onClick={onEdit}>
+          <Button
+            size="small"
+            onClick={event => {
+              event.stopPropagation();
+              onEdit();
+            }}
+          >
             编辑
           </Button>
-          <Button size="small" variant="outlined" onClick={onPublish}>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={event => {
+              event.stopPropagation();
+              onPublish();
+            }}
+          >
             发布
           </Button>
-          <Button size="small" color="inherit" onClick={onVersions}>
+          <Button
+            size="small"
+            color="inherit"
+            onClick={event => {
+              event.stopPropagation();
+              onVersions();
+            }}
+          >
             版本
           </Button>
-          <Button size="small" color="inherit" onClick={onArchive}>
+          <Button
+            size="small"
+            color="inherit"
+            onClick={event => {
+              event.stopPropagation();
+              onArchive();
+            }}
+          >
             归档
           </Button>
           {extraActions}

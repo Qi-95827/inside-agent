@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Box, Button, Chip, Stack, Typography } from '@mui/material';
 import ArrowBackRounded from '@mui/icons-material/ArrowBackRounded';
 import { useI18n } from '../../i18n/I18nProvider';
+import { isTop, pop, push } from '../../components/overlayStack';
 import GatePipeline from './glassbox/GatePipeline';
 import type { RawGatewayCheck } from './glassbox/gatewayCheckProjection';
 
@@ -77,6 +78,7 @@ export default function MicroscopeOverlay({
   const [tab, setTab] = useState<MicroscopeTab>(initialTab);
   const frozen = useRef<MicroscopeOriginSnapshot | null>(null);
   const wasOpen = useRef(false);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
 
   // 只在 open 由 false → true 时冻结一次来源快照；打开期间的 SSE/重渲染绝不覆写。
   useEffect(() => {
@@ -108,8 +110,15 @@ export default function MicroscopeOverlay({
 
   useEffect(() => {
     if (!open) return undefined;
+    const trigger = triggerElement ?? triggerElementRef?.current ?? null;
+    push('microscope', trigger, overlayRef);
+    return () => pop('microscope');
+  }, [open, triggerElement, triggerElementRef]);
+
+  useEffect(() => {
+    if (!open) return undefined;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && isTop('microscope')) {
         event.stopPropagation();
         close();
       }
@@ -159,6 +168,7 @@ export default function MicroscopeOverlay({
 
   return (
     <Box
+      ref={overlayRef}
       data-testid="microscope-overlay"
       data-origin-route={snapshot?.originRoute ?? originRoute}
       data-selected-node={snapshot?.selectedNodeId ?? selectedNodeId ?? ''}

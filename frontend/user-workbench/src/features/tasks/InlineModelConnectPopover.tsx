@@ -16,6 +16,7 @@ import {
 } from '@mui/material';
 import { modelConnectionsApi } from '../../api/modelConnections';
 import { useI18n } from '../../i18n/I18nProvider';
+import { isTop, pop, push } from '../../components/overlayStack';
 
 /** 面板意图：`configure` 仅保存连接；`run` 额外提供「保存并运行」。 */
 export type ModelConnectIntent = 'configure' | 'run';
@@ -92,6 +93,7 @@ export default function InlineModelConnectPopover({
   const probeEpochRef = useRef(0);
   const sessionEpochRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const paperRef = useRef<HTMLDivElement | null>(null);
 
   const provider =
     providers.find((item: ProviderPreset) => item.providerType === providerType) ?? providers[0];
@@ -132,6 +134,13 @@ export default function InlineModelConnectPopover({
     setBusy(false);
     setTesting(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    push('inline-model-connect', trigger, paperRef);
+    return () => pop('inline-model-connect');
   }, [open]);
 
   useEffect(
@@ -215,9 +224,14 @@ export default function InlineModelConnectPopover({
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={(_event, reason) => {
+        // 命令面板在栈顶时，下层浮层不得响应 Esc 被连带关闭。
+        if (reason === 'escapeKeyDown' && !isTop('inline-model-connect')) return;
+        onClose();
+      }}
       fullWidth
       maxWidth="sm"
+      slotProps={{ paper: { ref: paperRef } }}
       data-testid="inline-model-connect"
     >
       <DialogTitle>

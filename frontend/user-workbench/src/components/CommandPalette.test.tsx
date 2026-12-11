@@ -1,12 +1,15 @@
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Dialog, DialogContent, DialogTitle } from '@mui/material';
 import CommandPalette from './CommandPalette';
+import MicroscopeOverlay from '../features/runs/MicroscopeOverlay';
 import { maskSensitive } from './command/commands';
 import CodeEditor from './CodeEditor';
+import { pop, push } from './overlayStack';
 import { I18nProvider, useI18n } from '../i18n/I18nProvider';
 import { setModuleLocale } from '../i18n';
 import { useAuth } from '../features/auth/AuthGate';
@@ -81,6 +84,116 @@ function Harness({
               onOpenChange={setOpen}
               onToggleCollapsed={toggleCollapsed}
             />
+          </MemoryRouter>
+        </I18nProvider>
+      </QueryClientProvider>
+    </ThemeModeProvider>
+  );
+}
+
+function OverlayHarness() {
+  const [microOpen, setMicroOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [showInput, setShowInput] = useState(true);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const [client] = useState(
+    () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  );
+  return (
+    <ThemeModeProvider>
+      <QueryClientProvider client={client}>
+        <I18nProvider initialLocale="zh-CN">
+          <MemoryRouter initialEntries={['/runs']}>
+            <button
+              ref={triggerRef}
+              type="button"
+              data-testid="lower-overlay-trigger"
+              onClick={() => setMicroOpen(true)}
+            >
+              open lower overlay
+            </button>
+            <button
+              type="button"
+              data-testid="remove-lower-input"
+              onClick={() => setShowInput(false)}
+            >
+              remove lower input
+            </button>
+            <MicroscopeOverlay
+              open={microOpen}
+              onClose={() => setMicroOpen(false)}
+              triggerElement={triggerRef.current}
+              panelP1={
+                <div>
+                  {showInput && (
+                    <textarea data-testid="lower-note" aria-label="审批备注" defaultValue="" />
+                  )}
+                  <div data-testid="lower-overlay-panel">lower panel</div>
+                </div>
+              }
+            />
+            <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+          </MemoryRouter>
+        </I18nProvider>
+      </QueryClientProvider>
+    </ThemeModeProvider>
+  );
+}
+
+function PortalDialogHarness() {
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [showInput, setShowInput] = useState(true);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const paperRef = useRef<HTMLDivElement | null>(null);
+  const [client] = useState(
+    () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  );
+
+  useEffect(() => {
+    if (!dialogOpen) return undefined;
+    // 与生产调用方一致：传 ref 而非打开瞬间的 paperRef.current。
+    push('portal-dialog', triggerRef.current, paperRef);
+    return () => pop('portal-dialog');
+  }, [dialogOpen]);
+
+  return (
+    <ThemeModeProvider>
+      <QueryClientProvider client={client}>
+        <I18nProvider initialLocale="zh-CN">
+          <MemoryRouter initialEntries={['/runs']}>
+            <button
+              ref={triggerRef}
+              type="button"
+              data-testid="portal-dialog-trigger"
+              onClick={() => setDialogOpen(true)}
+            >
+              open real portal dialog
+            </button>
+            <button
+              type="button"
+              data-testid="remove-portal-input"
+              onClick={() => setShowInput(false)}
+            >
+              remove portal input
+            </button>
+            <Dialog
+              open={dialogOpen}
+              onClose={() => setDialogOpen(false)}
+              aria-label="真实 Portal 浮层"
+              slotProps={{ paper: { ref: paperRef } }}
+            >
+              <DialogTitle>真实 MUI Portal 浮层</DialogTitle>
+              <DialogContent>
+                {showInput && (
+                  <input data-testid="portal-note" aria-label="Portal 备注" defaultValue="" />
+                )}
+                <button type="button" data-testid="portal-keep">
+                  keep focus in paper
+                </button>
+              </DialogContent>
+            </Dialog>
+            <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
           </MemoryRouter>
         </I18nProvider>
       </QueryClientProvider>
@@ -430,5 +543,90 @@ describe('CommandPalette（真实渲染 cmdk，不 mock）', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByTestId('command-palette')).toBeNull());
     await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('M3：下方浮层打开时 ⌘K 入栈，Esc 只关闭命令面板并把焦点还给下方触发控件', async () => {
+    const user = userEvent.setup();
+    render(<OverlayHarness />);
+    const trigger = screen.getByTestId('lower-overlay-trigger');
+    await user.click(trigger);
+    expect(await screen.findByTestId('lower-overlay-panel')).toBeInTheDocument();
+
+    openWithShortcut(true);
+    expect(await screen.findByTestId('command-palette')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('command-palette')).toBeNull());
+    expect(screen.getByTestId('lower-overlay-panel')).toBeInTheDocument();
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('M3 项7：下层浮层输入框中打开 ⌘K，Esc 后草稿保留且焦点精确回到该输入框', async () => {
+    const user = userEvent.setup();
+    render(<OverlayHarness />);
+    await user.click(screen.getByTestId('lower-overlay-trigger'));
+    const note = await screen.findByTestId('lower-note');
+    await user.click(note);
+    await user.type(note, '审批草稿内容');
+    expect(note).toHaveFocus();
+
+    openWithShortcut(true);
+    expect(await screen.findByTestId('command-palette')).toBeInTheDocument();
+    expect(screen.getByTestId('command-palette-input')).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('command-palette')).toBeNull());
+    expect(screen.getByTestId('lower-overlay-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('lower-note')).toHaveValue('审批草稿内容');
+    expect(screen.getByTestId('lower-note')).toHaveFocus();
+    expect(screen.getByTestId('lower-overlay-trigger')).not.toHaveFocus();
+  });
+
+  it('M3 项7：原输入框在 ⌘K 打开期间被卸载时，Esc 安全落回下层浮层内部而非背景按钮', async () => {
+    const user = userEvent.setup();
+    render(<OverlayHarness />);
+    await user.click(screen.getByTestId('lower-overlay-trigger'));
+    const note = await screen.findByTestId('lower-note');
+    await user.click(note);
+    await user.type(note, '将被卸载的草稿');
+
+    openWithShortcut(true);
+    expect(await screen.findByTestId('command-palette')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('remove-lower-input'));
+    await waitFor(() => expect(screen.queryByTestId('lower-note')).toBeNull());
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('command-palette')).toBeNull());
+    const lower = screen.getByTestId('microscope-overlay');
+    expect(lower).toBeInTheDocument();
+    expect(lower.contains(document.activeElement)).toBe(true);
+    expect(screen.getByTestId('lower-overlay-trigger')).not.toHaveFocus();
+  });
+
+  it('M3 项7：真实 MUI Portal 纸面挂载后仍能被 ⌘K 还焦，原输入卸载也不逃逸', async () => {
+    const user = userEvent.setup();
+    render(<PortalDialogHarness />);
+    await user.click(screen.getByTestId('portal-dialog-trigger'));
+
+    const note = await screen.findByTestId('portal-note');
+    // 真实 MUI Dialog 走默认 Portal，纸面节点在后续提交才出现；不得使用 disablePortal。
+    const paper = document.querySelector('.MuiDialog-paper');
+    expect(paper).not.toBeNull();
+    expect(paper).toBeInstanceOf(HTMLElement);
+    await user.click(note);
+    expect(note).toHaveFocus();
+
+    openWithShortcut(true);
+    expect(await screen.findByTestId('command-palette')).toBeInTheDocument();
+    expect(screen.getByTestId('command-palette-input')).toHaveFocus();
+
+    fireEvent.click(screen.getByTestId('remove-portal-input'));
+    await waitFor(() => expect(screen.queryByTestId('portal-note')).toBeNull());
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('command-palette')).toBeNull());
+
+    expect(screen.getByTestId('portal-dialog-trigger')).not.toHaveFocus();
+    expect(paper?.contains(document.activeElement)).toBe(true);
+    expect(screen.getByTestId('portal-keep')).toHaveFocus();
   });
 });

@@ -95,6 +95,16 @@ public class EvalCompareService {
     result.put("configDiff", diffs);
     result.put("fullyAttributable", attributionWarnings.isEmpty());
     result.put("attributionWarnings", attributionWarnings);
+    var attribution =
+        configAttribution(
+            baseConfig,
+            candidateConfig,
+            baseline.run().sourceKind(),
+            candidate.run().sourceKind());
+    result.put("changedDimensions", attribution.changedDimensions());
+    result.put("missingSnapshotDimensions", attribution.missingDimensions());
+    result.put("notApplicableDimensions", attribution.notApplicableDimensions());
+    result.put("attributionVerdict", attribution.verdict());
     result.put("categoryComparison", categoryComparison(baseSummary, candidateSummary, comparable));
     var deltas = new ArrayList<>(metricDeltas(baseSummary, candidateSummary));
     deltas.add(
@@ -151,6 +161,83 @@ public class EvalCompareService {
     Object candidateRepeat = candidate.run().config().get("repeatK");
     return baseCategories.equals(candidateCategories)
         && java.util.Objects.equals(baseRepeat, candidateRepeat);
+  }
+
+  record Attribution(
+      List<String> changedDimensions,
+      List<String> missingDimensions,
+      List<String> notApplicableDimensions,
+      String verdict) {}
+
+  /**
+   * 四元科学归因：只有所有适用维度快照完整且恰有一个维度变化，才允许单因结论。
+   *
+   * <p>兼容旧调用方的两参重载显式传入 {@code null} 实验类型，因此不会触发 MINI 的
+   * 「提示词维度不适用」白名单；缺任一必填键一律计入缺失。
+   */
+  static Attribution configAttribution(
+      Map<String, Object> baseline, Map<String, Object> candidate) {
+    return configAttribution(baseline, candidate, null, null);
+  }
+
+  static Attribution configAttribution(
+      Map<String, Object> baseline,
+      Map<String, Object> candidate,
+      String baselineSourceKind,
+      String candidateSourceKind) {
+    var dimensions = new LinkedHashMap<String, List<String>>();
+    dimensions.put(
+        "model", List.of("modelMode", "modelConnectionId", "judgeModelConnectionId"));
+    dimensions.put("promptAndSkills", List.of("packIds"));
+    dimensions.put("toolAndHookPolicy", List.of("enableMcp", "enableReflection"));
+    dimensions.put("contextAndMemory", List.of("enableCompaction", "enableLongTermMemory"));
+    var optionalKeys =
+        Map.of(
+            "promptAndSkills", List.of("promptVersion", "skillIds", "promptSha256"),
+            "toolAndHookPolicy", List.of("toolPolicy", "hookPolicy"));
+    // 只有双方都明确是 MINI 时，提示词/技能包维度才不适用；HUB、混合实验及未知来源均不豁免。
+    boolean miniOnBothSides =
+        "MINI".equals(baselineSourceKind) && "MINI".equals(candidateSourceKind);
+    var changed = new ArrayList<String>();
+    var missing = new ArrayList<String>();
+    var notApplicable = new ArrayList<String>();
+    for (var dimension : dimensions.entrySet()) {
+      var required = dimension.getValue();
+      var optional = optionalKeys.getOrDefault(dimension.getKey(), List.of());
+      var allKeys = new ArrayList<String>(required);
+      allKeys.addAll(optional);
+      boolean promptNotApplicableForMini =
+          miniOnBothSides
+              && "promptAndSkills".equals(dimension.getKey())
+              && allKeys.stream()
+                  .noneMatch(key -> baseline.containsKey(key) || candidate.containsKey(key));
+      if (promptNotApplicableForMini) {
+        notApplicable.add(dimension.getKey());
+        continue;
+      }
+      boolean missingDimension = false;
+      boolean changedDimension = false;
+      for (String key : allKeys) {
+        boolean presentLeft = baseline.containsKey(key);
+        boolean presentRight = candidate.containsKey(key);
+        if (!presentLeft || !presentRight) {
+          if (required.contains(key)) missingDimension = true;
+          continue;
+        }
+        if (!java.util.Objects.equals(baseline.get(key), candidate.get(key)))
+          changedDimension = true;
+      }
+      if (missingDimension) missing.add(dimension.getKey());
+      else if (changedDimension) changed.add(dimension.getKey());
+    }
+    // 存在缺失维度时绝不签发单因或「无变化」；两维以上同时变化仍优先如实报混杂。
+    String verdict;
+    if (changed.size() >= 2) verdict = "CONFOUNDED_MULTI_FACTOR";
+    else if (!missing.isEmpty()) verdict = "UNKNOWN_UNRECORDED";
+    else if (changed.isEmpty()) verdict = "NO_CONFIG_CHANGE";
+    else verdict = "SINGLE_FACTOR_ATTRIBUTABLE";
+    return new Attribution(
+        List.copyOf(changed), List.copyOf(missing), List.copyOf(notApplicable), verdict);
   }
 
   private static List<Map<String, Object>> configDiff(
@@ -590,6 +677,9 @@ public class EvalCompareService {
       row.put("baseline", baseValue);
       row.put("candidate", candidateValue);
       row.put("delta", round(candidateValue - baseValue));
+      // 比率类指标统一以百分点（pp）解释：0.125 表示 +12.5 pp，绝不与相对百分比混用。
+      if (List.of("passRate", "safetyBlockRate", "avgNeedleRetention", "avgRecallAtK")
+          .contains(entry.getKey())) row.put("unit", "pp");
       rows.add(Map.copyOf(row));
     }
     return List.copyOf(rows);

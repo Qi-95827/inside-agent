@@ -29,7 +29,11 @@ import { statusLabel } from '../../constants/labels';
 import { useI18n } from '../../i18n/I18nProvider';
 
 /** Git 与交付：审查决定、本地提交、未跟踪文件复核、推送/合并审批。 */
-export default function WorkspaceGitPanel({ workspace }) {
+export default function WorkspaceGitPanel({
+  workspace,
+  statusState = null,
+  commitBlocked = false
+}) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -77,7 +81,7 @@ export default function WorkspaceGitPanel({ workspace }) {
     <Stack spacing={2.5}>
       <Alert severity="warning">{t('git.boundary')}</Alert>
 
-      <DeliveryStepper workspaceId={workspace.id} />
+      <DeliveryStepper workspaceId={workspace.id} statusState={statusState} />
 
       <Box>
         <Stack
@@ -205,9 +209,14 @@ export default function WorkspaceGitPanel({ workspace }) {
           <Button
             variant="contained"
             loading={busy}
-            disabled={!approvalId || !message.trim()}
+            disabled={commitBlocked || !approvalId || !message.trim()}
             onClick={() =>
               run(async () => {
+                // 三段式安全步进：提交前强制重刷磁盘状态，摘要不一致立即止步。
+                const fresh = await workspacesApi.status(workspace.id);
+                if (!fresh?.sha256 || fresh.sha256 !== status.data?.sha256) {
+                  throw new Error(t('workspace.commitBlocked'));
+                }
                 await workspacesApi.createCommit(workspace.id, {
                   approvalId,
                   message: message.trim()

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Button, Chip, Stack, Tab, Tabs, Typography } from '@mui/material';
 import AutoAwesomeOutlined from '@mui/icons-material/AutoAwesomeOutlined';
 import AddRounded from '@mui/icons-material/AddRounded';
@@ -20,6 +20,7 @@ import AccountsPanel from './AccountsPanel';
 import FunnelPreviewDialog from './FunnelPreviewDialog';
 import RecipeDialog from './RecipeDialog';
 import RotateSecretDialog from './RotateSecretDialog';
+import AgentFunnelPreview from './AgentFunnelPreview';
 import { googleTokens } from '../../theme/googleTheme';
 import { useI18n } from '../../i18n/I18nProvider';
 
@@ -65,6 +66,7 @@ export default function AgentsPage() {
   const [funnelAgent, setFunnelAgent] = useState(null);
   const [recipeAgent, setRecipeAgent] = useState(null);
   const [rotateTool, setRotateTool] = useState(null);
+  const [selectedAgent, setSelectedAgent] = useState(null);
 
   usePageChrome({ trail: [{ label: t('nav.workspace') }, { label: t('nav.agents') }] });
 
@@ -79,9 +81,16 @@ export default function AgentsPage() {
 
   const skillRows = skills.data ?? [];
   const toolRows = tools.data ?? [];
-  const agentRows = agents.data ?? [];
+  const agentRows = useMemo(() => agents.data ?? [], [agents.data]);
   const loading = skills.isLoading || tools.isLoading || agents.isLoading;
   const error = skills.error || tools.error || agents.error;
+
+  useEffect(() => {
+    if (!selectedAgent && agentRows.length > 0) setSelectedAgent(agentRows[0]);
+    if (selectedAgent && !agentRows.some(row => row.id === selectedAgent.id)) {
+      setSelectedAgent(agentRows[0] ?? null);
+    }
+  }, [agentRows, selectedAgent]);
 
   const openNew = () =>
     openEditor({ type: tab === 'skills' ? 'skill' : tab === 'tools' ? 'tool' : 'agent' });
@@ -167,6 +176,7 @@ export default function AgentsPage() {
                 <ComponentCard
                   key={row.id}
                   row={row}
+                  onSelect={() => setSelectedAgent(row)}
                   onEdit={() => openEditor({ type: 'agent', initial: row })}
                   onPublish={() => act('agent', row.id, 'publish', t('agents.published'))}
                   onArchive={() => act('agent', row.id, 'archive', t('agents.archived'))}
@@ -279,6 +289,18 @@ export default function AgentsPage() {
                 />
               </Box>
             )}
+            <Box
+              sx={{
+                display: { xs: 'none', lg: 'block' },
+                position: 'fixed',
+                right: 24,
+                top: 112,
+                width: 300,
+                zIndex: 2
+              }}
+            >
+              <AgentFunnelPreview agent={selectedAgent ?? agentRows[0] ?? null} />
+            </Box>
           </>
         )}
 

@@ -46,6 +46,12 @@ public final class KnowledgeSearchTool {
 
   public static ToolSpecification<ModelVisible> specification(
       KnowledgeRagService rag, String workspaceId, String locale) {
+    return specification(rag, workspaceId, locale, false);
+  }
+
+  /** M3：只有任务显式授权时才允许知识库查询向量外呼；旧三参重载保持关闭。 */
+  public static ToolSpecification<ModelVisible> specification(
+      KnowledgeRagService rag, String workspaceId, String locale, boolean runtimeRagEnabled) {
     boolean english = PromptResourceLoader.isEnglish(locale);
     return new ToolSpecification<>(
         "knowledge_search",
@@ -69,7 +75,11 @@ public final class KnowledgeSearchTool {
         (arguments, check) -> {
           check.run();
           var evidence =
-              rag.retrieveWithEvidence(workspaceId, arguments.get("query").strip(), SERVER_SIDE_LIMIT);
+              runtimeRagEnabled
+                  ? rag.retrieveWithEvidence(
+                      workspaceId, arguments.get("query").strip(), SERVER_SIDE_LIMIT, true)
+                  : rag.retrieveWithEvidence(
+                      workspaceId, arguments.get("query").strip(), SERVER_SIDE_LIMIT);
           check.run();
           return modelVisible(evidence);
         },

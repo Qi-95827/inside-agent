@@ -17,7 +17,32 @@ public record AgentToolContext(
     AtomicReference<RuntimeException> failure,
     List<String> writePaths,
     String locale,
-    String runId) {
+    String runId,
+    boolean runtimeRagEnabled) {
+  /** 兼容未携带运行期 RAG 授权的旧装配：默认关闭。 */
+  public AgentToolContext(
+      ObjectMapper json,
+      String workspaceId,
+      List<String> authorizedPaths,
+      Scenario scenario,
+      AgentRuntime runtime,
+      AtomicReference<RuntimeException> failure,
+      List<String> writePaths,
+      String locale,
+      String runId) {
+    this(
+        json,
+        workspaceId,
+        authorizedPaths,
+        scenario,
+        runtime,
+        failure,
+        writePaths,
+        locale,
+        runId,
+        false);
+  }
+
   /** 旧调用没有运行标识；需要运行归属的工具会拒绝装配。 */
   public AgentToolContext(
       ObjectMapper json,

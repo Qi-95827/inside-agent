@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Box, Drawer, useMediaQuery } from '@mui/material';
+import { DESKTOP_MEDIA_QUERY } from '../../theme/breakpoints';
 
 type Props = {
   open: boolean;
@@ -15,7 +16,7 @@ type Props = {
  * 位置、玻璃壳与可达性，不复制任何检视逻辑，避免与真实 NodeInspector 产生两套行为。
  */
 export default function FloatingGlassInspector({ open, onClose, children }: Props) {
-  const desktop = useMediaQuery('(min-width:760px)');
+  const desktop = useMediaQuery(DESKTOP_MEDIA_QUERY);
   if (!open) return null;
   const body = (
     <Box

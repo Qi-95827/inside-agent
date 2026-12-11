@@ -49,8 +49,10 @@ public class KnowledgeController {
   public List<KnowledgeRagService.RagHit> search(
       @PathVariable String workspaceId,
       @RequestParam String q,
-      @RequestParam(defaultValue = "5") int limit) {
-    return knowledge.retrieve(workspaceId, q, limit);
+      @RequestParam(defaultValue = "5") int limit,
+      @RequestParam(defaultValue = "false") boolean allowEmbedding) {
+    // 向后兼容端点默认零隐式向量外呼；只有调用方显式传 true 才计算查询向量。
+    return knowledge.retrieve(workspaceId, q, limit, allowEmbedding);
   }
 
   /** 工作区切片透视：查看某篇文档被切出的分块边界与预览。 */
@@ -71,7 +73,8 @@ public class KnowledgeController {
       @PathVariable String workspaceId,
       @RequestParam String q,
       @RequestParam(defaultValue = "5") int limit) {
-    return knowledge.retrieveWithEvidence(workspaceId, q, limit);
+    // W2 用户手动点击「检索 X 光」是独立显式意图，允许本次查询向量计算。
+    return knowledge.retrieveWithEvidence(workspaceId, q, limit, true);
   }
 
   @DeleteMapping("/{documentId}")

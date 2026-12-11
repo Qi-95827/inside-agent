@@ -127,6 +127,7 @@ public class TaskRecordService {
     row.put("VERSION", task.version());
     row.put("MODEL_CONNECTION_ID", task.modelConnectionId());
     row.put("LOCALE", task.locale() == null ? dev.workbench.framework.prompt.PromptResourceLoader.ZH_CN : task.locale());
+    row.put("RUNTIME_RAG_ENABLED", Boolean.TRUE.equals(task.runtimeRagEnabled()));
     return row;
   }
 
@@ -165,7 +166,8 @@ public class TaskRecordService {
         roleBudgets(id),
         toolBudgets(id),
         task.modelConnectionId(),
-        dev.workbench.framework.prompt.PromptResourceLoader.normalizeLocale(task.locale()));
+        dev.workbench.framework.prompt.PromptResourceLoader.normalizeLocale(task.locale()),
+        Boolean.TRUE.equals(task.runtimeRagEnabled()));
   }
 
   /** 读取任务角色策略；未知版本或角色不能当作未设置。 */
@@ -245,7 +247,8 @@ public class TaskRecordService {
       TaskEntryKind entryKind,
       List<String> fileScopes,
       String modelConnectionId,
-      String locale) {
+      String locale,
+      boolean runtimeRagEnabled) {
     TaskEntity task = new TaskEntity();
     task.setId(id);
     task.setGoal(goal);
@@ -263,6 +266,7 @@ public class TaskRecordService {
     task.setFileScopesJson(writeTextList(fileScopes));
     task.setModelConnectionId(modelConnectionId);
     task.setLocale(locale);
+    task.setRuntimeRagEnabled(runtimeRagEnabled);
     taskRows.save(task);
     if (ownership != null) ownership.stamp(dev.workbench.ownership.OwnershipService.TASK, id);
   }
@@ -284,7 +288,8 @@ public class TaskRecordService {
         task.entryKind(),
         task.fileScopes(),
         task.modelConnectionId(),
-        task.locale());
+        task.locale(),
+        task.runtimeRagEnabled());
     for (var entry : task.roleBudgets().entrySet()) {
       roleBudgetRows.save(
           new TaskRoleBudgetEntity(

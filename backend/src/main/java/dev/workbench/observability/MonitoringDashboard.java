@@ -42,7 +42,7 @@ public record MonitoringDashboard(
       long toolDenyCount,
       double toolDenyRate) {}
 
-  /** 按小时或按天分桶的时序点；无样本的均值保持为空。 */
+  /** 按小时或按天分桶的时序点；无样本均值与无 Token 观测均保持为空，绝不补 0。 */
   public record TimeSeriesPoint(
       String bucketLabel,
       String bucketStart,
@@ -50,7 +50,7 @@ public record MonitoringDashboard(
       long successCount,
       long failedCount,
       Long avgDurationMs,
-      long totalTokens) {}
+      Long totalTokens) {}
 
   /** 圆盘 / Donut 图数据。 */
   public record Distributions(
@@ -75,7 +75,17 @@ public record MonitoringDashboard(
   public record Rankings(
       List<RecentRun> recentRuns,
       List<SlowNode> slowestNodes,
-      List<HighTokenRun> highTokenRuns) {}
+      List<HighTokenRun> highTokenRuns,
+      List<RecentRun> anomalyRuns) {
+
+    /** 旧三参调用保持源码兼容；未提供全窗异常时按空列表处理，由调用方显式补全。 */
+    public Rankings(
+        List<RecentRun> recentRuns,
+        List<SlowNode> slowestNodes,
+        List<HighTokenRun> highTokenRuns) {
+      this(recentRuns, slowestNodes, highTokenRuns, List.of());
+    }
+  }
 
   /** 明细行带上任务标识，供「聚焦此任务」直接收敛到单任务视图。 */
   public record RecentRun(

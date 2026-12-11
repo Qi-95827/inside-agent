@@ -389,6 +389,7 @@ class PlanCandidateConfirmationService {
         modelConnectionId,
         input.locale() == null
             ? dev.workbench.framework.prompt.PromptResourceLoader.ZH_CN
-            : input.locale());
+            : input.locale(),
+        input.runtimeRagEnabled());
   }
 }

@@ -16,7 +16,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 /**
- * 逐段升级：只升级新增段（H2 V18→V21 / PG V8→V11），旧行必须保留且新约束立即生效。
+ * 逐段升级：只升级新增段（H2 V18→V22 / PG V8→V12），旧行必须保留且新约束立即生效。
  *
  * <p>PG 用例在独立 schema 中执行，绝不触碰 {@code public} 或既有数据。
  */
@@ -49,7 +49,14 @@ class SchemaSegmentUpgradeTest {
         "[]",
         "2026-01-01T00:00:00Z");
 
-    for (String target : java.util.List.of("19", "20", "21")) {
+    db.update(
+        "INSERT INTO tasks(id, goal, scenario, created_at, model_mode, write_enabled,"
+            + " memory_enabled, constraints_json, acceptance_json, entry_kind,"
+            + " file_scopes_json, locale) VALUES"
+            + " ('legacy-task-m3','legacy goal','NORMAL','2026-01-01T00:00:00Z','mock',false,"
+            + " false,'[]','[]','GENERAL','[]','zh-CN')");
+
+    for (String target : java.util.List.of("19", "20", "21", "22")) {
       h2Flyway(db, target).migrate();
       assertEquals(
           1,
@@ -125,6 +132,29 @@ class SchemaSegmentUpgradeTest {
                           + " VALUES ('r','d','run','BROKEN',1,0,'now','now')"),
               "V21 的归因状态 CHECK 必须拒绝未知值");
         }
+        case "22" -> {
+          assertEquals(
+              1,
+              db.queryForObject(
+                  "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS"
+                      + " WHERE TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='TASKS'"
+                      + " AND COLUMN_NAME='RUNTIME_RAG_ENABLED' AND IS_NULLABLE='NO'",
+                  Integer.class),
+              "V22 必须补齐运行期 RAG 授权列并保持非空");
+          assertEquals(
+              Boolean.FALSE,
+              db.queryForObject(
+                  "SELECT runtime_rag_enabled FROM tasks WHERE id='legacy-task-m3'",
+                  Boolean.class),
+              "历史任务升级后必须默认关闭运行期向量检索");
+          db.update("UPDATE tasks SET runtime_rag_enabled=TRUE WHERE id='legacy-task-m3'");
+          assertEquals(
+              Boolean.TRUE,
+              db.queryForObject(
+                  "SELECT runtime_rag_enabled FROM tasks WHERE id='legacy-task-m3'",
+                  Boolean.class),
+              "新任务必须可持久化显式 true");
+        }
         default -> throw new IllegalStateException(target);
       }
     }
@@ -168,8 +198,14 @@ class SchemaSegmentUpgradeTest {
         "STEP_TEACHING",
         "[]",
         "2026-01-01T00:00:00Z");
+    db.update(
+        "INSERT INTO " + schema + ".tasks(id, goal, scenario, created_at, model_mode,"
+            + " write_enabled, memory_enabled, constraints_json, acceptance_json, entry_kind,"
+            + " file_scopes_json, locale) VALUES"
+            + " ('legacy-pg-task-m3','legacy goal','NORMAL','2026-01-01T00:00:00Z','mock',"
+            + " false,false,'[]','[]','GENERAL','[]','zh-CN')");
     try {
-      for (String target : java.util.List.of("9", "10", "11")) {
+      for (String target : java.util.List.of("9", "10", "11", "12")) {
         Flyway.configure()
             .dataSource(dataSource)
             .locations("classpath:db/migration-pg")
@@ -237,6 +273,25 @@ class SchemaSegmentUpgradeTest {
                             + " attribution_status, raw_chars, injected_chars, created_at,"
                             + " updated_at) VALUES ('r','d','run','BROKEN',1,0,'now','now')"),
                 "PG V11 的归因状态 CHECK 必须拒绝未知值");
+          }
+          case "12" -> {
+            assertEquals(
+                1,
+                db.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = ?"
+                        + " AND table_name = 'tasks'"
+                        + " AND column_name = 'runtime_rag_enabled'"
+                        + " AND is_nullable = 'NO'",
+                    Integer.class,
+                    schema),
+                "PG V12 必须补齐运行期 RAG 授权列并保持非空");
+            assertEquals(
+                Boolean.FALSE,
+                db.queryForObject(
+                    "SELECT runtime_rag_enabled FROM " + schema + ".tasks"
+                        + " WHERE id='legacy-pg-task-m3'",
+                    Boolean.class),
+                "PG 历史任务升级后必须默认关闭运行期向量检索");
           }
           default -> throw new IllegalStateException(target);
         }

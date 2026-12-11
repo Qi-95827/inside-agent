@@ -19,7 +19,50 @@ public record TaskData(
     String fileScopesJson,
     Integer version,
     String modelConnectionId,
-    String locale) {
+    String locale,
+    Boolean runtimeRagEnabled) {
+  /** 兼容尚未读取运行期 RAG 授权列的历史投影。 */
+  public TaskData(
+      String id,
+      String goal,
+      String scenario,
+      String createdAt,
+      String archivedAt,
+      String modelMode,
+      String workspaceId,
+      String fileScope,
+      Boolean writeEnabled,
+      String bugId,
+      Boolean memoryEnabled,
+      String constraintsJson,
+      String acceptanceJson,
+      String entryKind,
+      String fileScopesJson,
+      Integer version,
+      String modelConnectionId,
+      String locale) {
+    this(
+        id,
+        goal,
+        scenario,
+        createdAt,
+        archivedAt,
+        modelMode,
+        workspaceId,
+        fileScope,
+        writeEnabled,
+        bugId,
+        memoryEnabled,
+        constraintsJson,
+        acceptanceJson,
+        entryKind,
+        fileScopesJson,
+        version,
+        modelConnectionId,
+        locale,
+        null);
+  }
+
   /** 兼容仍按 17 个字段构造任务投影的旧测试与调用方。 */
   public TaskData(
       String id,

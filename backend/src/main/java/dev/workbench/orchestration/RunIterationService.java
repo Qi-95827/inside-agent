@@ -372,7 +372,8 @@ public class RunIterationService {
                   task.roleBudgets(),
                   task.toolBudgets(),
                   overrideConnection,
-                  task.locale());
+                  task.locale(),
+                  task.runtimeRagEnabled());
             })
         .orElse(task);
   }

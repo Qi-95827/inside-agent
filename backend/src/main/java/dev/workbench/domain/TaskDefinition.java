@@ -22,8 +22,9 @@ public record TaskDefinition(
     Map<AgentRole, RoleBudget> roleBudgets,
     Map<ToolKind, Integer> toolBudgets,
     String modelConnectionId,
-    String locale) {
-  /** 兼容未记录任务语言的历史任务：默认中文。 */
+    String locale,
+    boolean runtimeRagEnabled) {
+  /** 兼容未记录运行期 RAG 授权的历史任务：默认关闭，绝不隐式向量外呼。 */
   public TaskDefinition(
       UUID id,
       String goal,
@@ -58,7 +59,48 @@ public record TaskDefinition(
         roleBudgets,
         toolBudgets,
         modelConnectionId,
-        "zh-CN");
+        "zh-CN",
+        false);
+  }
+
+  /** 兼容未记录运行期 RAG 授权的旧任务定义（含语言）。 */
+  public TaskDefinition(
+      UUID id,
+      String goal,
+      Scenario scenario,
+      ModelMode modelMode,
+      String workspaceId,
+      String fileScope,
+      boolean writeEnabled,
+      String bugId,
+      boolean memoryEnabled,
+      List<String> constraints,
+      List<String> acceptanceCriteria,
+      TaskEntryKind entryKind,
+      List<String> fileScopes,
+      Map<AgentRole, RoleBudget> roleBudgets,
+      Map<ToolKind, Integer> toolBudgets,
+      String modelConnectionId,
+      String locale) {
+    this(
+        id,
+        goal,
+        scenario,
+        modelMode,
+        workspaceId,
+        fileScope,
+        writeEnabled,
+        bugId,
+        memoryEnabled,
+        constraints,
+        acceptanceCriteria,
+        entryKind,
+        fileScopes,
+        roleBudgets,
+        toolBudgets,
+        modelConnectionId,
+        locale,
+        false);
   }
 
   /** 兼容未绑定用户模型连接的任务。 */

@@ -18,8 +18,11 @@ type Props = {
 };
 
 /**
- * P5 浜ゆ帴瀵硅薄姝ｆ枃锛氱洿鎺ュ鐢ㄦ娊灞夊悓缁勭紦瀛樻煡璇紝缁戝畾鎵€鐐硅竟涓庢帴鏀惰€咃紝缁濅笉璇诲彇褰撳墠鏃犲叧鑺傜偣鐨?inbound銆? *
- * <p>鏌ヨ閿笌 {@code HandoffEdgeDrawer} 瀹屽叏涓€鑷达紝鍛戒腑鍚屼竴 React Query 缂撳瓨锛涜疆娆＄己澶辨椂鍙栨湇鍔＄ latest锛? * 涓嶇寽娴嬫帴鏀惰€呫€? */
+ * P5 交接对象正文：直接复用抽屉同组缓存查询，绑定所点边与接收者，绝不读取当前无关节点的 inbound。
+ *
+ * <p>查询键与 {@code HandoffEdgeDrawer} 完全一致，命中同一 React Query 缓存；轮次缺失时取服务端 latest，
+ * 不猜测接收者。
+ */
 export default function HandoffEdgeMicroscopePanel({
   runId,
   fromNodeId,

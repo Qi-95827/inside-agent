@@ -361,7 +361,8 @@ public class RunForkService {
                   task.roleBudgets(),
                   task.toolBudgets(),
                   overrideConnection,
-                  task.locale());
+                  task.locale(),
+                  task.runtimeRagEnabled());
             })
         .orElse(task);
   }
@@ -818,6 +819,7 @@ public class RunForkService {
         connectionId,
         source.locale() == null
             ? dev.workbench.framework.prompt.PromptResourceLoader.ZH_CN
-            : source.locale());
+            : source.locale(),
+        source.runtimeRagEnabled());
   }
 }

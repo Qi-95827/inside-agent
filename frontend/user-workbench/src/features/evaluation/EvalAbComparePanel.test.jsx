@@ -75,7 +75,9 @@ vi.mock('../../api/evalLab', () => ({
         }
       ],
       metricDeltas: setComparable()
-        ? [{ metric: 'avgActualInput', baseline: 115, candidate: 31, delta: -84 }]
+        ? (setAttribution().metricDeltas ?? [
+            { metric: 'avgActualInput', baseline: 115, candidate: 31, delta: -84 }
+          ])
         : [],
       caseDiff: setComparable() ? [row] : [],
       ...setAttribution()
@@ -323,4 +325,31 @@ it('marks a per-case compaction pair as not applicable without inventing false e
   expect(screen.getByTestId('config-diff-enableCompaction')).toHaveTextContent(
     /Not applicable · non-attributable/
   );
+});
+
+it('L3 confounded multi-factor changes never render a single-factor conclusion and ratios use pp', async () => {
+  setComparable(true);
+  setAttribution({
+    attributionVerdict: 'CONFOUNDED_MULTI_FACTOR',
+    changedDimensions: ['model', 'contextAndMemory'],
+    missingSnapshotDimensions: [],
+    fullyAttributable: false,
+    attributionWarnings: [],
+    configDiff: [
+      { field: 'modelMode', baseline: 'mock', candidate: 'user', attributable: true },
+      { field: 'enableCompaction', baseline: false, candidate: true, attributable: true }
+    ],
+    metricDeltas: [
+      { metric: 'passRate', baseline: 0.5, candidate: 0.625, delta: 0.125, unit: 'pp' }
+    ]
+  });
+  await openComparison();
+
+  expect(await screen.findByTestId('compare-confounded')).toHaveTextContent(
+    'Changed together · contributions not separated'
+  );
+  expect(screen.getByTestId('compare-confounded')).toHaveTextContent('model');
+  expect(screen.getByTestId('compare-confounded')).toHaveTextContent('contextAndMemory');
+  expect(screen.queryByText(/Single-factor attributable/i)).not.toBeInTheDocument();
+  expect(screen.getByText('+12.5 pp')).toBeInTheDocument();
 });

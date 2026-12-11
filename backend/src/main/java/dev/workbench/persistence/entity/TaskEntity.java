@@ -71,6 +71,10 @@ public class TaskEntity implements Persistable<String> {
   @Column(name = "locale", nullable = false, length = 16)
   private String locale;
 
+  /** M3：运行期是否授权知识库查询向量外呼；历史任务与默认创建均为 false。 */
+  @Column(name = "runtime_rag_enabled", nullable = false)
+  private boolean runtimeRagEnabled;
+
   public TaskEntity() {}
 
   @Override
@@ -210,5 +214,13 @@ public class TaskEntity implements Persistable<String> {
 
   public void setLocale(String locale) {
     this.locale = locale;
+  }
+
+  public boolean isRuntimeRagEnabled() {
+    return runtimeRagEnabled;
+  }
+
+  public void setRuntimeRagEnabled(boolean runtimeRagEnabled) {
+    this.runtimeRagEnabled = runtimeRagEnabled;
   }
 }

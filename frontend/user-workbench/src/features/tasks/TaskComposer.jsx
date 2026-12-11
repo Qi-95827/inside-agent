@@ -111,6 +111,7 @@ const initialDraft = {
   exclusions: '',
   writeEnabled: false,
   memoryEnabled: false,
+  runtimeRagEnabled: false,
   bugId: 'MOCK-PY-001',
   rounds: '',
   tools: '',
@@ -213,6 +214,8 @@ export default function TaskComposer({ onCreated, onModelChange }) {
   const constraints = splitLines(draft.constraints);
   const acceptanceCriteria = splitLines(draft.acceptance);
   const scope = scopePayload(draft);
+  // 直建与候选确认共用同一授权值：没有工作区时，任何残留勾选都不得变成外呼授权。
+  const runtimeRagEnabled = Boolean(draft.workspaceId && draft.runtimeRagEnabled);
   // 常显摘要与「已调整项」计数都从同一份草稿推导，和下面的提交载荷同源。
   const summary = summarizeWorkspaceScope(draft, workspace);
   const customizedCount = countCustomizedAdvancedFields(draft);
@@ -305,6 +308,7 @@ export default function TaskComposer({ onCreated, onModelChange }) {
         writeEnabled: Boolean(draft.workspaceId && draft.writeEnabled),
         bugId: draft.entryKind === 'BUG' ? draft.bugId : null,
         memoryEnabled: Boolean(draft.workspaceId && draft.memoryEnabled),
+        runtimeRagEnabled,
         constraints,
         acceptanceCriteria,
         locale
@@ -354,6 +358,7 @@ export default function TaskComposer({ onCreated, onModelChange }) {
       fileScopes: '',
       writeEnabled: false,
       memoryEnabled: false,
+      runtimeRagEnabled: false,
       bugId: null
     });
   };
@@ -617,6 +622,7 @@ export default function TaskComposer({ onCreated, onModelChange }) {
                 authMode: SCOPE_WORKSPACE,
                 writeEnabled: writeDefaultFor(draft.entryKind),
                 memoryEnabled: false,
+                runtimeRagEnabled: false,
                 bugId: null
               });
               setWorkspaceMenu(null);
@@ -645,7 +651,13 @@ export default function TaskComposer({ onCreated, onModelChange }) {
         {draft.workspaceId && (
           <MenuItem
             onClick={() => {
-              patch({ workspaceId: '', writeEnabled: false, memoryEnabled: false, bugId: null });
+              patch({
+                workspaceId: '',
+                writeEnabled: false,
+                memoryEnabled: false,
+                runtimeRagEnabled: false,
+                bugId: null
+              });
               setWorkspaceMenu(null);
             }}
           >
@@ -717,6 +729,7 @@ export default function TaskComposer({ onCreated, onModelChange }) {
           goal: draft.goal.trim(),
           entryKind: 'CODE',
           workspaceId: draft.workspaceId,
+          runtimeRagEnabled,
           writeEnabled: draft.writeEnabled,
           readOnly: !draft.writeEnabled,
           agentMode: 'BUILTIN',
@@ -743,7 +756,8 @@ export default function TaskComposer({ onCreated, onModelChange }) {
             workspaceId: created.id,
             authMode: SCOPE_WORKSPACE,
             writeEnabled: writeDefaultFor(draft.entryKind),
-            memoryEnabled: false
+            memoryEnabled: false,
+            runtimeRagEnabled: false
           })
         }
       />
@@ -761,7 +775,8 @@ export default function TaskComposer({ onCreated, onModelChange }) {
             workflowTemplate: 'bug-fix',
             reviewPlan: true,
             writeEnabled: false,
-            memoryEnabled: false
+            memoryEnabled: false,
+            runtimeRagEnabled: false
           })
         }
       />

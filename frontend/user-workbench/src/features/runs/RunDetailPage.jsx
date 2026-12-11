@@ -24,6 +24,7 @@ import RunListView from './RunListView';
 import NodeInspector from './NodeInspector';
 import FloatingGlassInspector from './FloatingGlassInspector';
 import MicroscopeOverlay from './MicroscopeOverlay';
+import { DESKTOP_MEDIA_QUERY } from '../../theme/breakpoints';
 import RunDiagnosticsDrawer from './RunDiagnosticsDrawer';
 import ExecutionTimelinePanel from '../checkpoints/ExecutionTimelinePanel';
 import CheckpointTimeTravelPanel from '../checkpoints/CheckpointTimeTravelPanel';
@@ -35,6 +36,7 @@ import AssemblyBlueprintPanel from './glassbox/AssemblyBlueprintPanel';
 import HandoffEnvelopePanel from './glassbox/HandoffEnvelopePanel';
 import ReActSwimlane from './glassbox/ReActSwimlane';
 import HandoffEdgeMicroscopePanel from './HandoffEdgeMicroscopePanel';
+import { latestAssemblyAttempt } from './glassbox/assemblyAttempt';
 import RunShareMenu from './RunShareMenu';
 import RunDiagnosticsBanner from './RunDiagnosticsBanner';
 import RunSimpleSummaryBar from './RunSimpleSummaryBar';
@@ -74,6 +76,16 @@ import { translate } from '../../i18n';
 import { useAuth } from '../auth/AuthGate';
 
 const EMPTY_LIST = [];
+
+/** L1 六环 → 统一显微镜原语：01/02 装配与记忆、03 上下文、04 模型、05 门检、06 时间轨。 */
+const KERNEL_RING_PRIMITIVE = {
+  '01': 'P4',
+  '02': 'P4',
+  '03': 'P2',
+  '04': 'P3',
+  '05': 'P1',
+  '06': 'P6'
+};
 
 /** P3 缓存双账单：只在真实 Token 汇总上做加法；厂商缓存未上报时保持诚实空态。 */
 function MicroscopeP3Panel({ models }) {
@@ -223,8 +235,10 @@ function RunDetailInner() {
     handoffEdge: null,
     toolCallId: null,
     modelCallId: null,
-    canvasViewport: null
+    canvasViewport: null,
+    kernelRing: null
   });
+  const [kernelRingNotice, setKernelRingNotice] = useState('');
   const microscopeTriggerRef = useRef(null);
   // 记录显微镜打开时所属运行：跨运行切换后的关闭回调绝不能把旧运行的选中节点还原到新运行。
   const microscopeRunRef = useRef(runId);
@@ -248,7 +262,8 @@ function RunDetailInner() {
         handoffEdge: options.handoffEdge ?? null,
         toolCallId: options.toolCallId ?? null,
         modelCallId: options.modelCallId ?? null,
-        canvasViewport: canvasViewportRef.current
+        canvasViewport: canvasViewportRef.current,
+        kernelRing: options.kernelRing ?? null
       });
       setMicroscopeTab(options.tab ?? 'P1');
       setMicroscopeOpen(true);
@@ -356,7 +371,7 @@ function RunDetailInner() {
   const timelineScrollTopRef = useRef(0);
   const timelineStateRef = useRef(null);
   // 全断点唯一检视面：≥760px 只用画布右侧浮空片，<760px 只用右侧 Drawer；不再叠加 SplitPane 右栏。
-  const desktopFloat = useMediaQuery('(min-width:760px)');
+  const desktopFloat = useMediaQuery(DESKTOP_MEDIA_QUERY);
 
   /** 显微镜关闭：按冻结快照恢复选中节点、画布视口，并把焦点精确归还给真实触发元素。 */
   const handleMicroscopeClosed = useCallback(
@@ -429,6 +444,9 @@ function RunDetailInner() {
   // 新链接用 nodeId；历史外链可能仍是 node，读取端做一次兼容，写入端只输出 nodeId。
   const requestedNodeId = searchParams.get('nodeId') ?? searchParams.get('node');
   const requestedGlassbox = searchParams.get('glassbox');
+  const rawKernelRing = searchParams.get('kernelRing');
+  const requestedKernelRing = /^0[1-6]$/.test(rawKernelRing ?? '') ? rawKernelRing : null;
+  const kernelRingConsumedRef = useRef('');
 
   const {
     detail,
@@ -554,6 +572,10 @@ function RunDetailInner() {
       : microscopeModels;
   const microscopeRevisionEdge = microscopeSource.revisionEdge ?? selectedRevisionEdge;
   const microscopeHandoffEdge = microscopeSource.handoffEdge ?? handoffEdge;
+  const latestAssembly = latestAssemblyAttempt(microscopeAttempts);
+  const memoryMatchCount = latestAssembly?.assembly?.components?.memoryMatches?.length ?? 0;
+  const kernelMemoryMissing =
+    microscopeSource.kernelRing === '02' && !nodeDetail?.isLoading && memoryMatchCount === 0;
 
   useEffect(() => {
     setSelectedId(null);
@@ -568,7 +590,8 @@ function RunDetailInner() {
       handoffEdge: null,
       toolCallId: null,
       modelCallId: null,
-      canvasViewport: null
+      canvasViewport: null,
+      kernelRing: null
     });
     setCanvasRestore(null);
     microscopeTriggerRef.current = null;
@@ -590,6 +613,8 @@ function RunDetailInner() {
     timelineStateRef.current = null;
     lifecycleFocusRef.current = '';
     deepLinkFocusOwnedRef.current = false;
+    kernelRingConsumedRef.current = '';
+    setKernelRingNotice('');
   }, [runId]);
 
   /**
@@ -668,6 +693,53 @@ function RunDetailInner() {
     // consumedQueryRequest 保证同一 location.key 下后续 SSE 刷新不会重复消费。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, requestedNodeId, requestedGlassbox, location.key, preferredMode]);
+
+  // L1 六环深链：单次消费，不与 SSE 刷新冲突；01–05 自动选节点，06 走运行级时间轨。
+  useEffect(() => {
+    if (!view || !requestedKernelRing || requestedNodeId) return;
+    const requestKey = `${runId}|${requestedKernelRing}|${location.key}`;
+    if (kernelRingConsumedRef.current === requestKey) return;
+    kernelRingConsumedRef.current = requestKey;
+    deepLinkFocusOwnedRef.current = true;
+    setKernelRingNotice('');
+    const primitive = KERNEL_RING_PRIMITIVE[requestedKernelRing];
+    if (requestedKernelRing === '06') {
+      handleTabChange('timeline');
+      openRunMicroscope({
+        tab: primitive,
+        sourceKind: 'run',
+        sourceId: runId,
+        kernelRing: requestedKernelRing
+      });
+      return;
+    }
+    const nodes = view.nodes ?? EMPTY_LIST;
+    if (nodes.length === 0) {
+      setKernelRingNotice(t('run.kernelRing.missingNode'));
+      return;
+    }
+    const activeNodeId = view.focus?.active?.[0]?.nodeId;
+    let target = null;
+    if (requestedKernelRing === '05') {
+      target = nodes.find(item => Boolean(gatesByNode?.get?.(item.id))) ?? null;
+    } else if (requestedKernelRing === '01') {
+      target = nodes.find(item => item.id === activeNodeId) ?? null;
+    }
+    target =
+      target ??
+      nodes.find(item => item.status === 'RUNNING') ??
+      nodes.find(item => item.id === activeNodeId) ??
+      nodes[0];
+    selectNode(target.id, { switchToFlow: true });
+    openRunMicroscope({
+      tab: primitive,
+      sourceKind: 'node',
+      sourceId: target.id,
+      kernelRing: requestedKernelRing
+    });
+    // consumed ref 保证同一 location.key 的 SSE 刷新不会重复打开。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, requestedKernelRing, location.key, runId, gatesByNode, preferredMode]);
 
   // 浏览器后退移除 ?nodeId/glassbox：先关闭由深链打开的透视弹窗，再归还来源 Tab、选中态与焦点。
   useEffect(() => {
@@ -1026,6 +1098,12 @@ function RunDetailInner() {
         onOpenDrawer={openDiagnosticsDrawer}
         onSelectNode={id => selectNode(id, { switchToFlow: true })}
       />
+
+      {kernelRingNotice && (
+        <Alert severity="info" data-testid="kernel-ring-missing" sx={{ mx: 2, mt: 1 }}>
+          {kernelRingNotice}
+        </Alert>
+      )}
 
       {effectiveMode === 'simple' && (
         <RunSimpleSummaryBar
@@ -1398,11 +1476,18 @@ function RunDetailInner() {
         panelP2={<ContextMicroscopePanel models={microscopeModelsForSource} />}
         panelP3={<MicroscopeP3Panel models={microscopeModels} />}
         panelP4={
-          <AssemblyBlueprintPanel
-            node={node}
-            attempts={microscopeAttempts}
-            toolFunnel={nodeDetail.data?.toolFunnel ?? null}
-          />
+          <Stack spacing={1.5}>
+            {kernelMemoryMissing && (
+              <Alert severity="info" data-testid="kernel-ring-memory-missing">
+                {t('run.kernelRing.memoryMissing')}
+              </Alert>
+            )}
+            <AssemblyBlueprintPanel
+              node={node}
+              attempts={microscopeAttempts}
+              toolFunnel={nodeDetail.data?.toolFunnel ?? null}
+            />
+          </Stack>
         }
         panelP5={
           <MicroscopeP5Panel

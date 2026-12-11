@@ -226,7 +226,13 @@ public class KnowledgeRagService {
    * </ul>
    */
   public List<RagHit> retrieve(String workspaceId, String query, int limit) {
-    var evidence = retrieveWithEvidence(workspaceId, query, limit);
+    return retrieve(workspaceId, query, limit, false);
+  }
+
+  /** M3：旧三参入口强制零隐式向量外呼；仅显式 allowEmbedding=true 才计算查询向量。 */
+  public List<RagHit> retrieve(
+      String workspaceId, String query, int limit, boolean allowEmbedding) {
+    var evidence = retrieveWithEvidence(workspaceId, query, limit, allowEmbedding);
     var hits = new ArrayList<RagHit>();
     for (var item : evidence.items()) {
       if (!item.selected()) continue;
@@ -256,7 +262,18 @@ public class KnowledgeRagService {
       boolean vectorEnabled,
       List<EvidenceItem> items,
       int selectedCount,
-      int injectedTokens) {}
+      int injectedTokens,
+      String vectorDisabledReason) {
+    /** 兼容未记录向量禁用原因的旧证据。 */
+    public RetrievalEvidence(
+        String query,
+        boolean vectorEnabled,
+        List<EvidenceItem> items,
+        int selectedCount,
+        int injectedTokens) {
+      this(query, vectorEnabled, items, selectedCount, injectedTokens, null);
+    }
+  }
 
   /**
    * 单个候选分块的召回证据。
@@ -287,11 +304,26 @@ public class KnowledgeRagService {
    * 而不是根据最终结果反推过程。
    */
   public RetrievalEvidence retrieveWithEvidence(String workspaceId, String query, int limit) {
-    if (query == null || query.isBlank()) return new RetrievalEvidence("", false, List.of(), 0, 0);
+    return retrieveWithEvidence(workspaceId, query, limit, false);
+  }
+
+  /**
+   * M3：出站零隐式外呼边界。
+   *
+   * <p>{@code allowEmbedding=false} 时即使管理员已配置可用 provider，也绝不调用 {@code embedOne}；
+   * 查询向量外部调用次数严格为 0，降级纯本地 BM25，并在证据中标注稳定原因。
+   */
+  public RetrievalEvidence retrieveWithEvidence(
+      String workspaceId, String query, int limit, boolean allowEmbedding) {
+    if (query == null || query.isBlank())
+      return new RetrievalEvidence("", false, List.of(), 0, 0, disabledReason(allowEmbedding, null));
     var summaries = chunks.summarizeByWorkspace(workspaceId);
-    if (summaries.isEmpty()) return new RetrievalEvidence(query, false, List.of(), 0, 0);
+    if (summaries.isEmpty())
+      return new RetrievalEvidence(query, false, List.of(), 0, 0, disabledReason(allowEmbedding, null));
     var provider = provider();
-    float[] queryVector = provider == null ? null : embedOne(provider, query);
+    String vectorDisabledReason = disabledReason(allowEmbedding, provider);
+    float[] queryVector =
+        allowEmbedding && provider != null ? embedOne(provider, query) : null;
     if (queryVector != null && queryVector.length == 0) queryVector = null;
     var pushed =
         queryVector == null
@@ -359,7 +391,18 @@ public class KnowledgeRagService {
               reason));
     }
     return new RetrievalEvidence(
-        query, queryVector != null, List.copyOf(items), selected, injectedTokens);
+        query,
+        queryVector != null,
+        List.copyOf(items),
+        selected,
+        injectedTokens,
+        vectorDisabledReason);
+  }
+
+  private static String disabledReason(
+      boolean allowEmbedding, MemoryEmbeddingProvider provider) {
+    if (!allowEmbedding) return "RUNTIME_RAG_NOT_AUTHORIZED";
+    return provider == null ? "EMBEDDING_NOT_CONFIGURED" : null;
   }
 
   /** 打分中间态：排序后再决定谁真的进入 Prompt。 */
