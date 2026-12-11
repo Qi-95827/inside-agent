@@ -1174,8 +1174,9 @@ function RunDetailInner() {
                       focusIds={focusIds}
                       breakpoints={breakpoints}
                       generatedAt={view.generatedAt}
-                      // 开关检查器不再触发 fitView：配合 SplitPane 保持左栏实例稳定，保留用户已调缩放与平移。
+                      // 开关检查器不再改 viewportKey：若用户已手调缩放与平移则完整保留；未手调时由画布在安全区变化后重居中。
                       viewportKey={runId}
+                      inspectorOpen={Boolean(desktopFloat && node && inspectorOpen)}
                       activityByNode={activityByNode}
                       streamingNodeId={streamNodeId}
                       // 3C：微状态与生命感数据源（画布零新增请求）。

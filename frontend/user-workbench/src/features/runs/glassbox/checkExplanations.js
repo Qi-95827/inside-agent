@@ -291,7 +291,7 @@ export function describeHandoffCheckEvidence(check, record, locale = 'zh-CN') {
     const count = record?.toolEvidence?.length ?? 0;
     if (count > 0) {
       return english
-        ? `The handoff envelope carries ${count} settled tool evidence records; downstream can verify artifact versions directly.`
+        ? `The handoff envelope carries ${count} settled tool evidence ${count === 1 ? 'record' : 'records'}; downstream can verify artifact versions directly.`
         : `随交接信封附带了 ${count} 条已结算工具证据，下游可直接核对产物版本。`;
     }
     return (

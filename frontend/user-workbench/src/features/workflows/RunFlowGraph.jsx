@@ -351,7 +351,8 @@ function FlowCanvas({
   onSelectRevisionEdge,
   onOpenHandoff,
   onViewportChange,
-  restoreViewport
+  restoreViewport,
+  inspectorOpen = false
 }) {
   const { t, locale } = useI18n();
   const { resolvedMode } = useThemeMode();
@@ -364,8 +365,10 @@ function FlowCanvas({
   const { fitView, setCenter, getZoom, setViewport } = useReactFlow();
 
   // 显微镜关闭后按冻结快照恢复画布视口；只在明确传入快照时执行，绝不覆盖正常 fitView。
+  const userViewportAdjustedRef = useRef(false);
   useEffect(() => {
     if (!restoreViewport?.viewport) return;
+    userViewportAdjustedRef.current = true;
     setViewport(restoreViewport.viewport, { duration: 0 });
   }, [restoreViewport, setViewport]);
 
@@ -421,12 +424,25 @@ function FlowCanvas({
   const byId = useMemo(() => new Map(nodes.map(node => [node.id, node])), [nodes]);
 
   useEffect(() => {
+    userViewportAdjustedRef.current = false;
     if (!nodes.length) return undefined;
     const timer = setTimeout(() => {
       fitView({ padding: 0.2, maxZoom: 1, duration: reducedMotion ? 0 : 220 });
     }, 60);
     return () => clearTimeout(timer);
   }, [fitView, nodes.length, runId, viewportKey, compact, reducedMotion]);
+
+  // 右侧浮空检视片展开/收起改变安全区时，仅在用户尚未手动平移/缩放的前提下自动重新适配视口，避免挡住最右节点。
+  const prevInspectorOpenRef = useRef(inspectorOpen);
+  useEffect(() => {
+    if (prevInspectorOpenRef.current === inspectorOpen) return undefined;
+    prevInspectorOpenRef.current = inspectorOpen;
+    if (!nodes.length || userViewportAdjustedRef.current) return undefined;
+    const timer = setTimeout(() => {
+      fitView({ padding: 0.2, maxZoom: 1, duration: reducedMotion ? 0 : 220 });
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [inspectorOpen, fitView, nodes.length, reducedMotion]);
 
   // 只在「活跃节点真实切换」或用户手动重开时居中一次；文本增量绝不触发。
   useEffect(() => {
@@ -541,7 +557,10 @@ function FlowCanvas({
 
   const handleMoveStart = useCallback(event => {
     // 真实用户手势传入非空 DOM 事件，随时立即解除跟随；程序化 move 传入 null，绝不误解除。
-    if (shouldReleaseFollow(event)) setFollowActive(false);
+    if (shouldReleaseFollow(event)) {
+      userViewportAdjustedRef.current = true;
+      setFollowActive(false);
+    }
   }, []);
 
   const toggleFollow = useCallback(() => {

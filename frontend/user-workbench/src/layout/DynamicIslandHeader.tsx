@@ -38,10 +38,10 @@ export default function DynamicIslandHeader({ active, onChange, primaryAction, b
       sx={{
         display: 'flex',
         alignItems: 'center',
-        gap: 1.25,
-        flexWrap: 'wrap',
-        px: 1.25,
-        py: 1,
+        gap: { xs: 0.75, lg: 1 },
+        flexWrap: { xs: 'wrap', lg: 'nowrap' },
+        px: 1,
+        py: 0.65,
         borderRadius: '22px'
       }}
     >
@@ -67,16 +67,21 @@ export default function DynamicIslandHeader({ active, onChange, primaryAction, b
           />
         )}
       </Stack>
-      <Box sx={{ flex: 1 }} />
+      <Box sx={{ flex: 1, minWidth: 4 }} />
       <ToggleButtonGroup
         exclusive
         size="small"
         value={active}
         onChange={(_, value) => value && onChange(value as IslandTab)}
         aria-label={t('island.primaryAction')}
+        sx={{ flexShrink: 0 }}
       >
         {(Object.keys(TAB_KEYS) as IslandTab[]).map(tab => (
-          <ToggleButton key={tab} value={tab} sx={{ px: 1.5 }}>
+          <ToggleButton
+            key={tab}
+            value={tab}
+            sx={{ px: { xs: 1, xl: 1.35 }, py: 0.35, whiteSpace: 'nowrap' }}
+          >
             {t(TAB_KEYS[tab])}
           </ToggleButton>
         ))}
@@ -87,7 +92,7 @@ export default function DynamicIslandHeader({ active, onChange, primaryAction, b
           variant="contained"
           disabled={primaryAction.disabled}
           onClick={primaryAction.onClick}
-          sx={{ flexShrink: 0 }}
+          sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}
         >
           {primaryAction.label}
         </Button>

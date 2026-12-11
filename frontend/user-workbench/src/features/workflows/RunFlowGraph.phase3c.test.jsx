@@ -250,6 +250,48 @@ describe('跟随执行开关', () => {
     );
     expect(flowApi.fitView).toHaveBeenCalledWith(expect.objectContaining({ duration: 0 }));
   });
+
+  it('未手动拖拽时展开右侧检视片自动重适配视口，用户手动拖拽后再切换则保持自定义视口', () => {
+    const { rerender } = renderGraph({ inspectorOpen: false });
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    flowApi.fitView.mockClear();
+
+    rerender(
+      <I18nProvider initialLocale="zh-CN">
+        <RunFlowGraph
+          runId="run-1"
+          nodes={baseNodes}
+          edges={edges}
+          revisionEdges={[]}
+          inspectorOpen={true}
+        />
+      </I18nProvider>
+    );
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(flowApi.fitView).toHaveBeenCalledTimes(1);
+
+    flowApi.fitView.mockClear();
+    fireEvent.click(screen.getByTestId('simulate-user-move'));
+    rerender(
+      <I18nProvider initialLocale="zh-CN">
+        <RunFlowGraph
+          runId="run-1"
+          nodes={baseNodes}
+          edges={edges}
+          revisionEdges={[]}
+          inspectorOpen={false}
+        />
+      </I18nProvider>
+    );
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(flowApi.fitView).not.toHaveBeenCalled();
+  });
 });
 
 describe('画布微状态（零额外请求）', () => {

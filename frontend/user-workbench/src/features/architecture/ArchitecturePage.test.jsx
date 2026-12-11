@@ -101,6 +101,8 @@ describe('Architecture visualization', () => {
     expect(screen.getByTestId('kernel-source-banner')).toHaveTextContent('sample_84f_bubble_sort');
     expect(screen.getByTestId('kernel-ring-01')).toHaveTextContent('01 入场装配');
     expect(screen.getByTestId('kernel-ring-06')).toHaveTextContent('06 交付与演进');
+    expect(screen.getByTestId('kernel-ring-detail')).toHaveTextContent('01 · 入场装配');
+    expect(screen.getByTestId('kernel-ring-detail').textContent).not.toContain('01 · 01');
     expect(tasksApi.create).not.toHaveBeenCalled();
   });
 

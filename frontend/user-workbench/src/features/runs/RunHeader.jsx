@@ -200,6 +200,7 @@ export default function RunHeader({
         alignItems: 'center',
         gap: 1,
         px: { xs: 1, sm: 2 },
+        py: stageBar ? 0.65 : 0,
         bgcolor: 'background.paper',
         borderBottom: `1px solid ${googleTokens.outline}`
       }}

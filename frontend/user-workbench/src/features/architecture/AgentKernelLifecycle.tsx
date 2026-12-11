@@ -179,7 +179,13 @@ export default function AgentKernelLifecycle() {
         >
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <Typography sx={{ fontSize: 14, fontWeight: 600 }}>
-              {active.id} · {t(active.titleKey)}
+              {(() => {
+                const label = t(active.titleKey);
+                const stripped = label.startsWith(`${active.id} `)
+                  ? label.slice(active.id.length + 1)
+                  : label;
+                return `${active.id} · ${stripped}`;
+              })()}
             </Typography>
             <Typography variant="body2" color="text.secondary">
               {t(active.detailKey)} · {t('architecture.kernel.openEvidence')}
