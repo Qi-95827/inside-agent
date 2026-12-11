@@ -193,7 +193,7 @@ export default function MicroscopeOverlay({
           width: 44,
           flexShrink: 0,
           border: 'none',
-          borderRight: '1px solid var(--wb-border)',
+          borderRight: '1px solid var(--wb-outline)',
           background: 'var(--wb-surface-subtle)',
           cursor: 'pointer',
           display: 'flex',
@@ -213,7 +213,7 @@ export default function MicroscopeOverlay({
             px: 2,
             py: 1,
             alignItems: 'center',
-            borderBottom: '1px solid var(--wb-border)',
+            borderBottom: '1px solid var(--wb-outline)',
             flexWrap: 'wrap',
             rowGap: 0.5
           }}

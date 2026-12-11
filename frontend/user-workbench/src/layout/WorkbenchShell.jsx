@@ -10,6 +10,7 @@ import CommandPalette from '../components/CommandPalette';
 import { isTop, pop, push } from '../components/overlayStack';
 import { PageChromeProvider } from './pageChrome';
 import { googleTokens } from '../theme/googleTheme';
+import { DESKTOP_MEDIA_QUERY } from '../theme/breakpoints';
 import { readSidebarCollapsed, writeSidebarCollapsed } from './navPreferences';
 
 /**
@@ -64,9 +65,13 @@ export default function WorkbenchShell() {
             minWidth: 0,
             display: 'flex',
             flexDirection: 'column',
-            // 桌面 Dock 悬浮在最左侧：给正文留出安全区，窄屏留出底栏高度。
-            pl: { md: '80px' },
-            pb: { xs: '64px', md: 0 }
+            // 桌面（>=760px）Dock 悬浮在最左侧：给正文留出 80px 安全区，窄屏留出底栏高度。
+            pl: 0,
+            pb: '64px',
+            [`@media ${DESKTOP_MEDIA_QUERY}`]: {
+              pl: '80px',
+              pb: 0
+            }
           }}
         >
           <TopBar

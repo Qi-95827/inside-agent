@@ -12,14 +12,18 @@ import {
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useI18n } from '../i18n/I18nProvider';
+import { DESKTOP_MEDIA_QUERY } from '../theme/breakpoints';
 import { useThemeMode } from '../theme/ThemeModeProvider';
 
 interface DockItem {
   to: string;
+  matchPrefixes?: string[];
   icon: typeof Home;
   key: string;
   testId: string;
 }
+
+const DESKTOP_MEDIA = `@media ${DESKTOP_MEDIA_QUERY}`;
 
 /**
  * InsideAgent 五图标悬浮液态玻璃 Dock。
@@ -38,77 +42,145 @@ export default function FloatingDock() {
     { to: '/', icon: Home, key: 'dock.home', testId: 'dock-home' },
     { to: '/runs', icon: PlayCircle, key: 'dock.runs', testId: 'dock-runs' },
     { to: '/workspaces', icon: FolderGit2, key: 'dock.repo', testId: 'dock-repo' },
-    { to: '/studio', icon: Boxes, key: 'dock.build', testId: 'dock-build' },
-    { to: '/architecture', icon: FlaskConical, key: 'dock.lab', testId: 'dock-lab' }
+    {
+      to: '/studio',
+      matchPrefixes: ['/studio', '/agents'],
+      icon: Boxes,
+      key: 'dock.build',
+      testId: 'dock-build'
+    },
+    {
+      to: '/architecture',
+      matchPrefixes: ['/architecture', '/monitoring', '/evaluations'],
+      icon: FlaskConical,
+      key: 'dock.lab',
+      testId: 'dock-lab'
+    }
   ];
 
-  const active = (to: string) =>
-    to === '/' ? location.pathname === '/' : location.pathname.startsWith(to);
+  const isSelected = (item: DockItem) => {
+    if (item.to === '/') return location.pathname === '/';
+    const prefixes = item.matchPrefixes ?? [item.to];
+    return prefixes.some(
+      prefix => location.pathname === prefix || location.pathname.startsWith(`${prefix}/`)
+    );
+  };
 
-  const navItems = (
-    <Box
-      component="nav"
-      aria-label={t('dock.aria')}
-      sx={{ display: 'flex', alignItems: 'stretch', gap: 0.5 }}
-    >
-      {items.map(item => {
-        const Icon = item.icon;
-        const selected = active(item.to);
-        return (
-          <Tooltip key={item.to} title={t(item.key)} placement="right" disableInteractive>
-            <ButtonBase
-              data-testid={item.testId}
-              aria-label={t(item.key)}
-              aria-current={selected ? 'page' : undefined}
-              onClick={() => navigate(item.to)}
-              sx={{
-                flex: { xs: 1, md: 'none' },
-                width: { xs: 'auto', md: 44 },
-                height: { xs: 46, md: 44 },
-                mx: { xs: 0, md: 'auto' },
-                borderRadius: { xs: 2.5, md: '9999px' },
-                flexDirection: { xs: 'column', md: 'row' },
-                gap: { xs: 0.25, md: 0 },
-                color: selected ? 'var(--ia-accent-main)' : 'var(--ia-text-secondary)',
-                bgcolor: selected ? 'var(--ia-accent-soft)' : 'transparent',
-                '&:hover': { bgcolor: 'var(--ia-hover)' }
-              }}
+  const settingsSelected =
+    location.pathname === '/settings' || location.pathname.startsWith('/settings/');
+  const docsSelected = location.pathname === '/docs' || location.pathname.startsWith('/docs/');
+
+  const renderNavItems = (orientation: 'vertical' | 'horizontal') => {
+    const vertical = orientation === 'vertical';
+    return (
+      <Box
+        component="nav"
+        aria-label={t('dock.aria')}
+        data-testid={vertical ? 'floating-dock-nav' : 'floating-dock-compact-nav'}
+        sx={{
+          display: 'flex',
+          flexDirection: vertical ? 'column' : 'row',
+          alignItems: 'center',
+          justifyContent: vertical ? 'flex-start' : 'space-between',
+          width: '100%',
+          gap: 0.5
+        }}
+      >
+        {items.map(item => {
+          const Icon = item.icon;
+          const selected = isSelected(item);
+          return (
+            <Tooltip
+              key={item.to}
+              title={t(item.key)}
+              placement={vertical ? 'right' : 'top'}
+              disableInteractive
             >
-              <Icon size={19} aria-hidden />
-              <Box
-                component="span"
+              <ButtonBase
+                data-testid={item.testId}
+                aria-label={t(item.key)}
+                aria-current={selected ? 'page' : undefined}
+                onClick={() => navigate(item.to)}
                 sx={{
-                  display: { xs: 'block', md: 'none' },
-                  fontSize: 10.5,
-                  lineHeight: 1.2,
-                  fontWeight: 500
+                  flex: vertical ? 'none' : 1,
+                  width: vertical ? 40 : 'auto',
+                  height: vertical ? 40 : 46,
+                  borderRadius: vertical ? '9999px' : 2.5,
+                  display: 'flex',
+                  flexDirection: vertical ? 'row' : 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: vertical ? 0 : 0.25,
+                  color: selected ? 'var(--ia-accent-main)' : 'var(--ia-text-secondary)',
+                  bgcolor: selected ? 'var(--ia-accent-soft)' : 'transparent',
+                  '&:hover': { bgcolor: selected ? 'var(--ia-accent-soft)' : 'var(--ia-hover)' }
                 }}
               >
-                {t(item.key)}
-              </Box>
-            </ButtonBase>
-          </Tooltip>
-        );
-      })}
-    </Box>
-  );
+                <Icon size={19} aria-hidden />
+                {!vertical && (
+                  <Box
+                    component="span"
+                    sx={{
+                      fontSize: 10.5,
+                      lineHeight: 1.2,
+                      fontWeight: 500
+                    }}
+                  >
+                    {t(item.key)}
+                  </Box>
+                )}
+              </ButtonBase>
+            </Tooltip>
+          );
+        })}
+      </Box>
+    );
+  };
 
   const utility = (
-    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.25 }}>
+    <Box
+      data-testid="floating-dock-utility"
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: '100%',
+        gap: 0.5
+      }}
+    >
       <Tooltip title={t('dock.settings')} placement="right" disableInteractive>
         <ButtonBase
+          data-testid="dock-settings"
           aria-label={t('dock.settings')}
+          aria-current={settingsSelected ? 'page' : undefined}
           onClick={() => navigate('/settings')}
-          sx={{ width: 34, height: 34, borderRadius: '9999px', color: 'var(--ia-text-secondary)' }}
+          sx={{
+            width: 36,
+            height: 36,
+            borderRadius: '9999px',
+            color: settingsSelected ? 'var(--ia-accent-main)' : 'var(--ia-text-secondary)',
+            bgcolor: settingsSelected ? 'var(--ia-accent-soft)' : 'transparent',
+            '&:hover': { bgcolor: settingsSelected ? 'var(--ia-accent-soft)' : 'var(--ia-hover)' }
+          }}
         >
           <Settings size={17} aria-hidden />
         </ButtonBase>
       </Tooltip>
       <Tooltip title={t('dock.docs')} placement="right" disableInteractive>
         <ButtonBase
+          data-testid="dock-docs"
           aria-label={t('dock.docs')}
+          aria-current={docsSelected ? 'page' : undefined}
           onClick={() => navigate('/docs')}
-          sx={{ width: 34, height: 34, borderRadius: '9999px', color: 'var(--ia-text-secondary)' }}
+          sx={{
+            width: 36,
+            height: 36,
+            borderRadius: '9999px',
+            color: docsSelected ? 'var(--ia-accent-main)' : 'var(--ia-text-secondary)',
+            bgcolor: docsSelected ? 'var(--ia-accent-soft)' : 'transparent',
+            '&:hover': { bgcolor: docsSelected ? 'var(--ia-accent-soft)' : 'var(--ia-hover)' }
+          }}
         >
           <BookOpen size={17} aria-hidden />
         </ButtonBase>
@@ -122,7 +194,13 @@ export default function FloatingDock() {
           data-testid="dock-theme-toggle"
           aria-label={t('dock.appearance', { mode: t(`appearance.${mode}`) })}
           onClick={cycleMode}
-          sx={{ width: 34, height: 34, borderRadius: '9999px', color: 'var(--ia-text-secondary)' }}
+          sx={{
+            width: 36,
+            height: 36,
+            borderRadius: '9999px',
+            color: 'var(--ia-text-secondary)',
+            '&:hover': { bgcolor: 'var(--ia-hover)' }
+          }}
         >
           {mode === 'dark' ? <Moon size={17} aria-hidden /> : <Sun size={17} aria-hidden />}
         </ButtonBase>
@@ -132,12 +210,13 @@ export default function FloatingDock() {
 
   return (
     <>
-      {/* 桌面：左侧 56px 悬浮玻璃 Dock。 */}
+      {/* 桌面（>=760px）：左侧 56px 竖向悬浮液态玻璃 Dock。 */}
       <Box
         className="ia-glass"
         data-testid="floating-dock"
         sx={{
-          display: { xs: 'none', md: 'flex' },
+          display: 'none',
+          [DESKTOP_MEDIA]: { display: 'flex' },
           position: 'fixed',
           left: 12,
           top: '50%',
@@ -148,21 +227,24 @@ export default function FloatingDock() {
           alignItems: 'center',
           gap: 0.75,
           py: 1,
-          borderRadius: '9999px',
+          borderRadius: '28px',
+          overflowY: 'auto',
+          overflowX: 'hidden',
           zIndex: theme => theme.zIndex.appBar + 1
         }}
       >
-        {navItems}
-        <Divider flexItem sx={{ my: 0.5, borderColor: 'var(--ia-glass-border)' }} />
+        {renderNavItems('vertical')}
+        <Divider flexItem sx={{ mx: 1.25, my: 0.25, borderColor: 'var(--wb-outline)' }} />
         {utility}
       </Box>
 
-      {/* 移动端：底部 54px 五标签玻璃栏。 */}
+      {/* 移动端（<=759px）：底部 54px 横向五标签玻璃栏。 */}
       <Box
         className="ia-glass"
         data-testid="floating-dock-compact"
         sx={{
-          display: { xs: 'flex', md: 'none' },
+          display: 'flex',
+          [DESKTOP_MEDIA]: { display: 'none' },
           position: 'fixed',
           left: 10,
           right: 10,
@@ -174,7 +256,7 @@ export default function FloatingDock() {
           zIndex: theme => theme.zIndex.appBar + 1
         }}
       >
-        {navItems}
+        {renderNavItems('horizontal')}
       </Box>
     </>
   );

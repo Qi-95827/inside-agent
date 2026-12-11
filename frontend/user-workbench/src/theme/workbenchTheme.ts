@@ -124,7 +124,8 @@ export const workbenchTheme: Theme = createTheme({
         '.ia-glass': {
           backgroundColor: 'var(--ia-surface-glass)',
           border: '1px solid var(--ia-glass-border)',
-          boxShadow: 'inset 0 1px 0 var(--ia-glass-highlight)',
+          boxShadow:
+            'inset 0 1px 0 var(--ia-glass-highlight), 0 0 0 1px rgba(var(--wb-shadow-rgb), 0.08), 0 8px 24px rgba(var(--wb-shadow-rgb), 0.10)',
           backdropFilter: 'blur(var(--ia-glass-blur-lg))',
           WebkitBackdropFilter: 'blur(var(--ia-glass-blur-lg))',
           backgroundImage: 'none'
@@ -132,7 +133,8 @@ export const workbenchTheme: Theme = createTheme({
         '.ia-glass-subtle': {
           backgroundColor: 'var(--ia-surface-glass)',
           border: '1px solid var(--ia-glass-border)',
-          boxShadow: 'inset 0 1px 0 var(--ia-glass-highlight)',
+          boxShadow:
+            'inset 0 1px 0 var(--ia-glass-highlight), 0 0 0 1px rgba(var(--wb-shadow-rgb), 0.07), 0 4px 14px rgba(var(--wb-shadow-rgb), 0.08)',
           backdropFilter: 'blur(var(--ia-glass-blur-sm))',
           WebkitBackdropFilter: 'blur(var(--ia-glass-blur-sm))',
           backgroundImage: 'none'

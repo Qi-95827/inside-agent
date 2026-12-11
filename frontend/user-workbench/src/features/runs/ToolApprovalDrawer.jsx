@@ -157,7 +157,7 @@ export default function ToolApprovalDrawer({ runId, live = true }) {
             top: 72,
             height: 'calc(100% - 88px)',
             borderRadius: '20px 0 0 20px',
-            borderLeft: '1px solid var(--wb-border)',
+            borderLeft: '1px solid var(--wb-outline)',
             backgroundImage: 'none'
           }
         }
