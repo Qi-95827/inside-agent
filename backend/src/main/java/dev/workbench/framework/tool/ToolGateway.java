@@ -364,6 +364,56 @@ public final class ToolGateway {
       ToolRiskLevel minimumRiskLevel,
       String specSha256,
       java.util.function.Function<T, java.util.Map<String, Object>> writeEvidence) {
+    return execute(
+        kind,
+        toolName,
+        toolVersion,
+        fingerprint,
+        argsJson,
+        effect,
+        start,
+        summary,
+        scopeValidate,
+        validate,
+        resourceVersion,
+        editedValidate,
+        editedAction,
+        targetPaths,
+        action,
+        minimumRiskLevel,
+        specSha256,
+        writeEvidence,
+        null,
+        null);
+  }
+
+  /**
+   * 携带显式模型请求引用（{@code requestRef}）与平台执行 ID 回传槽的完整入口。
+   *
+   * <p>{@code requestRef} 可空（规则动作、缺失边界或歧义）；{@code callIdSink} 在 {@code beforeTool}
+   * 成功后立即写入平台生成的 {@code callId}，供上层构造 {@code ToolOrigin}。
+   */
+  public <T> String execute(
+      ToolKind kind,
+      String toolName,
+      int toolVersion,
+      String fingerprint,
+      String argsJson,
+      ToolEffect effect,
+      String start,
+      Function<T, String> summary,
+      Runnable scopeValidate,
+      Runnable validate,
+      Function<T, String> resourceVersion,
+      java.util.function.Consumer<String> editedValidate,
+      java.util.function.Function<String, T> editedAction,
+      java.util.List<String> targetPaths,
+      Callable<T> action,
+      ToolRiskLevel minimumRiskLevel,
+      String specSha256,
+      java.util.function.Function<T, java.util.Map<String, Object>> writeEvidence,
+      dev.workbench.framework.trace.RequestRef requestRef,
+      AtomicReference<UUID> callIdSink) {
     if (toolVersion < 1) throw new IllegalArgumentException("工具版本无效。");
     synchronized (runtime) {
       // 同一轮中的后续工具也不能越过此前的受控停止或结果未知状态。
@@ -378,7 +428,11 @@ public final class ToolGateway {
       String traceArgs =
           argsJson != null && !argsJson.isBlank() ? argsJson : "{\"_argsProvided\":false}";
       try {
-        var callId = runtime.beforeTool(kind, toolVersion, fingerprint);
+        var callId =
+            requestRef == null
+                ? runtime.beforeTool(kind, toolVersion, fingerprint)
+                : runtime.beforeTool(kind, toolVersion, fingerprint, requestRef);
+        if (callIdSink != null) callIdSink.set(callId);
         // 前置系统基础守卫：不属于规范 8 门分母，也绝不冒充 04/05。
         addCheck(
             toolName,
@@ -481,7 +535,8 @@ public final class ToolGateway {
                 ToolResult.ErrorCode.INVALID_ARGUMENT,
                 "工具路径不在任务授权范围内，未执行动作；请改用已授权文件。",
                 traceArgs,
-                checks);
+                checks,
+                requestRef != null);
           }
         }
 
@@ -560,7 +615,8 @@ public final class ToolGateway {
                     + "）："
                     + (decision.reason() == null ? "命中声明式安全规则。" : decision.reason()),
                 traceArgs,
-                checks);
+                checks,
+                requestRef != null);
           }
           hookRequiresApproval =
               decision.action() == SecurityHookDecision.Action.REQUIRE_APPROVAL;
@@ -629,7 +685,8 @@ public final class ToolGateway {
               ToolResult.ErrorCode.INVALID_ARGUMENT,
               "工具输入不符合参数约束，请检查参数后再决定是否重试。",
               traceArgs,
-              checks);
+              checks,
+              requestRef != null);
         }
 
         // 04 单次写入字节限额：只针对真实工作区文件写入；只读/非文件写一律不适用。
@@ -663,7 +720,8 @@ public final class ToolGateway {
                 ToolResult.ErrorCode.INVALID_ARGUMENT,
                 "单次写入超过 1,000,000 字节上限，工具未执行。",
                 traceArgs,
-                checks);
+                checks,
+                requestRef != null);
           }
           addCheck(
               toolName,
@@ -787,7 +845,8 @@ public final class ToolGateway {
               ToolResult.ErrorCode.APPROVAL_REJECTED,
               approval.reason() == null ? "用户拒绝执行该工具，请调整方案后继续。" : "用户拒绝执行该工具：" + approval.reason(),
               traceArgs,
-              checks);
+              checks,
+              requestRef != null);
         }
         runtime.check();
         try {
@@ -814,7 +873,8 @@ public final class ToolGateway {
                   ToolResult.ErrorCode.INVALID_ARGUMENT,
                   "当前工具不支持改参放行，请按原参数重新审批。",
                   traceArgs,
-                  checks);
+                  checks,
+                  requestRef != null);
             }
             long editedStartedAt = System.nanoTime();
             try {
@@ -881,7 +941,8 @@ public final class ToolGateway {
                     ToolResult.ErrorCode.SECURITY_HOOK_DENIED,
                     "修改后的参数命中安全 Hook 硬拒绝，工具未执行。",
                     traceArgs,
-                    checks);
+                    checks,
+                    requestRef != null);
               }
               if (editedHook != null
                   && editedHook.action() == SecurityHookDecision.Action.REQUIRE_APPROVAL
@@ -941,7 +1002,8 @@ public final class ToolGateway {
                     ToolResult.ErrorCode.SECURITY_HOOK_DENIED,
                     "审批时的安全规则集与当前不一致，已拒绝执行；请重新审批。",
                     traceArgs,
-                    checks);
+                    checks,
+                    requestRef != null);
               }
               // 改参放行必须重新经过 Gate 5 的文件/作用域授权交集复验，防止绕过。
               editedValidate.accept(approval.editedArgsJson());
@@ -1001,7 +1063,8 @@ public final class ToolGateway {
                   ToolResult.ErrorCode.INVALID_ARGUMENT,
                   "修改后的参数未通过授权复验，工具未执行。",
                   traceArgs,
-                  checks);
+                  checks,
+                  requestRef != null);
             }
             // 只有复验通过后才允许置位 actionStarted，再进入真实动作。
             actionStartedAt = System.nanoTime();
@@ -1077,7 +1140,8 @@ public final class ToolGateway {
                   ToolResult.ErrorCode.SECURITY_HOOK_DENIED,
                   "审批后的安全规则集已变化，工具未执行；请重新审批。",
                   traceArgs,
-                  checks);
+                  checks,
+                  requestRef != null);
             }
             actionStartedAt = System.nanoTime();
             actionStarted = true;
@@ -1138,7 +1202,8 @@ public final class ToolGateway {
               ToolResult.ErrorCode.STALE_VERSION,
               "文件版本已变化，请重新读取授权文件后再决定是否修改。",
               traceArgs,
-              checks);
+              checks,
+              requestRef != null);
         } catch (IllegalArgumentException e) {
           if (effect == ToolEffect.WRITE) throw e;
           addCheck(toolName, checks, 
@@ -1157,7 +1222,8 @@ public final class ToolGateway {
               ToolResult.ErrorCode.INVALID_ARGUMENT,
               "工具输入不符合约束，请检查参数和授权范围后再决定是否重试。",
               traceArgs,
-              checks);
+              checks,
+              requestRef != null);
         }
         Instant finished = Instant.now();
         String value =
@@ -1313,7 +1379,8 @@ public final class ToolGateway {
                   evidence("reason", "NON_WORKSPACE_WRITE")));
         }
         runtime.event(EventType.TOOL_FINISHED, safeSummary);
-        if (observedVersion == null) runtime.toolResult(safeSummary);
+        if (requestRef != null) runtime.toolResult(callId, safeSummary, observedVersion);
+        else if (observedVersion == null) runtime.toolResult(safeSummary);
         else runtime.toolResult(safeSummary, observedVersion);
         recordTrace(callId, traceArgs, checks, value);
         return value;
@@ -1527,7 +1594,8 @@ public final class ToolGateway {
       ToolResult.ErrorCode code,
       String safeMessage,
       String fingerprint,
-      List<GatewayCheck> checks)
+      List<GatewayCheck> checks,
+      boolean byCallId)
       throws JsonProcessingException {
     var error = new ToolResult.Error(code, safeMessage, true);
     String value =
@@ -1545,17 +1613,23 @@ public final class ToolGateway {
                 null,
                 error));
     runtime.event(EventType.TOOL_REJECTED, safeMessage);
-    runtime.toolRejected(safeMessage);
+    if (byCallId) runtime.toolRejected(callId, safeMessage);
+    else runtime.toolRejected(safeMessage);
     recordTrace(callId, fingerprint, checks, value);
     return value;
   }
 
   private void recordTrace(
       UUID callId, String inputArgs, List<GatewayCheck> checks, String fullResult) {
+    String rawArgs = inputArgs == null ? "{}" : inputArgs;
     var safeArgs =
         dev.workbench.framework.trace.JsonLeafMasker.maskAndTruncate(
-            json, inputArgs == null ? "{}" : inputArgs, SensitiveDataMasker.DEFAULT_MAX_CHARS);
+            json, rawArgs, SensitiveDataMasker.DEFAULT_MAX_CHARS);
     var safeResult = SensitiveDataMasker.maskAndTruncate(fullResult);
+    String fullMaskedArgs =
+        dev.workbench.framework.trace.JsonLeafMasker.maskAndTruncate(json, rawArgs, 8 * 1024 * 1024)
+            .text();
+    String fullMaskedResult = SensitiveDataMasker.mask(fullResult == null ? "" : fullResult);
     // 05 依赖动作后的真实回执，物理上晚于 06/07 生成；落库前按权威门序重排，保证轨迹顺序不失真。
     var ordered = new java.util.ArrayList<>(checks);
     ordered.sort(java.util.Comparator.comparingInt(item -> canonicalOrder(item.gate())));
@@ -1565,7 +1639,9 @@ public final class ToolGateway {
             safeArgs.text(),
             ordered,
             safeResult.text(),
-            safeArgs.truncated() || safeResult.truncated()));
+            safeArgs.truncated() || safeResult.truncated()),
+        fullMaskedArgs,
+        fullMaskedResult);
   }
 
   private static int canonicalOrder(String gate) {

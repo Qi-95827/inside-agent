@@ -1,9 +1,31 @@
 # InsideAgent 文档中心
 
-> 文档基线：**2026-11-27**（数据库迁移结构覆盖 Flyway H2 `V1~V18` / PostgreSQL 16 + `pgvector` `V1~V8`，共 **98** 张表，含同任务调改轮次表 `run_iterations`；前后端单测与构建门禁以各阶段最新实跑记录与 Git 提交为准，不在此静态混排历史提交数字）。本目录按**核心主文档 → 专题设计与验收 → 规范与路线图 → 历史归档**分层组织。
+## 版本对照（2026-12-13）
+
+| 版本 | 状态与用途 | 基线与入口 |
+|---|---|---|
+| 1.x · M4 | 历史基线，`master @ d3120b9`。保留进阶工作台能力与历史真实运行兼容读取 | Flyway [H2 V1–V23](../backend/src/main/resources/db/migration/) · [PostgreSQL + pgvector V1–V13](../backend/src/main/resources/db/migration-pg/) · [M1–M4 技术设计](架构设计/InsideAgent_技术架构与详细设计文档_M1-M4.md) |
+| 2.0 · C 阶段封板 | **工程开发、默认入口切换、0-Key 下线与全量自动化门禁已完成**（待真人 10 人教学迁移验收与外部云端/Ollama 实跑补证）。新手教学优先，真实模型启动小任务，因果阅读器、全量证据阅读、单条件 Dry-Run 实验与九大机制索引，继承 1.0 双主题液态玻璃 | Flyway [H2 V1–V26](../backend/src/main/resources/db/migration/) · [PostgreSQL + pgvector V1–V16](../backend/src/main/resources/db/migration-pg/) · [产品需求文档](产品文档/InsideAgent_2.0_Harness交互式实验室_PRD.md) · [最终工程交付报告](交接/InsideAgent_2.0/InsideAgent_2.0_最终工程交付报告.md) |
+
+2.0 已完成 1.x 离线录制标本体系退场（生产产物不含 `samples/`，旧 `/api/samples/**` 经既有认证后返回 HTTP 410 Gone，旧 `#/runs/sample_*` 展示安全下线提示），并完整保留用户个人历史真实运行与 1.x 进阶工作台入口。
 
 ## 一、核心主文档（推荐先读）
-- [项目总览：产品需求与技术架构](项目总览_产品需求与技术架构.md) —— **唯一权威系统设计与架构总览**（涵盖玻璃盒 AI 框架可视化定位、核心模块、安全与权限、DAG 编排与画布、真流式 ReAct、MCP/ToolGateway、四级压缩显微镜、Hybrid RAG、时间轴与分叉、同任务多轮调改迭代、动态架构 X 光、开放 Trace 与 Eval Lab v2、双库 Flyway H2 `V1~V18` / PG `V1~V8` 及当前真实边界）。
+
+- **2.0 正式交付与验收文档（`交接/InsideAgent_2.0/`）**：
+  - [InsideAgent 2.0 最终工程交付报告](交接/InsideAgent_2.0/InsideAgent_2.0_最终工程交付报告.md)
+  - [InsideAgent 2.0 最终验收对账表（A01–A16 / I01–I10）](交接/InsideAgent_2.0/InsideAgent_2.0_最终验收对账表.md)
+  - [InsideAgent 2.0 已知限制与后续建议](交接/InsideAgent_2.0/InsideAgent_2.0_已知限制与后续建议.md)
+  - [InsideAgent 2.0 真人教学试用与评分表](交接/InsideAgent_2.0/InsideAgent_2.0_真人教学试用与评分表.md)
+  - [当前开发状态](交接/InsideAgent_2.0/当前开发状态.md)
+
+- **2.0 产品与技术设计基线**：
+  - [2.0 产品需求文档（PRD v2.0.1）](产品文档/InsideAgent_2.0_Harness交互式实验室_PRD.md) · [首课与 A01–A16 验收场景](产品文档/InsideAgent_2.0_首课与验收场景.md)
+  - [2.0 详细设计与开发分包](详细设计/InsideAgent_2.0/README.md) · [联调、放行与回退](详细设计/InsideAgent_2.0/06-联调与验收.md)
+  - [2.0 技术概要设计](概要设计/InsideAgent_2.0_Harness交互式实验室_技术概要设计.md)
+  - [2.0 交互与视觉设计文档](产品文档/InsideAgent_2.0_交互与视觉设计文档.md) · [2.0 交互架构增强设计](产品文档/InsideAgent_2.0_交互架构增强设计.md) · [2.0 大载荷与原始交互数据阅读设计](产品文档/InsideAgent_2.0_大载荷与原始交互数据阅读设计.md)
+
+- **1.0 视觉基线，2.0 继续遵循**：[交互与视觉规范](产品文档/InsideAgent_交互与视觉设计文档.md) · [原 PRD 第 2 章](产品文档/InsideAgent_全透明工作台与Harness平台_PRD.md) · [Figma 交付记录](产品文档/InsideAgent_Figma设计审校与交付记录.md) · [前端设计红线](../frontend/DESIGN.md)。
+- [项目总览：产品需求与技术架构](项目总览_产品需求与技术架构.md) —— 历史设计与演进背景，现行版本见上表。
 - [生产级 Agent 安全边界与兼容性设计指南](架构设计/生产级Agent安全边界与兼容性设计指南.md) —— **生产级 Agent 安全与兼容实战架构指南**（基于 V7 实码拆解 6 大核心安全边界的落地实现、每一道边界下的 V1/旧数据/单机兼容策略、ArchUnit 与双库门禁守卫及上线 10 项自查清单）。
 - [后端可展示信息与前端信息架构全量盘点](架构设计/后端可展示信息与前端信息架构全量盘点.md) —— **前后端信息对齐与去专业化重构参考**（基于实码盘点全部 39 个控制器 / 224 个 REST 接口 / 4 类 SSE 实时帧 / 108 张物理表，列出前端零调用的 10 个接口、5 类沉睡数据、5 类安全禁露红线、面向普通人的三层渐进披露方案、术语人话对照表及项目定位重写草案）。
 - [项目漏洞审计与后续演进改进文档](项目漏洞审计与后续演进改进文档.md) —— 深度源码审计台账（`S-*`/`F-*`/`P-*`/`E-*`/`FE/ENG/DOC`）、Top 10 已闭环状态总表及 Phase 1~3 中长期演进路线图。

@@ -24,8 +24,8 @@ class FlywayMigrationCompatibilityTest {
   void emptyDatabaseAppliesBothMigrationsAndCreatesFullSchema() {
     var db = database("empty");
     migrate(db, flyway(db));
-    assertEquals("23", flyway(db).info().current().getVersion().getVersion());
-    assertEquals(109, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
+    assertEquals("26", flyway(db).info().current().getVersion().getVersion());
+    assertEquals(115, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.COLUMNS", "TABLE_NAME='COST_RESERVATIONS' AND COLUMN_NAME='PRICE_VERSION_ID'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.COLUMNS", "TABLE_NAME='TASKS' AND COLUMN_NAME='RUNTIME_RAG_ENABLED'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.COLUMNS", "TABLE_NAME='TASKS' AND COLUMN_NAME='LOCALE'"));
@@ -33,7 +33,7 @@ class FlywayMigrationCompatibilityTest {
     assertEquals(1, count(db, "INFORMATION_SCHEMA.COLUMNS", "TABLE_NAME='RUN_MEMORY_REFERENCES' AND COLUMN_NAME='SCORE'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='USER_MCP_SERVERS'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='USER_MCP_TOOLS'"));
-    assertEquals(109, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
+    assertEquals(115, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='MODEL_CALL_PAYLOADS'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='TOOL_CALL_TRACES'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='RUN_FORKS'"));
@@ -109,6 +109,57 @@ class FlywayMigrationCompatibilityTest {
             "INFORMATION_SCHEMA.COLUMNS",
             "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='SUBAGENT_LEDGER_ENTRIES'"
                 + " AND COLUMN_NAME='TOOL_CALLS' AND IS_NULLABLE='NO'"));
+    // V24：工具两表身份关联列全部可空
+    assertEquals(
+        3,
+        count(
+            db,
+            "INFORMATION_SCHEMA.COLUMNS",
+            "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='TOOL_INVOCATIONS' AND IS_NULLABLE='YES'"
+                + " AND COLUMN_NAME IN ('MODEL_CALL_ID','PROVIDER_TOOL_CALL_ID','REQUEST_REF')"));
+    assertEquals(
+        3,
+        count(
+            db,
+            "INFORMATION_SCHEMA.COLUMNS",
+            "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='TOOL_CALL_TRACES' AND IS_NULLABLE='YES'"
+                + " AND COLUMN_NAME IN ('MODEL_CALL_ID','PROVIDER_TOOL_CALL_ID','REQUEST_REF')"));
+    // V25：证据台账五张表全部创建且主键完整
+    assertEquals(
+        5,
+        count(
+            db,
+            "INFORMATION_SCHEMA.TABLES",
+            "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME IN ("
+                + "'EVIDENCE_RECORDS','EVIDENCE_BLOCKS','EVIDENCE_CHUNKS','EVIDENCE_LINKS','READER_HEADS')"));
+    assertEquals(
+        5,
+        count(
+            db,
+            "INFORMATION_SCHEMA.TABLE_CONSTRAINTS",
+            "TABLE_SCHEMA='PUBLIC' AND CONSTRAINT_TYPE='PRIMARY KEY' AND TABLE_NAME IN ("
+                + "'EVIDENCE_RECORDS','EVIDENCE_BLOCKS','EVIDENCE_CHUNKS','EVIDENCE_LINKS','READER_HEADS')"));
+    // V26：lesson_launch 主表与唯一约束
+    assertEquals(
+        1,
+        count(
+            db,
+            "INFORMATION_SCHEMA.TABLES",
+            "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='LESSON_LAUNCH'"));
+    assertEquals(
+        1,
+        count(
+            db,
+            "INFORMATION_SCHEMA.TABLE_CONSTRAINTS",
+            "TABLE_SCHEMA='PUBLIC' AND CONSTRAINT_TYPE='UNIQUE'"
+                + " AND CONSTRAINT_NAME='UQ_LESSON_LAUNCH_OWNER_KEY'"));
+    assertEquals(
+        1,
+        count(
+            db,
+            "INFORMATION_SCHEMA.TABLE_CONSTRAINTS",
+            "TABLE_SCHEMA='PUBLIC' AND CONSTRAINT_TYPE='UNIQUE'"
+                + " AND CONSTRAINT_NAME='UQ_LESSON_LAUNCH_RUN'"));
   }
 
   @Test
@@ -140,7 +191,7 @@ class FlywayMigrationCompatibilityTest {
 
     migrate(db, flyway(db));
 
-    assertEquals("23", flyway(db).info().current().getVersion().getVersion());
+    assertEquals("26", flyway(db).info().current().getVersion().getVersion());
     assertEquals(
         1,
         count(
@@ -161,8 +212,8 @@ class FlywayMigrationCompatibilityTest {
     var db = database("double-startup");
     migrate(db, flyway(db));
     migrate(db, flyway(db));
-    assertEquals("23", flyway(db).info().current().getVersion().getVersion());
-    assertEquals(109, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
+    assertEquals("26", flyway(db).info().current().getVersion().getVersion());
+    assertEquals(115, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
   }
 
   @Test
@@ -180,12 +231,118 @@ class FlywayMigrationCompatibilityTest {
             + ";DB_CLOSE_ON_EXIT=FALSE";
     var db = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
     migrate(db, flyway(db));
-    assertEquals("23", flyway(db).info().current().getVersion().getVersion());
-    assertEquals(109, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
+    assertEquals("26", flyway(db).info().current().getVersion().getVersion());
+    assertEquals(115, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
     assertTrue(db.queryForObject("SELECT COUNT(*) FROM tasks", Integer.class) >= 0);
     org.junit.jupiter.api.Assumptions.assumeTrue(
         db.queryForObject("SELECT COUNT(*) FROM tasks", Integer.class) >= 1,
         "历史副本没有任务数据，空库迁移路径已覆盖该场景。");
+  }
+
+  @Test
+  void existingLegacyJsonRowsSurviveV24AndV25UpgradeAndPgScriptsAreValid() throws Exception {
+    var db = database("v23-upgrade");
+    var upToV23 =
+        Flyway.configure()
+            .dataSource(db.getDataSource())
+            .locations("classpath:db/migration")
+            .target("23")
+            .baselineOnMigrate(true)
+            .baselineVersion("0")
+            .callbacks(new LegacySchemaColumnCallback())
+            .load();
+    upToV23.migrate();
+    assertEquals("23", upToV23.info().current().getVersion().getVersion());
+
+    db.update(
+        "INSERT INTO model_call_payloads(model_call_id, run_id, request_messages_json, request_tools_json, response_content, response_tool_calls_json, truncated, created_at) VALUES (?,?,?,?,?,?,?,?)",
+        "old-m1",
+        "old-run",
+        "[{\"role\":\"USER\",\"name\":null,\"content\":\"hi\",\"charCount\":2}]",
+        "[]",
+        "ok",
+        "[]",
+        false,
+        "2026-01-01T00:00:00Z");
+    db.update(
+        "INSERT INTO tool_invocations(id, run_id, agent_id, tool_name, status, result, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+        "old-t1",
+        "old-run",
+        "old-agent",
+        "workspace_read",
+        "COMPLETED",
+        "done",
+        "2026-01-01T00:00:00Z",
+        "2026-01-01T00:00:01Z");
+    db.update(
+        "INSERT INTO tool_call_traces(tool_call_id, run_id, input_args_json, gateway_checks_json, full_result, result_truncated, created_at) VALUES (?,?,?,?,?,?,?)",
+        "old-t1",
+        "old-run",
+        "{}",
+        "[]",
+        "done",
+        false,
+        "2026-01-01T00:00:01Z");
+
+    migrate(db, flyway(db));
+    assertEquals("26", flyway(db).info().current().getVersion().getVersion());
+    assertEquals(
+        1,
+        db.queryForObject(
+            "SELECT COUNT(*) FROM tool_invocations WHERE id='old-t1' AND model_call_id IS NULL AND request_ref IS NULL",
+            Integer.class));
+    assertEquals(
+        1,
+        db.queryForObject(
+            "SELECT COUNT(*) FROM tool_call_traces WHERE tool_call_id='old-t1' AND provider_tool_call_id IS NULL",
+            Integer.class));
+    assertEquals(
+        0,
+        db.queryForObject(
+            "SELECT COUNT(*) FROM reader_heads WHERE run_id='old-run'", Integer.class));
+
+    // PostgreSQL 兼容语法沙箱校验：V14 与 V15 SQL 脚本在 H2 PostgreSQL 模式下可执行
+    String pgUrl =
+        "jdbc:h2:mem:pgsyntax-" + System.nanoTime() + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1";
+    var pgSyntax = new JdbcTemplate(new DriverManagerDataSource(pgUrl, "sa", ""));
+    pgSyntax.execute(
+        "CREATE TABLE tool_invocations(id VARCHAR(36) PRIMARY KEY, run_id VARCHAR(36) NOT NULL, agent_id VARCHAR(36) NOT NULL, tool_name VARCHAR(80) NOT NULL, status VARCHAR(30) NOT NULL, created_at VARCHAR(40) NOT NULL, updated_at VARCHAR(40) NOT NULL)");
+    pgSyntax.execute(
+        "CREATE TABLE tool_call_traces(tool_call_id VARCHAR(36) PRIMARY KEY, run_id VARCHAR(36) NOT NULL, input_args_json TEXT, gateway_checks_json TEXT, full_result TEXT, result_truncated BOOLEAN DEFAULT FALSE NOT NULL, created_at VARCHAR(40) NOT NULL)");
+    try (var in14 =
+            getClass()
+                .getClassLoader()
+                .getResourceAsStream("db/migration-pg/V14__v20_tool_identity_columns.sql");
+        var in15 =
+            getClass()
+                .getClassLoader()
+                .getResourceAsStream("db/migration-pg/V15__v20_evidence_ledger.sql");
+        var in16 =
+            getClass()
+                .getClassLoader()
+                .getResourceAsStream("db/migration-pg/V16__v20_lesson_launch.sql")) {
+      assertNotNull(in14);
+      assertNotNull(in15);
+      assertNotNull(in16);
+      for (String rawStmt :
+          (new String(in14.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+                  + "\n"
+                  + new String(in15.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+                  + "\n"
+                  + new String(in16.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8))
+              .split(";")) {
+        String cleaned =
+            java.util.Arrays.stream(rawStmt.split("\\R"))
+                .filter(line -> !line.stripLeading().startsWith("--"))
+                .collect(java.util.stream.Collectors.joining("\n"))
+                .strip();
+        if (!cleaned.isEmpty()) pgSyntax.execute(cleaned);
+      }
+    }
+    assertEquals(
+        1, count(pgSyntax, "INFORMATION_SCHEMA.TABLES", "TABLE_NAME='EVIDENCE_RECORDS'"));
+    assertEquals(1, count(pgSyntax, "INFORMATION_SCHEMA.TABLES", "TABLE_NAME='READER_HEADS'"));
+    assertEquals(1, count(pgSyntax, "INFORMATION_SCHEMA.TABLES", "TABLE_NAME='LESSON_LAUNCH'"));
   }
 
   private static JdbcTemplate database(String name) {

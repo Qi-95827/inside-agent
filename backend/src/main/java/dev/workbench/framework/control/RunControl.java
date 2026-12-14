@@ -54,6 +54,11 @@ public final class RunControl {
 
   private final Map<String, CallSlot> toolSlots = new ConcurrentHashMap<>();
 
+  /** 按明确调用 ID 追踪在途调用，保证并发逆序结束或迟到回调不会误结算其他调用。 */
+  private final Map<String, CallSlot> activeModelCalls = new ConcurrentHashMap<>();
+
+  private final Map<String, CallSlot> activeToolCalls = new ConcurrentHashMap<>();
+
   public RunControl(
       String runId,
       RunSnapshot run,
@@ -263,10 +268,10 @@ public final class RunControl {
     }
   }
 
-  /** 先检查所有适用的预算，再记录一次已启动的模型调用。 */
-  public void beginModel(String agentId, ModelKind model, NodePolicy node) {
+  /** 先检查所有适用的预算，再记录一次已启动的模型调用，并返回服务端生成的调用 ID。 */
+  public UUID beginModel(String agentId, ModelKind model, NodePolicy node) {
     modelCall(agentId, node);
-    startModel(agentId, model);
+    return startModel(agentId, model);
   }
 
   private void modelCall(String agentId, NodePolicy node) {
@@ -338,8 +343,19 @@ public final class RunControl {
 
   public UUID beginTool(
       String agentId, ToolKind kind, int version, String fingerprint, NodePolicy node) {
+    return beginTool(agentId, kind, version, fingerprint, node, null);
+  }
+
+  /** 先检查预算和重复调用策略，再记录携带请求引用的工具调用。 */
+  public UUID beginTool(
+      String agentId,
+      ToolKind kind,
+      int version,
+      String fingerprint,
+      NodePolicy node,
+      dev.workbench.framework.trace.RequestRef requestRef) {
     toolCall(agentId, kind, fingerprint, node);
-    return startTool(agentId, kind, version, fingerprint);
+    return startTool(agentId, kind, version, fingerprint, requestRef);
   }
 
   private void toolCall(String agentId, ToolKind kind, String fingerprint, NodePolicy node) {
@@ -383,12 +399,18 @@ public final class RunControl {
     return roleBudgets.isEmpty() ? null : roleBudgets.get(repository.agentRole(runId, agentId));
   }
 
-  private UUID startTool(String agentId, ToolKind kind, int version, String fingerprint) {
+  private UUID startTool(
+      String agentId,
+      ToolKind kind,
+      int version,
+      String fingerprint,
+      dev.workbench.framework.trace.RequestRef requestRef) {
     var slot = new CallSlot(UUID.randomUUID().toString(), System.nanoTime());
+    activeToolCalls.put(slot.id, slot);
     toolSlots.put(slotKey(agentId), slot);
     if (maxIdenticalTools == null)
-      repository.startTool(slot.id, runId, agentId, kind.recordName(), version);
-    else repository.startTool(slot.id, runId, agentId, kind, version, fingerprint);
+      repository.startTool(slot.id, runId, agentId, kind.recordName(), version, requestRef);
+    else repository.startTool(slot.id, runId, agentId, kind, version, fingerprint, requestRef);
     return UUID.fromString(slot.id);
   }
 
@@ -415,20 +437,41 @@ public final class RunControl {
       String resourceVersion) {
     var slot = toolSlots.get(slotKey(agentId));
     if (slot == null || slot.id == null) return;
+    finishToolById(UUID.fromString(slot.id), agentId, status, result, error, resourceVersion);
+  }
+
+  /** 按显式工具调用 ID 结算，确保异步并发/逆序完成时只结算对应调用且幂等。 */
+  public void finishToolById(
+      UUID callId,
+      String agentId,
+      InvocationStatus status,
+      String result,
+      String error,
+      String resourceVersion) {
+    if (callId == null) {
+      finishTool(agentId, status, result, error, resourceVersion);
+      return;
+    }
+    String key = callId.toString();
+    var slot = activeToolCalls.remove(key);
+    if (slot == null) return;
     repository.finishTool(
-        slot.id,
+        key,
         status,
         result,
         error,
         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - slot.startedNanos),
         resourceVersion);
-    slot.id = null;
+    var agentSlot = toolSlots.get(slotKey(agentId));
+    if (agentSlot == slot) slot.id = null;
   }
 
-  private void startModel(String agentId, ModelKind model) {
+  private UUID startModel(String agentId, ModelKind model) {
     var slot = new CallSlot(UUID.randomUUID().toString(), System.nanoTime());
+    activeModelCalls.put(slot.id, slot);
     modelSlots.put(slotKey(agentId), slot);
     repository.startModel(slot.id, runId, agentId, model);
+    return UUID.fromString(slot.id);
   }
 
   /** 当前在途模型调用；事件写入时用于结构化关联，没有则为空。 */
@@ -481,15 +524,34 @@ public final class RunControl {
       ModelCallObservation observation) {
     var slot = modelSlots.get(slotKey(agentId));
     if (slot == null || slot.id == null) return;
+    finishModelById(slot.id, agentId, status, input, output, error, observation);
+  }
+
+  /** 按显式模型调用 ID 结算，防止迟到回调关闭后续新派发的调用槽。 */
+  public void finishModelById(
+      String modelCallId,
+      String agentId,
+      InvocationStatus status,
+      Integer input,
+      Integer output,
+      String error,
+      ModelCallObservation observation) {
+    if (modelCallId == null || modelCallId.isBlank()) {
+      finishModel(agentId, status, input, output, error, observation);
+      return;
+    }
+    var slot = activeModelCalls.remove(modelCallId);
+    if (slot == null) return;
     repository.finishModel(
-        slot.id,
+        modelCallId,
         status,
         input,
         output,
         error,
         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - slot.startedNanos),
         observation == null ? ModelCallObservation.EMPTY : observation);
-    slot.id = null;
+    var agentSlot = modelSlots.get(slotKey(agentId));
+    if (agentSlot == slot) slot.id = null;
   }
 
   private static String slotKey(String agentId) {

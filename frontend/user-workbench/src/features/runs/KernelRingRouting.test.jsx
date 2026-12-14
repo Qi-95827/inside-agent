@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -9,7 +9,6 @@ import { I18nProvider } from '../../i18n/I18nProvider';
 import { setModuleLocale } from '../../i18n';
 
 const tasks = vi.hoisted(() => ({ list: vi.fn(), archive: vi.fn(), create: vi.fn() }));
-const samples = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn() }));
 const useRunExecution = vi.fn();
 const useRunEvents = vi.fn();
 const useNodeDetail = vi.fn();
@@ -18,7 +17,6 @@ const rounds = vi.fn();
 const forks = vi.fn();
 
 vi.mock('../../api/tasks', () => ({ tasksApi: tasks }));
-vi.mock('../../api/samples', () => ({ samplesApi: samples }));
 vi.mock('../../api/agents', () => ({ agentsApi: { catalog: vi.fn().mockResolvedValue([]) } }));
 vi.mock('../../hooks/useRunExecution', () => ({
   useRunExecution: (...args) => useRunExecution(...args),
@@ -117,29 +115,6 @@ function executionState() {
   };
 }
 
-const SAMPLE_BUBBLE_SORT = 'sample_84f_bubble_sort';
-const SAMPLE_PATH_BLOCKED = 'sample_79b_path_blocked';
-
-const sample = {
-  sampleId: SAMPLE_BUBBLE_SORT,
-  title: '排序修复标本',
-  kind: 'COMPLETED',
-  summary: '只读标本',
-  run: { status: 'COMPLETED', modelMode: 'mock' },
-  plan: { nodes: [{ nodeId: 'write', role: 'CODER', title: '写文件', status: 'COMPLETED' }] },
-  gatewayChecks: [
-    {
-      callId: 'call-1',
-      toolName: 'write_file',
-      resultStatus: 'DENIED',
-      actionStarted: false,
-      checks: [{ gate: 'PATH_WRITE', status: 'DENIED', detail: '路径越界' }]
-    }
-  ],
-  timeline: [{ seq: 1, atMs: 12, kind: 'RUN_STARTED', label: '运行开始' }],
-  delivery: { acceptance: [], files: [], result: '完成' }
-};
-
 function renderRoute(entry) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -147,6 +122,7 @@ function renderRoute(entry) {
       <I18nProvider initialLocale="zh-CN">
         <MemoryRouter initialEntries={[entry]}>
           <Routes>
+            <Route path="/" element={<div data-testid="home-entry">home</div>} />
             <Route path="/architecture" element={<ArchitecturePage />} />
             <Route path="/runs/:runId" element={<RunDetailPage />} />
           </Routes>
@@ -161,29 +137,6 @@ async function clickRingEvidence(ring) {
   await user.click(await screen.findByTestId(`kernel-ring-${ring}`));
   await user.click(screen.getByTestId('kernel-open-evidence'));
   return user;
-}
-
-/**
- * 与后端 RecordedSampleCatalog.SAMPLE_IDS 完全一致：未知 ID（含旧短 ID sample_84f）一律 404。
- * 若入口误拼旧 ID，路由测试会直接进入真实错误态，而不是被宽容替身掩盖。
- */
-function mockRecordedSamples() {
-  const fixtures = new Map([
-    [SAMPLE_BUBBLE_SORT, sample],
-    [SAMPLE_PATH_BLOCKED, { ...sample, sampleId: SAMPLE_PATH_BLOCKED, title: '路径拦截标本' }]
-  ]);
-  samples.get.mockImplementation(id => {
-    const fixture = fixtures.get(id);
-    if (!fixture) {
-      return Promise.reject(
-        Object.assign(new Error(`recorded sample not found: ${id}`), {
-          status: 404,
-          errorCode: 'SAMPLE_NOT_FOUND'
-        })
-      );
-    }
-    return Promise.resolve(fixture);
-  });
 }
 
 describe('L1 六环查看证据真实路由定位', () => {
@@ -214,7 +167,6 @@ describe('L1 六环查看证据真实路由定位', () => {
       error: null
     });
     useRunDelivery.mockReturnValue({ data: null, isLoading: false });
-    mockRecordedSamples();
   });
 
   it.each([
@@ -249,36 +201,17 @@ describe('L1 六环查看证据真实路由定位', () => {
     expect(screen.queryByTestId('microscope-overlay')).not.toBeInTheDocument();
   });
 
-  it('只读标本 05 进入 space 并高亮门检区', async () => {
+  it('无本人真实运行时，点击按钮引导前往首页启动首课，不绑定旧标本', async () => {
     tasks.list.mockResolvedValue([]);
     renderRoute('/architecture');
     await clickRingEvidence('05');
-    await waitFor(() => expect(samples.get).toHaveBeenCalledWith(SAMPLE_BUBBLE_SORT));
-    expect(samples.get).not.toHaveBeenCalledWith('sample_84f');
-    expect(await screen.findByTestId('sample-evidence-gates')).toHaveAttribute(
-      'data-highlighted',
-      'true'
-    );
+    expect(await screen.findByTestId('home-entry')).toBeInTheDocument();
   });
 
-  it('只读标本 06 进入 timeline 并高亮时间轨区', async () => {
-    tasks.list.mockResolvedValue([]);
-    renderRoute('/architecture');
-    await clickRingEvidence('06');
-    await waitFor(() => expect(samples.get).toHaveBeenCalledWith(SAMPLE_BUBBLE_SORT));
-    expect(await screen.findByTestId('sample-evidence-timeline')).toHaveAttribute(
-      'data-highlighted',
-      'true'
-    );
-  });
-
-  it('只读标本 02 未采集证据时展示诚实缺失提示', async () => {
-    tasks.list.mockResolvedValue([]);
-    renderRoute('/architecture');
-    await clickRingEvidence('02');
-    await waitFor(() => expect(samples.get).toHaveBeenCalledWith(SAMPLE_BUBBLE_SORT));
-    expect(await screen.findByTestId('sample-kernel-ring-notice')).toHaveTextContent(
-      '本标本未采集记忆与检索证据。'
-    );
+  it('旧 #/runs/sample_* 深链只展示 1.x 标本已下线提示，不挂载真实运行查询', async () => {
+    renderRoute('/runs/sample_84f_bubble_sort?kernelRing=05');
+    expect(await screen.findByTestId('legacy-sample-retired-view')).toBeInTheDocument();
+    expect(screen.getByTestId('legacy-sample-id')).toHaveTextContent('sample_84f_bubble_sort');
+    expect(useRunExecution).not.toHaveBeenCalled();
   });
 });

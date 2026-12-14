@@ -45,8 +45,7 @@ final class ContextHardGuard {
                 + excerpt.windows().size()
                 + " 段]\n"
                 + ContextExcerptSelector.renderExcerptBody(excerpt);
-        var shrunk =
-            new ContextMessage(message.role(), message.name(), content, message.toolCallId());
+        var shrunk = message.withRewrittenToolContent(content);
         working.set(candidate, shrunk);
         if (ContextSegmentEstimator.estimate(working) >= before) {
           // 已经足够短：还原并标记，继续处理下一条，绝不在同一条上反复叠加。

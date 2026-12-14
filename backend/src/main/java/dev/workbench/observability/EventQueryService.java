@@ -40,6 +40,10 @@ public class EventQueryService {
     return new EventPage(page, page.isEmpty() ? after : page.getLast().runSeq());
   }
 
+  public long latestSeq(String runId) {
+    return events.maxRunSeq(runId);
+  }
+
   private static RunEvent toEvent(EventEntity event) {
     return new RunEvent(
         event.getId(),

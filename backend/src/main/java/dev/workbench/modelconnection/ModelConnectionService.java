@@ -335,11 +335,28 @@ public class ModelConnectionService {
   /** 任务创建入口：只接受当前登录用户且已启用的连接。 */
   @Transactional(readOnly = true)
   public String requireEnabledOwned(String id) {
-    var row = requireOwned(id, ownerId());
+    return requireEnabledOwnedForUser(id, ownerId());
+  }
+
+  /** 显式归属核验：供受控异步工作流在捕获了启动者身份后校验证书归属与启用状态。 */
+  @Transactional(readOnly = true)
+  public String requireEnabledOwnedForUser(String id, String ownerUserId) {
+    var row = requireOwned(id, ownerUserId == null || ownerUserId.isBlank() ? ownerId() : ownerUserId);
     if (!row.isEnabled())
       throw new IllegalStateException(
           dev.workbench.framework.i18n.LocalizedMessages.get("modelConnection.disabled"));
     return row.getId();
+  }
+
+  /** 读取当前用户的连接只读视图（跨归属返回 404）；绝不发起外呼探测或解密凭据。 */
+  @Transactional(readOnly = true)
+  public ConnectionView ownedView(String id) {
+    return view(requireOwned(id, ownerId()));
+  }
+
+  /** 当前认证主体对应的连接归属标识（UUID 或 {@code LOCAL}）。 */
+  public String currentOwnerId() {
+    return ownerId();
   }
 
   /** 未显式选择模型时回退到当前用户的默认连接。 */

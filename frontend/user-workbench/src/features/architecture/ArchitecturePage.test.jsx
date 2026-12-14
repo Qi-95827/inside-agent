@@ -86,7 +86,7 @@ describe('Architecture visualization', () => {
     expect(screen.getByText('Explore all 20 diagrams in Architecture Atlas')).toBeInTheDocument();
   });
 
-  it('L1 六环节顺序固定且默认绑定只读标本，不创建任务', async () => {
+  it('L1 六环节顺序固定且无真实运行时仅展示原理并引导首页，不绑定旧标本、不创建任务', async () => {
     renderWithProviders(<ArchitecturePage />);
     expect(await screen.findByTestId('agent-kernel-lifecycle')).toBeInTheDocument();
     const rings = screen.getAllByTestId(/^kernel-ring-\d\d$/);
@@ -98,7 +98,10 @@ describe('Architecture visualization', () => {
       'kernel-ring-05',
       'kernel-ring-06'
     ]);
-    expect(screen.getByTestId('kernel-source-banner')).toHaveTextContent('sample_84f_bubble_sort');
+    expect(screen.getByTestId('kernel-source-banner')).not.toHaveTextContent(
+      'sample_84f_bubble_sort'
+    );
+    expect(screen.getByTestId('kernel-open-evidence')).toHaveAttribute('href', '/');
     expect(screen.getByTestId('kernel-ring-01')).toHaveTextContent('01 入场装配');
     expect(screen.getByTestId('kernel-ring-06')).toHaveTextContent('06 交付与演进');
     expect(screen.getByTestId('kernel-ring-detail')).toHaveTextContent('01 · 入场装配');

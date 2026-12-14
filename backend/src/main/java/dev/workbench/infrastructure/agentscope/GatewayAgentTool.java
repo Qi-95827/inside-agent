@@ -2,12 +2,15 @@ package dev.workbench.infrastructure.agentscope;
 
 import dev.workbench.domain.ToolKind;
 import dev.workbench.framework.tool.*;
+import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.tool.ToolBase;
 import io.agentscope.core.tool.ToolCallParam;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -60,15 +63,31 @@ final class GatewayAgentTool<T> extends ToolBase {
 
   @Override
   public Mono<ToolResultBlock> callAsync(ToolCallParam call) {
+    // 必须在进入 boundedElastic 调度前读取当前请求引用，避免异步调度或逆序结束时串位。
+    var resolution = AgentScopeTraceMetadata.readRequestRef(call.getToolUseBlock());
+    String sdkCallId = call.getToolUseBlock() == null ? null : call.getToolUseBlock().getId();
     // 工作区 I/O 和模拟等待使用阻塞线程，不占用 SDK 的事件循环。
     return Mono.fromCallable(
-            () ->
-                ToolResultBlock.text(invoke(call.getInput()))
-                    .withIdAndName(call.getToolUseBlock().getId(), getName()))
+            () -> {
+              var callIdSink = new AtomicReference<UUID>();
+              String resultJson = invoke(call.getInput(), resolution, callIdSink);
+              var originMetadata =
+                  AgentScopeTraceMetadata.toolOriginMetadata(callIdSink.get(), resolution);
+              return ToolResultBlock.builder()
+                  .id(sdkCallId)
+                  .name(getName())
+                  .output(TextBlock.builder().text(resultJson).build())
+                  .metadata(originMetadata)
+                  .build();
+            })
         .subscribeOn(Schedulers.boundedElastic());
   }
 
-  private String invoke(Map<String, Object> input) throws Exception {
+  private String invoke(
+      Map<String, Object> input,
+      dev.workbench.framework.trace.TraceCorrelation.RequestRefResolution resolution,
+      AtomicReference<UUID> callIdSink)
+      throws Exception {
     var arguments = new LinkedHashMap<String, String>();
     var fingerprintParts = new ArrayList<>(spec.fingerprintPrefix());
     for (var parameter : spec.parameters()) {
@@ -175,7 +194,9 @@ final class GatewayAgentTool<T> extends ToolBase {
         () -> spec.action().execute(bound, context.runtime()::check),
         grant == null ? ToolRiskLevel.LOW : grant.minimumRiskLevel(),
         grant == null ? "" : grant.specSha256(),
-        writeEvidence);
+        writeEvidence,
+        resolution == null ? null : resolution.requestRef(),
+        callIdSink);
   }
 
   private static void putIfPresent(

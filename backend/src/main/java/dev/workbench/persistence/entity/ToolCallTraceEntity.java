@@ -36,6 +36,16 @@ public class ToolCallTraceEntity {
   @Column(name = "created_at", length = 40, nullable = false)
   private String createdAt;
 
+  @Column(name = "model_call_id", length = 36)
+  private String modelCallId;
+
+  @JdbcTypeCode(SqlTypes.LONGVARCHAR)
+  @Column(name = "provider_tool_call_id")
+  private String providerToolCallId;
+
+  @Column(name = "request_ref", length = 64)
+  private String requestRef;
+
   protected ToolCallTraceEntity() {}
 
   public ToolCallTraceEntity(
@@ -46,6 +56,30 @@ public class ToolCallTraceEntity {
       String fullResult,
       boolean resultTruncated,
       String createdAt) {
+    this(
+        toolCallId,
+        runId,
+        inputArgsJson,
+        gatewayChecksJson,
+        fullResult,
+        resultTruncated,
+        createdAt,
+        null,
+        null,
+        null);
+  }
+
+  public ToolCallTraceEntity(
+      String toolCallId,
+      String runId,
+      String inputArgsJson,
+      String gatewayChecksJson,
+      String fullResult,
+      boolean resultTruncated,
+      String createdAt,
+      String modelCallId,
+      String providerToolCallId,
+      String requestRef) {
     this.toolCallId = toolCallId;
     this.runId = runId;
     this.inputArgsJson = inputArgsJson;
@@ -53,6 +87,21 @@ public class ToolCallTraceEntity {
     this.fullResult = fullResult;
     this.resultTruncated = resultTruncated;
     this.createdAt = createdAt;
+    this.modelCallId = modelCallId;
+    this.providerToolCallId = providerToolCallId;
+    this.requestRef = requestRef;
+  }
+
+  public String getModelCallId() {
+    return modelCallId;
+  }
+
+  public String getProviderToolCallId() {
+    return providerToolCallId;
+  }
+
+  public String getRequestRef() {
+    return requestRef;
   }
 
   public String getToolCallId() {

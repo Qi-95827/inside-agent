@@ -40,7 +40,7 @@ class McpAgentToolRiskChainTest {
   private AgentRuntime recordingRuntime() {
     return new AgentRuntime() {
       @Override
-      public void beforeModel(dev.workbench.domain.ModelKind model) {}
+      public dev.workbench.framework.trace.ModelHandle beforeModel(dev.workbench.domain.ModelKind model) { return dev.workbench.framework.trace.ModelHandle.UNBOUND; }
 
       @Override
       public void modelResult(Integer input, Integer output) {}

@@ -249,6 +249,44 @@ public class TaskRecordService {
       String modelConnectionId,
       String locale,
       boolean runtimeRagEnabled) {
+    createTask(
+        id,
+        goal,
+        scenario,
+        modelMode,
+        workspaceId,
+        fileScope,
+        writeEnabled,
+        bugId,
+        memoryEnabled,
+        constraints,
+        acceptanceCriteria,
+        entryKind,
+        fileScopes,
+        modelConnectionId,
+        locale,
+        runtimeRagEnabled,
+        null);
+  }
+
+  private void createTask(
+      String id,
+      String goal,
+      Scenario scenario,
+      ModelMode modelMode,
+      String workspaceId,
+      String fileScope,
+      boolean writeEnabled,
+      String bugId,
+      boolean memoryEnabled,
+      List<String> constraints,
+      List<String> acceptanceCriteria,
+      TaskEntryKind entryKind,
+      List<String> fileScopes,
+      String modelConnectionId,
+      String locale,
+      boolean runtimeRagEnabled,
+      String explicitOwnerScopeKey) {
     TaskEntity task = new TaskEntity();
     task.setId(id);
     task.setGoal(goal);
@@ -268,11 +306,23 @@ public class TaskRecordService {
     task.setLocale(locale);
     task.setRuntimeRagEnabled(runtimeRagEnabled);
     taskRows.save(task);
-    if (ownership != null) ownership.stamp(dev.workbench.ownership.OwnershipService.TASK, id);
+    if (ownership != null) {
+      if (explicitOwnerScopeKey != null && !explicitOwnerScopeKey.isBlank()) {
+        ownership.stampWithOwner(
+            dev.workbench.ownership.OwnershipService.TASK, id, explicitOwnerScopeKey);
+      } else {
+        ownership.stamp(dev.workbench.ownership.OwnershipService.TASK, id);
+      }
+    }
   }
 
   /** 由门面在任务与首运行同一事务中调用。 */
   void createTaskRow(TaskDefinition task) {
+    createTaskRowForOwner(task, null);
+  }
+
+  /** 支持显式传入归属键（供教学启动等提交后异步线程使用），其余逻辑完全一致。 */
+  void createTaskRowForOwner(TaskDefinition task, String ownerScopeKey) {
     createTask(
         task.id().toString(),
         task.goal(),
@@ -289,7 +339,8 @@ public class TaskRecordService {
         task.fileScopes(),
         task.modelConnectionId(),
         task.locale(),
-        task.runtimeRagEnabled());
+        task.runtimeRagEnabled(),
+        ownerScopeKey);
     for (var entry : task.roleBudgets().entrySet()) {
       roleBudgetRows.save(
           new TaskRoleBudgetEntity(

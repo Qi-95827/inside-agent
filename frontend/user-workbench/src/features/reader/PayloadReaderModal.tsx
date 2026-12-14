@@ -1,0 +1,991 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Alert,
+  Box,
+  Button,
+  ButtonBase,
+  Chip,
+  CircularProgress,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  Divider,
+  FormControlLabel,
+  Stack,
+  Switch,
+  TextField,
+  ToggleButton,
+  ToggleButtonGroup,
+  Typography
+} from '@mui/material';
+import { ChevronDown, ChevronRight, GitCompare, Search, X } from 'lucide-react';
+import {
+  readerApi,
+  type CompareResponse,
+  type ReaderBlockMeta,
+  type ReaderContentSlice,
+  type ReaderRecordMeta,
+  type ReaderRecordSummary,
+  type SearchResponse
+} from '../../api/reader';
+import CodeEditor from '../../components/CodeEditor';
+import { useI18n } from '../../i18n/I18nProvider';
+import { googleTokens } from '../../theme/googleTheme';
+import { parseRawJsonTree, type RawJsonNode } from './rawJsonTree';
+
+interface Props {
+  open: boolean;
+  runId: string;
+  actionId: string;
+  actionRevision: number;
+  record: ReaderRecordSummary | null;
+  compareLeftActionId?: string | null;
+  initialTab?: 'payload' | 'search' | 'compare';
+  onClose: () => void;
+}
+
+const SLICE_PAGE_BYTES = 32 * 1024;
+const LONG_STRING_THRESHOLD = 160;
+
+function JsonTreeNodeView({
+  node,
+  depth = 0,
+  expandedIds,
+  onToggle
+}: {
+  node: RawJsonNode;
+  depth?: number;
+  expandedIds: Set<string>;
+  onToggle: (id: string) => void;
+}) {
+  const { t } = useI18n();
+  const [showNested, setShowNested] = useState(false);
+  const [showFullStr, setShowFullStr] = useState(false);
+
+  const hasChildren = (node.children?.length ?? 0) > 0;
+  const isExpanded = expandedIds.has(node.id);
+  const isLongString =
+    node.kind === 'string' && (node.decodedString?.length ?? 0) > LONG_STRING_THRESHOLD;
+
+  return (
+    <Box sx={{ pl: depth > 0 ? 2 : 0 }}>
+      <Stack
+        direction="row"
+        spacing={0.75}
+        sx={{
+          alignItems: 'flex-start',
+          py: 0.35,
+          fontFamily: googleTokens.mono,
+          fontSize: 12.5
+        }}
+      >
+        {hasChildren ? (
+          <ButtonBase
+            onClick={() => onToggle(node.id)}
+            aria-label={isExpanded ? t('reader.collapseNode') : t('reader.expandNode')}
+            sx={{ p: 0.25, borderRadius: '4px', mt: 0.1 }}
+          >
+            {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          </ButtonBase>
+        ) : (
+          <Box sx={{ width: 18, flexShrink: 0 }} />
+        )}
+
+        <Box sx={{ flex: 1, minWidth: 0, wordBreak: 'break-all' }}>
+          {node.key !== null && (
+            <Typography
+              component="span"
+              sx={{
+                fontFamily: googleTokens.mono,
+                fontSize: 12.5,
+                color: 'var(--ia-accent-main)',
+                fontWeight: 600,
+                mr: 0.75
+              }}
+            >
+              {node.key}:
+            </Typography>
+          )}
+
+          {node.duplicateIndex && (
+            <Chip
+              size="small"
+              color="warning"
+              label={`dup#${node.duplicateIndex}`}
+              sx={{ height: 16, fontSize: 10, mr: 0.75 }}
+            />
+          )}
+
+          {hasChildren ? (
+            <Typography component="span" variant="caption" color="text.secondary">
+              {node.kind === 'array'
+                ? `[${node.children?.length ?? 0}]`
+                : `{${node.children?.length ?? 0}}`}
+            </Typography>
+          ) : node.kind === 'string' ? (
+            <>
+              <Typography component="span" sx={{ fontFamily: googleTokens.mono, fontSize: 12.5 }}>
+                {isLongString && !showFullStr
+                  ? `"${node.decodedString?.slice(0, LONG_STRING_THRESHOLD)}…"`
+                  : node.rawValue}
+              </Typography>
+              {isLongString && (
+                <Button
+                  size="small"
+                  variant="text"
+                  onClick={() => setShowFullStr(v => !v)}
+                  sx={{ fontSize: 11, py: 0, px: 0.5, minWidth: 0, ml: 0.5 }}
+                >
+                  {showFullStr ? t('reader.collapseString') : t('reader.expandString')}
+                </Button>
+              )}
+              {node.nestedJson && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => setShowNested(v => !v)}
+                  sx={{
+                    fontSize: 10.5,
+                    py: 0,
+                    px: 0.75,
+                    minWidth: 0,
+                    ml: 0.75,
+                    borderRadius: '6px'
+                  }}
+                >
+                  {showNested ? t('reader.hideNestedJson') : t('reader.decodeNestedJson')}
+                </Button>
+              )}
+            </>
+          ) : (
+            <Typography component="span" sx={{ fontFamily: googleTokens.mono, fontSize: 12.5 }}>
+              {node.rawValue}
+            </Typography>
+          )}
+        </Box>
+      </Stack>
+
+      {node.nestedJson && showNested && (
+        <Box
+          sx={{
+            ml: 3,
+            my: 0.5,
+            p: 1,
+            borderRadius: '8px',
+            bgcolor: 'var(--wb-surface-subtle)',
+            border: `1px solid ${googleTokens.outline}`
+          }}
+        >
+          <JsonTreeNodeView
+            node={node.nestedJson}
+            depth={0}
+            expandedIds={expandedIds}
+            onToggle={onToggle}
+          />
+        </Box>
+      )}
+
+      {hasChildren &&
+        isExpanded &&
+        node.children?.map(child => (
+          <JsonTreeNodeView
+            key={child.id}
+            node={child}
+            depth={depth + 1}
+            expandedIds={expandedIds}
+            onToggle={onToggle}
+          />
+        ))}
+    </Box>
+  );
+}
+
+/**
+ * 完整真实交互数据阅读器弹窗（5.5 & 5.6）：
+ *
+ * <p>支持：
+ * - 格式化 JSON / 原始留存文本 / 树形结构（保留重复键与大整数、转义保真、嵌套 JSON 解码）；
+ * - 块级导航（blocksPage）；
+ * - 渐进分片字节翻页（startByte / maxBytes）与 WRITING / PARTIAL / TOMBSTONED 诚实标识；
+ * - POST /reader/search 1 MiB 流式字面检索（跨片继续扫描）；
+ * - POST /reader/compare 相邻轮次比较（公共前文折叠 + 只看变化）；
+ * - 关闭时自动取消在途请求并清空大载荷缓冲释放内存。
+ */
+export default function PayloadReaderModal({
+  open,
+  runId,
+  actionId,
+  actionRevision,
+  record,
+  compareLeftActionId,
+  initialTab = 'payload',
+  onClose
+}: Props) {
+  const { t } = useI18n();
+  const [activeTab, setActiveTab] = useState<'payload' | 'search' | 'compare'>(initialTab);
+  const [viewMode, setViewMode] = useState<'formatted' | 'raw' | 'tree'>('formatted');
+
+  const [meta, setMeta] = useState<ReaderRecordMeta | null>(null);
+  const [slices, setSlices] = useState<ReaderContentSlice[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set(['n_0']));
+
+  // 检索状态
+  const [searchLiteral, setSearchLiteral] = useState('');
+  const [searchBusy, setSearchBusy] = useState(false);
+  const [searchRes, setSearchRes] = useState<SearchResponse | null>(null);
+  const [searchError, setSearchError] = useState('');
+
+  // 对比状态
+  const [hideUnchanged, setHideUnchanged] = useState(false);
+  const [prefixCollapsed, setPrefixCollapsed] = useState(true);
+  const [compareBusy, setCompareBusy] = useState(false);
+  const [compareRes, setCompareRes] = useState<CompareResponse | null>(null);
+  const [compareError, setCompareError] = useState('');
+
+  const epochRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const cleanupAndReset = useCallback(() => {
+    epochRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setMeta(null);
+    setSlices([]);
+    setError('');
+    setSelectedBlockId(null);
+    setSearchRes(null);
+    setSearchError('');
+    setCompareRes(null);
+    setCompareError('');
+  }, []);
+
+  useEffect(() => {
+    if (!open || !record) {
+      cleanupAndReset();
+      return;
+    }
+    setActiveTab(initialTab);
+    const epoch = ++epochRef.current;
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+
+    setLoading(true);
+    setError('');
+    setSlices([]);
+
+    void (async () => {
+      try {
+        const metaRes = await readerApi.recordMeta(
+          runId,
+          record.recordId,
+          { revision: record.revision, limit: 100 },
+          { signal: ctrl.signal }
+        );
+        if (epoch !== epochRef.current) return;
+        setMeta(metaRes);
+
+        if (metaRes.captureState === 'TOMBSTONED' || metaRes.captureState === 'WRITING') {
+          setLoading(false);
+          return;
+        }
+
+        const firstSlice = await readerApi.recordContent(
+          runId,
+          record.recordId,
+          { revision: record.revision, startByte: '0', maxBytes: SLICE_PAGE_BYTES },
+          { signal: ctrl.signal }
+        );
+        if (epoch !== epochRef.current) return;
+        setSlices([firstSlice]);
+      } catch (err) {
+        if (ctrl.signal.aborted || epoch !== epochRef.current) return;
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (epoch === epochRef.current) {
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cleanupAndReset();
+    };
+  }, [open, runId, record, initialTab, cleanupAndReset]);
+
+  const handleLoadNextSlice = async () => {
+    if (!record || slices.length === 0) return;
+    const last = slices[slices.length - 1];
+    if (last.atStoredEnd) return;
+    const epoch = epochRef.current;
+    setLoading(true);
+    try {
+      const nextSlice = await readerApi.recordContent(runId, record.recordId, {
+        revision: record.revision,
+        startByte: last.endByte,
+        maxBytes: SLICE_PAGE_BYTES,
+        cursor: last.nextCursor ?? undefined
+      });
+      if (epoch !== epochRef.current) return;
+      setSlices(prev => [...prev, nextSlice]);
+    } catch (err) {
+      if (epoch !== epochRef.current) return;
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (epoch === epochRef.current) setLoading(false);
+    }
+  };
+
+  const combinedText = useMemo(() => slices.map(s => s.text).join(''), [slices]);
+  const lastSlice = slices[slices.length - 1] ?? null;
+
+  const parsedTree = useMemo(
+    () =>
+      parseRawJsonTree(combinedText, {
+        maxNodes: 4000
+      }),
+    [combinedText]
+  );
+
+  const toggleTreeNode = (id: string) => {
+    setExpandedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  // 有界流式检索
+  const runSearch = async (cursor?: string | null) => {
+    if (!record || !searchLiteral.trim()) return;
+    const epoch = epochRef.current;
+    setSearchBusy(true);
+    setSearchError('');
+    try {
+      const res = await readerApi.search(runId, {
+        recordId: record.recordId,
+        revision: record.revision,
+        literal: searchLiteral,
+        cursor: cursor ?? null,
+        limit: 50
+      });
+      if (epoch !== epochRef.current) return;
+      setSearchRes(prev =>
+        cursor && prev
+          ? {
+              ...res,
+              hits: [...prev.hits, ...res.hits],
+              scannedRanges: [...prev.scannedRanges, ...res.scannedRanges]
+            }
+          : res
+      );
+    } catch (err) {
+      if (epoch !== epochRef.current) return;
+      setSearchError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (epoch === epochRef.current) setSearchBusy(false);
+    }
+  };
+
+  // 相邻轮次对比
+  const runCompare = useCallback(
+    async (onlyChanged: boolean) => {
+      if (!compareLeftActionId) return;
+      const epoch = epochRef.current;
+      setCompareBusy(true);
+      setCompareError('');
+      try {
+        const res = await readerApi.compare(runId, {
+          left: { actionId: compareLeftActionId },
+          right: { actionId, revision: actionRevision },
+          hideUnchanged: onlyChanged
+        });
+        if (epoch !== epochRef.current) return;
+        setCompareRes(res);
+      } catch (err) {
+        if (epoch !== epochRef.current) return;
+        setCompareError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (epoch === epochRef.current) setCompareBusy(false);
+      }
+    },
+    [runId, compareLeftActionId, actionId, actionRevision]
+  );
+
+  useEffect(() => {
+    if (open && activeTab === 'compare' && compareLeftActionId && !compareRes) {
+      void runCompare(hideUnchanged);
+    }
+  }, [open, activeTab, compareLeftActionId, compareRes, hideUnchanged, runCompare]);
+
+  const blocks: ReaderBlockMeta[] = useMemo(
+    () => meta?.blocksPage?.items ?? record?.blocks ?? [],
+    [meta?.blocksPage?.items, record?.blocks]
+  );
+  const selectedBlock = useMemo(
+    () => blocks.find(b => b.blockId === selectedBlockId) ?? null,
+    [blocks, selectedBlockId]
+  );
+
+  const selectedBlockSlice = useMemo(() => {
+    if (!selectedBlock || !combinedText) return null;
+    const start = Number(selectedBlock.startByte ?? -1);
+    const end = Number(selectedBlock.endByte ?? -1);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) {
+      return null;
+    }
+    try {
+      const bytes = new TextEncoder().encode(combinedText);
+      if (start >= bytes.length) {
+        return { loaded: false as const, text: '', formatted: '' };
+      }
+      const sliceBytes = bytes.slice(start, Math.min(end, bytes.length));
+      const text = new TextDecoder('utf-8', { fatal: false }).decode(sliceBytes);
+      const parsed = parseRawJsonTree(text, { maxNodes: 2000 });
+      return {
+        loaded: true as const,
+        text,
+        formatted: parsed.valid ? parsed.formattedText : text,
+        validJson: parsed.valid
+      };
+    } catch {
+      return null;
+    }
+  }, [selectedBlock, combinedText]);
+
+  const editorPath = selectedBlock
+    ? `${record?.recordId ?? 'record'}@${record?.revision ?? 1}#${selectedBlock.messageIndex}.${selectedBlock.blockIndex}.json`
+    : `${record?.recordId ?? 'record'}@${record?.revision ?? 1}.json`;
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      maxWidth="lg"
+      fullWidth
+      data-testid="reader-record-modal"
+      slotProps={{
+        paper: {
+          sx: {
+            borderRadius: '16px',
+            bgcolor: 'background.paper',
+            backgroundImage: 'none',
+            opacity: 1
+          }
+        }
+      }}
+    >
+      <DialogTitle
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 1.5,
+          pb: 1
+        }}
+      >
+        <Box sx={{ minWidth: 0 }}>
+          <Typography sx={{ fontSize: 16, fontWeight: 600 }} noWrap>
+            {t('reader.payloadModalTitle')} · {record?.recordId}@{record?.revision}
+          </Typography>
+          <Stack direction="row" spacing={0.75} sx={{ mt: 0.5, flexWrap: 'wrap', rowGap: 0.5 }}>
+            {meta && (
+              <>
+                <Chip size="small" label={meta.representation} sx={{ height: 20, fontSize: 11 }} />
+                <Chip
+                  size="small"
+                  color={meta.captureState === 'COMPLETE' ? 'success' : 'warning'}
+                  label={`${meta.captureState} · ${meta.storedBytes} B`}
+                  sx={{ height: 20, fontSize: 11, fontVariantNumeric: 'tabular-nums' }}
+                />
+                {meta.originalBytes && meta.originalBytes !== meta.storedBytes && (
+                  <Chip
+                    size="small"
+                    label={`Original: ${meta.originalBytes} B`}
+                    sx={{ height: 20, fontSize: 11, fontVariantNumeric: 'tabular-nums' }}
+                  />
+                )}
+              </>
+            )}
+            {parsedTree.duplicateKeyCount > 0 && (
+              <Chip
+                size="small"
+                color="warning"
+                label={t('reader.duplicateKeysBadge', { count: parsedTree.duplicateKeyCount })}
+                sx={{ height: 20, fontSize: 11 }}
+              />
+            )}
+            {parsedTree.bigIntCount > 0 && (
+              <Chip
+                size="small"
+                color="info"
+                label={t('reader.bigIntPreservedBadge', { count: parsedTree.bigIntCount })}
+                sx={{ height: 20, fontSize: 11 }}
+              />
+            )}
+          </Stack>
+        </Box>
+
+        <Button
+          size="small"
+          variant="text"
+          onClick={onClose}
+          aria-label={t('common.close')}
+          data-testid="reader-close-record-modal-btn"
+          sx={{ minWidth: 32, borderRadius: '10px' }}
+        >
+          <X size={18} />
+        </Button>
+      </DialogTitle>
+
+      <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+        {/* 顶部分页签：原文 / 流式检索 / 轮次对比 */}
+        <Stack
+          direction={{ xs: 'column', sm: 'row' }}
+          sx={{
+            alignItems: { xs: 'stretch', sm: 'center' },
+            justifyContent: 'space-between',
+            gap: 1
+          }}
+        >
+          <ToggleButtonGroup
+            exclusive
+            size="small"
+            value={activeTab}
+            onChange={(_, v) => v && setActiveTab(v)}
+          >
+            <ToggleButton value="payload" data-testid="modal-tab-payload">
+              {t('reader.modalTabPayload')}
+            </ToggleButton>
+            <ToggleButton value="search" data-testid="modal-tab-search">
+              <Search size={14} style={{ marginRight: 6 }} />
+              {t('reader.modalTabSearch')}
+            </ToggleButton>
+            <ToggleButton
+              value="compare"
+              disabled={!compareLeftActionId}
+              data-testid="modal-tab-compare"
+            >
+              <GitCompare size={14} style={{ marginRight: 6 }} />
+              {t('reader.modalTabCompare')}
+            </ToggleButton>
+          </ToggleButtonGroup>
+
+          {activeTab === 'payload' && (
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              value={viewMode}
+              onChange={(_, v) => v && setViewMode(v)}
+            >
+              <ToggleButton value="formatted" data-testid="payload-mode-formatted">
+                {t('reader.modeFormatted')}
+              </ToggleButton>
+              <ToggleButton value="raw" data-testid="payload-mode-raw">
+                {t('reader.modeRawText')}
+              </ToggleButton>
+              <ToggleButton
+                value="tree"
+                disabled={!parsedTree.valid}
+                data-testid="payload-mode-tree"
+              >
+                {t('reader.modeTree')}
+              </ToggleButton>
+            </ToggleButtonGroup>
+          )}
+        </Stack>
+
+        {error && <Alert severity="error">{error}</Alert>}
+
+        {meta?.captureState === 'TOMBSTONED' && (
+          <Alert severity="warning">{t('reader.recordTombstoned')}</Alert>
+        )}
+        {meta?.captureState === 'WRITING' && (
+          <Alert severity="info">{t('reader.recordWriting')}</Alert>
+        )}
+        {meta?.captureState === 'PARTIAL' && (
+          <Alert severity="info">{t('reader.recordPartialNotice')}</Alert>
+        )}
+
+        {/* ===================== TAB 1: 原文与树形视图 ===================== */}
+        {activeTab === 'payload' && (
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: '1fr', md: blocks.length > 0 ? '240px 1fr' : '1fr' },
+              gap: 2,
+              minHeight: 360
+            }}
+          >
+            {blocks.length > 0 && (
+              <Box
+                sx={{
+                  border: `1px solid ${googleTokens.outline}`,
+                  borderRadius: '12px',
+                  p: 1.25,
+                  maxHeight: 480,
+                  overflowY: 'auto'
+                }}
+              >
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{ fontWeight: 600, px: 0.5 }}
+                >
+                  {t('reader.blocksListTitle', { count: blocks.length })}
+                </Typography>
+                <Stack spacing={0.5} sx={{ mt: 1 }}>
+                  {blocks.map(blk => {
+                    const selected = selectedBlockId === blk.blockId;
+                    return (
+                      <ButtonBase
+                        key={blk.blockId}
+                        onClick={() =>
+                          setSelectedBlockId(prev => (prev === blk.blockId ? null : blk.blockId))
+                        }
+                        data-testid={`payload-block-item-${blk.blockId}`}
+                        sx={{
+                          width: '100%',
+                          textAlign: 'left',
+                          p: 1,
+                          borderRadius: '8px',
+                          bgcolor: selected ? 'var(--ia-accent-soft)' : 'transparent',
+                          display: 'block'
+                        }}
+                      >
+                        <Typography sx={{ fontSize: 12.5, fontWeight: 600 }} noWrap>
+                          #{blk.messageIndex}.{blk.blockIndex} · {blk.role}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" noWrap>
+                          {blk.blockKind} · {blk.coverage}
+                        </Typography>
+                      </ButtonBase>
+                    );
+                  })}
+                </Stack>
+              </Box>
+            )}
+
+            <Box sx={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+              {selectedBlock && (
+                <Stack
+                  direction="row"
+                  sx={{
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    px: 1.25,
+                    py: 0.65,
+                    borderRadius: '10px',
+                    bgcolor: 'var(--wb-surface-subtle)',
+                    border: `1px solid ${googleTokens.outline}`,
+                    gap: 1
+                  }}
+                >
+                  <Typography variant="caption" sx={{ fontWeight: 600 }} noWrap>
+                    #{selectedBlock.messageIndex}.{selectedBlock.blockIndex} · {selectedBlock.role}{' '}
+                    · {selectedBlock.blockKind}
+                  </Typography>
+                  <Button
+                    size="small"
+                    variant="text"
+                    onClick={() => setSelectedBlockId(null)}
+                    data-testid="payload-clear-block-filter"
+                    sx={{ fontSize: 11.5, py: 0, minWidth: 0, flexShrink: 0 }}
+                  >
+                    {t('reader.showAllBlocks')}
+                  </Button>
+                </Stack>
+              )}
+              {loading && slices.length === 0 ? (
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center', py: 3 }}>
+                  <CircularProgress size={16} />
+                  <Typography variant="body2" color="text.secondary">
+                    {t('reader.loadingSlice')}
+                  </Typography>
+                </Stack>
+              ) : selectedBlock && selectedBlockSlice && !selectedBlockSlice.loaded ? (
+                <Alert severity="info">{t('reader.blockNotLoadedYet')}</Alert>
+              ) : viewMode === 'tree' && parsedTree.root && !selectedBlock ? (
+                <Box
+                  data-testid="payload-json-tree"
+                  sx={{
+                    p: 1.5,
+                    borderRadius: '12px',
+                    border: `1px solid ${googleTokens.outline}`,
+                    maxHeight: 480,
+                    overflowY: 'auto'
+                  }}
+                >
+                  <JsonTreeNodeView
+                    node={parsedTree.root}
+                    expandedIds={expandedIds}
+                    onToggle={toggleTreeNode}
+                  />
+                </Box>
+              ) : (
+                <CodeEditor
+                  value={
+                    selectedBlock && selectedBlockSlice?.loaded
+                      ? viewMode === 'formatted'
+                        ? selectedBlockSlice.formatted
+                        : selectedBlockSlice.text
+                      : viewMode === 'formatted'
+                        ? parsedTree.formattedText
+                        : combinedText
+                  }
+                  path={editorPath}
+                  language={
+                    selectedBlock && selectedBlockSlice?.loaded
+                      ? selectedBlockSlice.validJson
+                        ? 'json'
+                        : 'text'
+                      : parsedTree.valid
+                        ? 'json'
+                        : 'text'
+                  }
+                  documentKey={`${record?.recordId}@${record?.revision}:${selectedBlockId ?? 'all'}:${viewMode}:${slices.length}`}
+                  readOnly
+                  showCopy
+                  minHeight={360}
+                  maxHeight={480}
+                  testId="payload-code-editor"
+                />
+              )}
+
+              {lastSlice && (
+                <Stack
+                  direction="row"
+                  sx={{
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 1
+                  }}
+                >
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ fontVariantNumeric: 'tabular-nums' }}
+                  >
+                    {t('reader.loadedByteRange', {
+                      start: slices[0]?.startByte ?? '0',
+                      end: lastSlice.endByte,
+                      coverage: lastSlice.coverage
+                    })}
+                  </Typography>
+                  {!lastSlice.atStoredEnd && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      disabled={loading}
+                      onClick={handleLoadNextSlice}
+                      data-testid="payload-load-next-slice"
+                    >
+                      {t('reader.loadNextSlice')}
+                    </Button>
+                  )}
+                </Stack>
+              )}
+            </Box>
+          </Box>
+        )}
+
+        {/* ===================== TAB 2: 有界流式字面检索 ===================== */}
+        {activeTab === 'search' && (
+          <Stack spacing={1.5} data-testid="payload-search-panel">
+            <Stack direction="row" spacing={1}>
+              <TextField
+                size="small"
+                fullWidth
+                value={searchLiteral}
+                onChange={e => setSearchLiteral(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') void runSearch(null);
+                }}
+                placeholder={t('reader.searchLiteralPlaceholder')}
+                slotProps={{ htmlInput: { 'data-testid': 'payload-search-input' } }}
+              />
+              <Button
+                variant="contained"
+                disabled={searchBusy || !searchLiteral.trim()}
+                onClick={() => void runSearch(null)}
+                data-testid="payload-search-submit"
+              >
+                {t('reader.searchBtn')}
+              </Button>
+            </Stack>
+
+            {searchError && <Alert severity="error">{searchError}</Alert>}
+
+            {searchRes && (
+              <Stack spacing={1}>
+                <Typography variant="caption" color="text.secondary">
+                  {t('reader.searchSummary', {
+                    hits: searchRes.hits.length,
+                    ranges: searchRes.scannedRanges.map(([a, b]) => `[${a},${b})`).join(' '),
+                    coverage: searchRes.coverage
+                  })}
+                </Typography>
+
+                {searchRes.hits.length === 0 ? (
+                  <Typography variant="body2" color="text.secondary">
+                    {t('reader.searchNoHits')}
+                  </Typography>
+                ) : (
+                  <Stack spacing={0.75} sx={{ maxHeight: 340, overflowY: 'auto' }}>
+                    {searchRes.hits.map((hit, idx) => (
+                      <Box
+                        key={`${hit.ref}-${idx}`}
+                        sx={{
+                          p: 1.25,
+                          borderRadius: '10px',
+                          border: `1px solid ${googleTokens.outline}`,
+                          fontFamily: googleTokens.mono,
+                          fontSize: 12
+                        }}
+                      >
+                        <Typography sx={{ fontWeight: 600, fontSize: 12.5 }}>
+                          {hit.ref} · {hit.path || 'TEXT'}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          bytes [{hit.startByte}, {hit.endByte}) · {hit.coverage}
+                        </Typography>
+                      </Box>
+                    ))}
+                  </Stack>
+                )}
+
+                {!searchRes.scanComplete && searchRes.next && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    disabled={searchBusy}
+                    onClick={() => void runSearch(searchRes.next)}
+                    data-testid="payload-search-next-batch"
+                  >
+                    {t('reader.searchContinueBatch')}
+                  </Button>
+                )}
+              </Stack>
+            )}
+          </Stack>
+        )}
+
+        {/* ===================== TAB 3: 相邻轮次比较 ===================== */}
+        {activeTab === 'compare' && (
+          <Stack spacing={1.5} data-testid="payload-compare-panel">
+            <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={hideUnchanged}
+                    onChange={e => {
+                      const next = e.target.checked;
+                      setHideUnchanged(next);
+                      void runCompare(next);
+                    }}
+                  />
+                }
+                label={t('reader.compareOnlyChanged')}
+              />
+              {compareRes && (compareRes.prefixCount ?? 0) > 0 && (
+                <Button size="small" variant="text" onClick={() => setPrefixCollapsed(v => !v)}>
+                  {prefixCollapsed
+                    ? t('reader.expandCommonPrefix', { count: compareRes.prefixCount })
+                    : t('reader.collapseCommonPrefix', { count: compareRes.prefixCount })}
+                </Button>
+              )}
+            </Stack>
+
+            {compareBusy && <CircularProgress size={18} />}
+            {compareError && <Alert severity="error">{compareError}</Alert>}
+
+            {compareRes && !compareRes.eligibility.comparable && (
+              <Alert severity="info">
+                {t('reader.compareIneligible', {
+                  reason: compareRes.eligibility.reasonCode
+                })}
+              </Alert>
+            )}
+
+            {compareRes && compareRes.eligibility.comparable && (
+              <Stack spacing={1} sx={{ maxHeight: 380, overflowY: 'auto' }}>
+                {prefixCollapsed && (compareRes.prefixCount ?? 0) > 0 && (
+                  <Box
+                    sx={{
+                      p: 1.25,
+                      borderRadius: '10px',
+                      bgcolor: 'var(--wb-surface-subtle)',
+                      border: `1px solid ${googleTokens.outline}`
+                    }}
+                  >
+                    <Typography variant="caption" color="text.secondary">
+                      {t('reader.commonPrefixFolded', { count: compareRes.prefixCount })}
+                    </Typography>
+                  </Box>
+                )}
+
+                {compareRes.changes
+                  .filter(c => !(prefixCollapsed && c.kind === 'SAME'))
+                  .map((chg, idx) => {
+                    const color =
+                      chg.kind === 'ADDED'
+                        ? 'success'
+                        : chg.kind === 'REMOVED'
+                          ? 'error'
+                          : chg.kind === 'MODIFIED'
+                            ? 'warning'
+                            : 'default';
+                    return (
+                      <Box
+                        key={`${chg.path || chg.blockId || idx}`}
+                        sx={{
+                          p: 1.25,
+                          borderRadius: '10px',
+                          border: `1px solid ${googleTokens.outline}`
+                        }}
+                      >
+                        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 0.5 }}>
+                          <Chip
+                            size="small"
+                            color={color}
+                            label={chg.kind}
+                            sx={{ height: 20, fontSize: 11 }}
+                          />
+                          <Typography
+                            variant="caption"
+                            sx={{ fontFamily: googleTokens.mono, fontWeight: 600 }}
+                          >
+                            {chg.path || chg.blockId || `#${idx + 1}`}
+                          </Typography>
+                        </Stack>
+                        {chg.leftSummary && (
+                          <Typography
+                            variant="caption"
+                            color="text.secondary"
+                            sx={{ display: 'block' }}
+                          >
+                            − {chg.leftSummary}
+                          </Typography>
+                        )}
+                        {chg.rightSummary && (
+                          <Typography variant="caption" sx={{ display: 'block' }}>
+                            + {chg.rightSummary}
+                          </Typography>
+                        )}
+                      </Box>
+                    );
+                  })}
+              </Stack>
+            )}
+          </Stack>
+        )}
+
+        <Divider />
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -13,7 +13,7 @@ import {
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import RunHeader from './RunHeader';
-import SampleRunView from './SampleRunView';
+import LegacySampleRetiredView from './LegacySampleRetiredView';
 import RunFlowGraph from '../workflows/RunFlowGraph';
 import HandoffEdgeDrawer from './HandoffEdgeDrawer';
 import HandoffEdgePanel from './HandoffEdgePanel';
@@ -63,7 +63,10 @@ import { useToast } from '../../components/ToastProvider';
 import { useNodeDetail, useRunEvents, useRunExecution } from '../../hooks/useRunExecution';
 import { pendingApprovalNodeIds } from './pendingApprovals';
 import { runsApi, reportUrl } from '../../api/runs';
+import { readerApi } from '../../api/reader';
 import { tasksApi } from '../../api/tasks';
+
+const ReaderPageShell = lazy(() => import('../reader/ReaderPageShell'));
 import {
   eventNameLabel,
   modelKey,
@@ -199,14 +202,14 @@ function MicroscopeP5Panel({
 }
 
 /**
- * 运行详情入口：`sample_*` 只读标本与真实运行严格分流。
+ * 运行详情入口：`sample_*` 旧 1.x 标本深链与真实运行严格分流。
  *
- * <p>分流放在最外层组件：标本视图不挂载任何运行查询/SSE/写操作 Hook，因此不会对只读标本发出
- * 轮询、取消、分叉或审批请求；真实运行仍由 {@link RunDetailInner} 完整承载。
+ * <p>分流放在最外层组件：旧标本深链只渲染安全下线提示页，不请求 `/api/samples`，
+ * 也不挂载任何运行查询/SSE/写操作 Hook；真实运行仍由 {@link RunDetailInner} 完整承载。
  */
 export default function RunDetailPage() {
   const { runId } = useParams();
-  if (runId?.startsWith('sample_')) return <SampleRunView sampleId={runId} />;
+  if (runId?.startsWith('sample_')) return <LegacySampleRetiredView sampleId={runId} />;
   return <RunDetailInner />;
 }
 
@@ -216,7 +219,7 @@ function RunDetailInner() {
   const { runId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
   const queryClient = useQueryClient();
   const auth = useAuth();
@@ -449,6 +452,7 @@ function RunDetailInner() {
   // 新链接用 nodeId；历史外链可能仍是 node，读取端做一次兼容，写入端只输出 nodeId。
   const requestedNodeId = searchParams.get('nodeId') ?? searchParams.get('node');
   const requestedGlassbox = searchParams.get('glassbox');
+  const viewParam = searchParams.get('view');
   const rawKernelRing = searchParams.get('kernelRing');
   const requestedKernelRing = /^0[1-6]$/.test(rawKernelRing ?? '') ? rawKernelRing : null;
   const kernelRingConsumedRef = useRef('');
@@ -468,6 +472,29 @@ function RunDetailInner() {
     refetch
   } = useRunExecution(runId);
   const eventsQuery = useRunEvents(runId, tab === 'replay', live && !streamConnected);
+  const readerOverviewQuery = useQuery({
+    queryKey: ['reader-overview', runId],
+    queryFn: async ({ signal }) => {
+      try {
+        return await readerApi.overview(runId, { limit: 100 }, { signal });
+      } catch {
+        return null;
+      }
+    },
+    enabled: Boolean(runId) && viewParam !== 'classic',
+    retry: false,
+    staleTime: 10_000,
+    refetchInterval: query =>
+      live && (Boolean(query.state.data?.capabilities?.lessonTemplateId) || viewParam === 'reader')
+        ? 2_500
+        : false
+  });
+  const isLessonRun = Boolean(readerOverviewQuery.data?.capabilities?.lessonTemplateId);
+  const shouldRenderReader = viewParam !== 'classic' && (isLessonRun || viewParam === 'reader');
+  const eventItems = eventsQuery.data ?? [];
+  const liveLastRunSeq =
+    pulse?.runSeq ??
+    (eventItems.length > 0 ? (eventItems[eventItems.length - 1]?.seq ?? null) : null);
 
   // 3C 待审批唯一权威源：只有 status === 'PENDING' 的真实记录才点亮画布提示，
   // 绝不把 DYNAMIC_APPROVAL 实时帧当待审批触发器。
@@ -855,7 +882,41 @@ function RunDetailInner() {
     queryClient.invalidateQueries({ queryKey: ['delivery', runId] });
     queryClient.invalidateQueries({ queryKey: ['tasks'] });
     queryClient.invalidateQueries({ queryKey: ['run-events', runId] });
+    queryClient.invalidateQueries({ queryKey: ['reader-overview', runId] });
+    queryClient.invalidateQueries({ queryKey: ['reader'] });
   };
+
+  if (shouldRenderReader) {
+    return (
+      <Suspense
+        fallback={
+          <Stack
+            spacing={1.5}
+            sx={{ height: '100%', alignItems: 'center', justifyContent: 'center' }}
+          >
+            <CircularProgress size={22} />
+            <Typography variant="body2" color="text.secondary">
+              {t('run.loading')}
+            </Typography>
+          </Stack>
+        }
+      >
+        <ReaderPageShell
+          runId={runId}
+          initialOverview={readerOverviewQuery.data ?? null}
+          liveLastRunSeq={liveLastRunSeq}
+          streamConnected={streamConnected}
+          onSwitchToClassic={() =>
+            setSearchParams(prev => {
+              const next = new URLSearchParams(prev);
+              next.set('view', 'classic');
+              return next;
+            })
+          }
+        />
+      </Suspense>
+    );
+  }
 
   const handleAction = async action => {
     if (!action?.enabled) return;
@@ -1071,14 +1132,30 @@ function RunDetailInner() {
         onModeChange={handleModeChange}
         visibleTabs={visibleTabsForMode(effectiveMode)}
         shareMenu={
-          <RunShareMenu
-            runId={runId}
-            taskId={taskId}
-            onOpenEvalLab={() => navigate('/evaluations')}
-            onOpenMonitoring={id => {
-              if (id) navigate(`/monitoring?taskId=${encodeURIComponent(id)}`);
-            }}
-          />
+          <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+            <Button
+              size="small"
+              variant="outlined"
+              data-testid="switch-to-reader"
+              onClick={() =>
+                setSearchParams(prev => {
+                  const next = new URLSearchParams(prev);
+                  next.set('view', 'reader');
+                  return next;
+                })
+              }
+            >
+              {t('reader.switchToReader')}
+            </Button>
+            <RunShareMenu
+              runId={runId}
+              taskId={taskId}
+              onOpenEvalLab={() => navigate('/evaluations')}
+              onOpenMonitoring={id => {
+                if (id) navigate(`/monitoring?taskId=${encodeURIComponent(id)}`);
+              }}
+            />
+          </Stack>
         }
         workspaceId={detail?.task?.WORKSPACE_ID}
         onOpenWorkspace={() => {

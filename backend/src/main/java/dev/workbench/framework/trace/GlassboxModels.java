@@ -8,8 +8,36 @@ import java.util.Map;
 public final class GlassboxModels {
   private GlassboxModels() {}
 
+  /** 单条消息内的结构化块引用（可空，兼容历史无块列表）。 */
+  @com.fasterxml.jackson.annotation.JsonInclude(
+      com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+  public record PromptBlockRef(
+      int blockIndex,
+      String blockKind,
+      String requestRef,
+      String providerToolCallId,
+      String sourceToolCallId,
+      String originStatus,
+      String gapCode) {}
+
   /** 发给大模型的单条消息切片。 */
-  public record PromptMessage(String role, String name, String content, int charCount) {}
+  public record PromptMessage(
+      String role,
+      String name,
+      String content,
+      int charCount,
+      @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+          List<PromptBlockRef> blocks) {
+    /** 兼容仅含文本与字符数、尚未提取块引用的旧调用。 */
+    public PromptMessage(String role, String name, String content, int charCount) {
+      this(role, name, content, charCount, List.of());
+    }
+
+    public PromptMessage {
+      blocks = blocks == null ? List.of() : List.copyOf(blocks);
+    }
+  }
 
   /** 注入给大模型的工具 Schema 摘要。 */
   public record ToolSchemaView(String name, String description, String parametersJson) {}
@@ -85,14 +113,45 @@ public final class GlassboxModels {
     }
   }
 
-  /** 单次工具调用的入参、6 道安检门明细与完整返回值。 */
+  /** 单次工具调用的入参、6 道安检门明细、完整返回值与可选身份关联列。 */
   public record ToolCallTrace(
       String inputArgs,
       List<GatewayCheck> gatewayChecks,
       String fullResult,
-      boolean resultTruncated) {
+      boolean resultTruncated,
+      @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          String modelCallId,
+      @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          String providerToolCallId,
+      @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          String requestRef) {
+    /** 兼容未携带模型与请求引用的历史四参构造器。 */
+    public ToolCallTrace(
+        String inputArgs,
+        List<GatewayCheck> gatewayChecks,
+        String fullResult,
+        boolean resultTruncated) {
+      this(inputArgs, gatewayChecks, fullResult, resultTruncated, null, null, null);
+    }
+
     public ToolCallTrace {
       gatewayChecks = gatewayChecks == null ? List.of() : List.copyOf(gatewayChecks);
+    }
+
+    /** 附加显式模型与请求引用，不改变既有的脱敏参数与安检明细。 */
+    public ToolCallTrace withIdentity(
+        String modelCallId, String providerToolCallId, String requestRef) {
+      return new ToolCallTrace(
+          inputArgs,
+          gatewayChecks,
+          fullResult,
+          resultTruncated,
+          modelCallId,
+          providerToolCallId,
+          requestRef);
     }
   }
 

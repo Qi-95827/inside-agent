@@ -16,6 +16,8 @@ final class RunDispatchService {
   private final RunCreationStore creation;
   private final ExecutorService executor;
   private final RunService owner;
+  private final java.util.Set<String> dispatchedRuns =
+      java.util.concurrent.ConcurrentHashMap.newKeySet();
   private volatile RunExecutionEngine engine;
 
   RunDispatchService(
@@ -30,28 +32,47 @@ final class RunDispatchService {
     this.engine = engine;
   }
 
+  void trackLessonRun(String runId) {
+    if (runId != null) owner.lessonBoundRuns.add(runId);
+  }
+
   /** 有外层事务时只在提交成功后派发；无活动事务时调用方已完成提交。 */
   void dispatchAfterCommit(String runId) {
+    dispatchAfterCommit(runId, true);
+  }
+
+  private void dispatchAfterCommit(String runId, boolean deduplicateInitial) {
     if (TransactionSynchronizationManager.isSynchronizationActive()
         && TransactionSynchronizationManager.isActualTransactionActive()) {
       TransactionSynchronizationManager.registerSynchronization(
           new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-              dispatchInitial(runId);
+              submitExecution(runId, deduplicateInitial);
             }
           });
       return;
     }
-    dispatchInitial(runId);
+    submitExecution(runId, deduplicateInitial);
   }
 
   void dispatchInitial(String runId) {
+    submitExecution(runId, true);
+  }
+
+  private void submitExecution(String runId, boolean deduplicateInitial) {
     owner.beforeDispatch.run();
+    if (deduplicateInitial) {
+      if (!dispatchedRuns.add(runId)) return;
+    } else {
+      dispatchedRuns.add(runId);
+    }
     owner.dispatchInvocationCount++;
     try {
       executor.submit(() -> engine.execute(runId, CheckpointStage.BEFORE_TOOL, null, false));
+      owner.onDispatched.accept(runId);
     } catch (RejectedExecutionException e) {
+      if (deduplicateInitial) dispatchedRuns.remove(runId);
       String reason = "运行未能加入执行队列，尚未启动 Agent。";
       runs.finishStoppedRun(
           new StopCompletion(
@@ -66,9 +87,13 @@ final class RunDispatchService {
     }
   }
 
-  /** 补充接受后从安全边界重新排队；沿用与首次派发相同的单线程队列与拒绝语义。 */
+  boolean wasDispatched(String runId) {
+    return runId != null && dispatchedRuns.contains(runId);
+  }
+
+  /** 补充接受后从安全边界重新排队；沿用与首次派发相同的单线程队列与拒绝语义，不得被首次去重吞掉。 */
   void dispatchContinuation(String runId) {
-    dispatchAfterCommit(runId);
+    dispatchAfterCommit(runId, false);
   }
 
   /** 候选确认事务提交后派发；调用方不得在未提交事务中调用。 */

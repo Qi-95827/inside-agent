@@ -398,7 +398,7 @@ class GlassboxTraceStoreTruncationTest {
     dev.workbench.framework.agent.execution.AgentRuntime runtime =
         new dev.workbench.framework.agent.execution.AgentRuntime() {
           @Override
-          public void beforeModel(dev.workbench.domain.ModelKind modelName) {}
+          public dev.workbench.framework.trace.ModelHandle beforeModel(dev.workbench.domain.ModelKind modelName) { return dev.workbench.framework.trace.ModelHandle.UNBOUND; }
 
           @Override
           public void modelResult(Integer input, Integer output) {}
@@ -537,7 +537,7 @@ class GlassboxTraceStoreTruncationTest {
     dev.workbench.framework.agent.execution.AgentRuntime runtime =
         new dev.workbench.framework.agent.execution.AgentRuntime() {
           @Override
-          public void beforeModel(dev.workbench.domain.ModelKind modelName) {}
+          public dev.workbench.framework.trace.ModelHandle beforeModel(dev.workbench.domain.ModelKind modelName) { return dev.workbench.framework.trace.ModelHandle.UNBOUND; }
 
           @Override
           public void modelResult(Integer input, Integer output) {}
@@ -664,7 +664,7 @@ class GlassboxTraceStoreTruncationTest {
     dev.workbench.framework.agent.execution.AgentRuntime runtime =
         new dev.workbench.framework.agent.execution.AgentRuntime() {
           @Override
-          public void beforeModel(dev.workbench.domain.ModelKind modelName) {}
+          public dev.workbench.framework.trace.ModelHandle beforeModel(dev.workbench.domain.ModelKind modelName) { return dev.workbench.framework.trace.ModelHandle.UNBOUND; }
 
           @Override
           public void modelResult(Integer input, Integer output) {}

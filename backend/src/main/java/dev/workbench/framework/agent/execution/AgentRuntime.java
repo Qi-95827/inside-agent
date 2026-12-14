@@ -9,14 +9,19 @@ import dev.workbench.framework.control.ModelCallObservation;
 import dev.workbench.framework.tool.ToolApprovalDecision;
 import dev.workbench.framework.tool.ToolEffect;
 import dev.workbench.framework.tool.ToolRiskAssessment;
+import dev.workbench.framework.trace.Dispatch;
+import dev.workbench.framework.trace.EvidenceCaptureModels;
 import dev.workbench.framework.trace.GlassboxModels;
+import dev.workbench.framework.trace.ModelHandle;
+import dev.workbench.framework.trace.RequestRef;
+import dev.workbench.framework.trace.TraceCorrelation;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
 
 /** 框架适配层向项目运行控制器报告调用，不能绕过限制。 */
 public interface AgentRuntime {
-  void beforeModel(ModelKind modelName);
+  ModelHandle beforeModel(ModelKind modelName);
 
   void modelResult(Integer inputTokens, Integer outputTokens);
 
@@ -31,6 +36,19 @@ public interface AgentRuntime {
   }
 
   /**
+   * 按显式逻辑调用句柄结算：避免并发或迟到回调误结算后续调用槽。
+   *
+   * <p>默认委托到 {@link #modelResult(Integer, Integer, ModelCallObservation)}，保证既有测试桩无需同步覆写。
+   */
+  default void modelResult(
+      ModelHandle handle,
+      Integer inputTokens,
+      Integer outputTokens,
+      ModelCallObservation observation) {
+    modelResult(inputTokens, outputTokens, observation);
+  }
+
+  /**
    * 通知本次模型流式输出的结束原因（如 {@code stop}、{@code length}、{@code max_tokens}）。
    *
    * <p>必须在 {@link #modelResult(Integer, Integer)} 之前调用，使运行时在输出限长等非自然结束时
@@ -40,6 +58,52 @@ public interface AgentRuntime {
 
   /** 记录单次模型调用的完整请求与响应透视快照（脱敏后存储）。 */
   default void modelTrace(GlassboxModels.ModelCallPayload payload) {}
+
+  /** 按显式逻辑调用句柄记录模型透视快照；默认退化为旧入口以兼容测试桩。 */
+  default void modelTrace(ModelHandle handle, GlassboxModels.ModelCallPayload payload) {
+    modelTrace(payload);
+  }
+
+  /** 按显式句柄与单次派发记录完整脱敏模型输出证据（兼容退化到 {@link #modelTrace(ModelHandle, GlassboxModels.ModelCallPayload)}）。 */
+  default void modelTrace(
+      ModelHandle handle,
+      Dispatch dispatch,
+      GlassboxModels.ModelCallPayload payload,
+      EvidenceCaptureModels.ModelOutputEvidence outputEvidence) {
+    modelTrace(handle, payload);
+  }
+
+  /**
+   * 带单次派发身份与入站工具结果关联的交付回调：压缩与校验完成后、订阅底层模型流前触发。
+   */
+  default void beforeModelDelivery(
+      Dispatch dispatch,
+      java.util.List<String> deliveredMessages,
+      java.util.List<TraceCorrelation.InboundToolResultOrigin> inboundOrigins) {
+    beforeModelDelivery(deliveredMessages);
+  }
+
+  /**
+   * 携带完整结构化模型输入证据的交付回调；默认退化到三参重载保证测试桩与旧适配器零破坏。
+   */
+  default void beforeModelDelivery(
+      Dispatch dispatch,
+      java.util.List<String> deliveredMessages,
+      java.util.List<TraceCorrelation.InboundToolResultOrigin> inboundOrigins,
+      EvidenceCaptureModels.ModelDeliveryEvidence inputEvidence) {
+    beforeModelDelivery(dispatch, deliveredMessages, inboundOrigins);
+  }
+
+  /** 本次实际派发收到终态响应并完成块引用分配时的可选观测回调。 */
+  default void modelDispatchCompleted(
+      Dispatch dispatch,
+      java.util.List<RequestRef> requestRefs,
+      TraceCorrelation.OriginStatus blockMappingStatus) {}
+
+  /** 本次实际派发失败或被取消时的可选观测回调。 */
+  default void modelDispatchFailed(Dispatch dispatch, Throwable error) {}
+
+  default void modelDispatchCancelled(Dispatch dispatch) {}
 
   /**
    * 首次最终请求即将交付模型适配器（压缩已完成、之后必然发生网络调用）。
@@ -160,6 +224,16 @@ public interface AgentRuntime {
 
   UUID beforeTool(ToolKind tool, int version, String fingerprint);
 
+  /**
+   * 携带模型请求引用（{@link RequestRef}）的受控工具准入入口。
+   *
+   * <p>无模型发起的规则动作或缺失引用时 {@code requestRef} 允许为 {@code null}；
+   * 绝不在此处回退 {@code lastModelCallId} 猜边。
+   */
+  default UUID beforeTool(ToolKind tool, int version, String fingerprint, RequestRef requestRef) {
+    return beforeTool(tool, version, fingerprint);
+  }
+
   void check();
 
   void event(EventType type, String message);
@@ -171,11 +245,32 @@ public interface AgentRuntime {
     toolResult(result);
   }
 
+  /** 按显式平台执行 ID 结算工具调用，保证异步并发逆序结束时不串槽。 */
+  default void toolResult(UUID callId, String result, String resourceVersion) {
+    toolResult(result, resourceVersion);
+  }
+
   /** 已启动的调用被输入校验拒绝，保留失败状态与安全错误摘要。 */
   void toolRejected(String safeMessage);
 
+  /** 按显式平台执行 ID 结算被拒绝的工具调用。 */
+  default void toolRejected(UUID callId, String safeMessage) {
+    toolRejected(safeMessage);
+  }
+
   /** 记录单次工具调用的入参、ToolGateway 安检明细与完整结果。 */
   default void toolTrace(UUID callId, GlassboxModels.ToolCallTrace trace) {}
+
+  /**
+   * 记录完整脱敏工具入出全文（独立于旧 64KB 截断上限，供 A1 8 MiB 分片台账留存）。
+   */
+  default void toolTrace(
+      UUID callId,
+      GlassboxModels.ToolCallTrace trace,
+      String fullMaskedInputArgs,
+      String fullMaskedResult) {
+    toolTrace(callId, trace);
+  }
 
   /**
    * 单道安检门刚刚产生判定：用于运行中的横向流水线实时点亮。

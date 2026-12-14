@@ -11,4 +11,9 @@ public interface ToolCallTraceRepository extends JpaRepository<ToolCallTraceEnti
   /** 单节点下推：只取指定运行内、指定工具调用 ID 的轨迹。 */
   List<ToolCallTraceEntity> findByRunIdAndToolCallIdIn(
       String runId, Collection<String> toolCallIds);
+
+  List<ToolCallTraceEntity> findByRunIdAndRequestRef(String runId, String requestRef);
+
+  List<ToolCallTraceEntity> findByRunIdAndModelCallIdAndRequestRef(
+      String runId, String modelCallId, String requestRef);
 }

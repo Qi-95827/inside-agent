@@ -327,6 +327,15 @@ export function useRunStream(runId, live, options = {}) {
           });
       };
       source.addEventListener('RUN_EVENT', handleRunEvent);
+      source.addEventListener('evidence_updated', () => {
+        queryClient.invalidateQueries({ queryKey: ['reader', 'overview'] });
+        queryClient.invalidateQueries({ queryKey: ['reader', 'actions'] });
+        queryClient.invalidateQueries({ queryKey: ['reader', 'mechanisms'] });
+      });
+      source.addEventListener('resync_required', () => {
+        invalidate();
+        queryClient.invalidateQueries({ queryKey: ['reader'] });
+      });
       source.addEventListener('MODEL_DELTA', message => {
         try {
           const payload = JSON.parse(message.data);

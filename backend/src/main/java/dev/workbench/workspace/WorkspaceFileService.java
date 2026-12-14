@@ -1,6 +1,8 @@
 package dev.workbench.workspace;
 
 import dev.workbench.domain.WorkspaceVersionConflict;
+import dev.workbench.framework.tool.VersionGuard;
+import dev.workbench.framework.tool.VersionGuard.VersionCompareMode;
 import dev.workbench.persistence.entity.WorkspaceDeclaredFileEntity;
 import dev.workbench.persistence.repository.WorkspaceDeclaredFileRepository;
 import java.io.IOException;
@@ -88,7 +90,8 @@ class WorkspaceFileService {
       throw new IllegalArgumentException("文件内容为空或超过 1MB。");
     WorkspaceService.FileContent original = read(workspace, relative);
     String beforeSha256 = original.sha256();
-    if (expectedHash == null || !expectedHash.equals(beforeSha256))
+    if (!VersionGuard.compareVersion(expectedHash, beforeSha256, VersionCompareMode.STRICT_MATCH)
+        .matched())
       throw new WorkspaceVersionConflict("文件已变化，请重新读取并确认后再保存。", beforeSha256);
     Path target = resolveFile(workspace, relative);
     Path temporary = null;
@@ -103,7 +106,8 @@ class WorkspaceFileService {
         /* Windows 文件系统不一定支持 POSIX 权限。 */
       }
       String currentSha256 = read(workspace, relative).sha256();
-      if (!expectedHash.equals(currentSha256))
+      if (!VersionGuard.compareVersion(expectedHash, currentSha256, VersionCompareMode.STRICT_MATCH)
+          .matched())
         throw new WorkspaceVersionConflict("文件已变化，请重新读取并确认后再保存。", currentSha256);
       Files.move(
           temporary,

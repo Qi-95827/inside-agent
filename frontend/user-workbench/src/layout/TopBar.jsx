@@ -535,6 +535,15 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
         open={Boolean(userAnchor)}
         onClose={() => setUserAnchor(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        slotProps={{
+          paper: {
+            sx: {
+              bgcolor: 'background.paper',
+              backgroundImage: 'none',
+              opacity: 1
+            }
+          }
+        }}
       >
         <Box sx={{ px: 2, py: 1.2, minWidth: 220 }}>
           <Typography sx={{ fontSize: 14, fontWeight: 500 }}>{user?.displayName}</Typography>

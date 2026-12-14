@@ -31,7 +31,6 @@ const FILES = [
   'api/modelConnections.js',
   'features/tasks/HomePage.jsx',
   'features/tasks/TaskComposer.jsx',
-  'features/tasks/TeachingPlaybooks.jsx',
   'features/tasks/TaskIdeaDialog.jsx',
   'features/tasks/PlanCandidateDialog.jsx',
   'features/runs/RunIterationCard.jsx',
@@ -70,5 +69,17 @@ describe('M1 模型策略静态守卫', () => {
     const source = read('features/workflows/CostPricePanel.jsx');
     expect(source).not.toMatch(/model:\s*['"]mock['"]/);
     expect(source).toMatch(/model:\s*['"]{2}/);
+  });
+
+  it('A15：2.0 正式产品已彻底下线 0-Key 离线标本视图、列表入口与 /api/samples 客户端调用', () => {
+    expect(fs.existsSync(path.join(SRC, 'api/samples.js'))).toBe(false);
+    expect(fs.existsSync(path.join(SRC, 'api/samples.ts'))).toBe(false);
+    expect(fs.existsSync(path.join(SRC, 'features/runs/SampleRunView.tsx'))).toBe(false);
+    expect(fs.existsSync(path.join(SRC, 'features/tasks/TeachingPlaybooks.jsx'))).toBe(false);
+    expect(read('features/runs/RunDetailPage.jsx')).toContain('LegacySampleRetiredView');
+    expect(read('features/runs/RunHistoryPage.jsx')).not.toContain('/api/samples');
+    expect(read('features/architecture/AgentKernelLifecycle.tsx')).not.toContain(
+      'sample_84f_bubble_sort'
+    );
   });
 });

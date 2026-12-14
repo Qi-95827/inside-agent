@@ -165,6 +165,17 @@ public interface RunRecordReadPort
     agentStore().startTool(id, runId, agentId, toolName, version);
   }
 
+  @Override
+  default void startTool(
+      String id,
+      String runId,
+      String agentId,
+      String toolName,
+      Integer version,
+      dev.workbench.framework.trace.RequestRef requestRef) {
+    agentStore().startTool(id, runId, agentId, toolName, version, requestRef);
+  }
+
   default void startTool(
       String id, String runId, String agentId, ToolKind kind, String fingerprint) {
     agentStore().startTool(id, runId, agentId, kind, fingerprint);
@@ -173,6 +184,18 @@ public interface RunRecordReadPort
   default void startTool(
       String id, String runId, String agentId, ToolKind kind, Integer version, String fingerprint) {
     agentStore().startTool(id, runId, agentId, kind, version, fingerprint);
+  }
+
+  @Override
+  default void startTool(
+      String id,
+      String runId,
+      String agentId,
+      ToolKind kind,
+      Integer version,
+      String fingerprint,
+      dev.workbench.framework.trace.RequestRef requestRef) {
+    agentStore().startTool(id, runId, agentId, kind, version, fingerprint, requestRef);
   }
 
   default void finishTool(

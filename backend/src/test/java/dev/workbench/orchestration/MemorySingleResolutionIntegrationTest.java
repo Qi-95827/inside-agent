@@ -142,7 +142,7 @@ class MemorySingleResolutionIntegrationTest {
     AgentRuntime runtime =
         new AgentRuntime() {
           @Override
-          public void beforeModel(dev.workbench.domain.ModelKind modelName) {}
+          public dev.workbench.framework.trace.ModelHandle beforeModel(dev.workbench.domain.ModelKind modelName) { return dev.workbench.framework.trace.ModelHandle.UNBOUND; }
 
           @Override
           public void modelResult(Integer inputTokens, Integer outputTokens) {}

@@ -60,11 +60,23 @@ public class OwnershipService implements dev.workbench.framework.ownership.Owner
   @Transactional
   public void stamp(String resourceType, String resourceId) {
     if (resourceType == null || resourceId == null) return;
+    stampWithOwner(resourceType, resourceId, scopes.current().ownerScopeKey());
+  }
+
+  /** 按显式捕获的归属键登记所有权，供提交后异步工作区初始化等脱离请求会话的线程使用。 */
+  @Transactional
+  public void stampWithOwner(
+      String resourceType, String resourceId, String ownerScopeKey) {
+    if (resourceType == null || resourceId == null) return;
+    String resolvedOwner =
+        ownerScopeKey == null || ownerScopeKey.isBlank()
+            ? dev.workbench.domain.ExecutionScope.LOCAL.ownerScopeKey()
+            : ownerScopeKey;
     owners.save(
         new ResourceOwnershipEntity(
             resourceType,
             resourceId,
-            scopes.current().ownerScopeKey(),
+            resolvedOwner,
             java.time.Instant.now().toString()));
   }
 

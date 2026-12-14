@@ -7,11 +7,14 @@ import dev.workbench.framework.tool.ToolEffect;
 import dev.workbench.framework.tool.ToolGateway;
 import dev.workbench.infrastructure.mcp.McpClientManager;
 import dev.workbench.infrastructure.mcp.McpToolProvider;
+import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.tool.ToolBase;
 import io.agentscope.core.tool.ToolCallParam;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -42,14 +45,29 @@ final class McpAgentTool extends ToolBase {
 
   @Override
   public Mono<ToolResultBlock> callAsync(ToolCallParam call) {
+    var resolution = AgentScopeTraceMetadata.readRequestRef(call.getToolUseBlock());
+    String sdkCallId = call.getToolUseBlock() == null ? null : call.getToolUseBlock().getId();
     return Mono.fromCallable(
-            () ->
-                ToolResultBlock.text(invoke(call.getInput()))
-                    .withIdAndName(call.getToolUseBlock().getId(), getName()))
+            () -> {
+              var callIdSink = new AtomicReference<UUID>();
+              String resultJson = invoke(call.getInput(), resolution, callIdSink);
+              var originMetadata =
+                  AgentScopeTraceMetadata.toolOriginMetadata(callIdSink.get(), resolution);
+              return ToolResultBlock.builder()
+                  .id(sdkCallId)
+                  .name(getName())
+                  .output(TextBlock.builder().text(resultJson).build())
+                  .metadata(originMetadata)
+                  .build();
+            })
         .subscribeOn(Schedulers.boundedElastic());
   }
 
-  private String invoke(Map<String, Object> input) throws Exception {
+  private String invoke(
+      Map<String, Object> input,
+      dev.workbench.framework.trace.TraceCorrelation.RequestRefResolution resolution,
+      AtomicReference<UUID> callIdSink)
+      throws Exception {
     String argsJson = JSON.writeValueAsString(input == null ? Map.of() : input);
     ToolEffect effect =
         "HIGH".equals(binding.riskLevel()) ? ToolEffect.WRITE : ToolEffect.READ_ONLY;
@@ -87,7 +105,10 @@ final class McpAgentTool extends ToolBase {
         java.util.List.of(),
         () -> clients.call(binding.server(), binding.tool().getName(), argsJson),
         minimumRisk,
-        binding.specSha256());
+        binding.specSha256(),
+        null,
+        resolution == null ? null : resolution.requestRef(),
+        callIdSink);
   }
 
   /** 调用指纹必须包含工具名：不同 MCP 工具用同样的 `{}` 参数不能被判成重复调用而误拦截。 */

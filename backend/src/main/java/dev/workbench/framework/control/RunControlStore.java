@@ -50,8 +50,29 @@ public interface RunControlStore {
 
   void startTool(String id, String runId, String agentId, String toolName, Integer version);
 
+  default void startTool(
+      String id,
+      String runId,
+      String agentId,
+      String toolName,
+      Integer version,
+      dev.workbench.framework.trace.RequestRef requestRef) {
+    startTool(id, runId, agentId, toolName, version);
+  }
+
   void startTool(
       String id, String runId, String agentId, ToolKind kind, Integer version, String fingerprint);
+
+  default void startTool(
+      String id,
+      String runId,
+      String agentId,
+      ToolKind kind,
+      Integer version,
+      String fingerprint,
+      dev.workbench.framework.trace.RequestRef requestRef) {
+    startTool(id, runId, agentId, kind, version, fingerprint);
+  }
 
   void finishTool(
       String id,

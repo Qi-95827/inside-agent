@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.workbench.framework.context.ContextBreakdown;
 import dev.workbench.framework.trace.GlassboxModels.GatewayCheck;
 import dev.workbench.framework.trace.GlassboxModels.ModelCallPayload;
+import dev.workbench.framework.trace.GlassboxModels.PromptBlockRef;
 import dev.workbench.framework.trace.GlassboxModels.PromptMessage;
 import dev.workbench.framework.trace.GlassboxModels.ToolCallDecision;
 import dev.workbench.framework.trace.GlassboxModels.ToolCallTrace;
@@ -173,7 +174,25 @@ public class GlassboxTraceStore {
                     maskField(item.role()),
                     maskField(item.name()),
                     maskField(item.content()),
-                    item.charCount()))
+                    item.charCount(),
+                    maskBlockRefs(item.blocks())))
+        .toList();
+  }
+
+  private static List<PromptBlockRef> maskBlockRefs(
+      List<PromptBlockRef> blocks) {
+    if (blocks == null || blocks.isEmpty()) return List.of();
+    return blocks.stream()
+        .map(
+            block ->
+                new PromptBlockRef(
+                    block.blockIndex(),
+                    block.blockKind(),
+                    block.requestRef(),
+                    maskField(block.providerToolCallId()),
+                    block.sourceToolCallId(),
+                    block.originStatus(),
+                    block.gapCode()))
         .toList();
   }
 
@@ -279,7 +298,10 @@ public class GlassboxTraceStore {
             checksJson,
             full.text(),
             truncated,
-            Instant.now().toString()));
+            Instant.now().toString(),
+            trace.modelCallId(),
+            maskField(trace.providerToolCallId()),
+            trace.requestRef()));
   }
 
   @Transactional(readOnly = true)
@@ -312,7 +334,10 @@ public class GlassboxTraceStore {
         row.getInputArgsJson(),
         readList(row.getGatewayChecksJson(), new TypeReference<List<GatewayCheck>>() {}),
         row.getFullResult(),
-        row.isResultTruncated());
+        row.isResultTruncated(),
+        row.getModelCallId(),
+        row.getProviderToolCallId(),
+        row.getRequestRef());
   }
 
   @Transactional(readOnly = true)

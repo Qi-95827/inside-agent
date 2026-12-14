@@ -73,6 +73,7 @@ class WorkflowScheduler {
   /** 交接归因回写入口；首调后按摘录命中推进状态。 */
   private final dev.workbench.store.HandoffAttributionStore attributions;
   private final org.springframework.context.ApplicationEventPublisher publisher;
+  private final dev.workbench.store.EvidenceLedgerService evidenceLedger;
 
   /** 每个运行已放行的断点节点；重入调度后仍有效，运行终结时清理。 */
   private final Map<String, Set<String>> releasedBreakpoints =
@@ -105,6 +106,68 @@ class WorkflowScheduler {
       dev.workbench.planning.PlanNodeModelOverrideStore modelOverrides,
       dev.workbench.store.HandoffAttributionStore attributions,
       org.springframework.context.ApplicationEventPublisher publisher) {
+    this(
+        evidence,
+        agents,
+        runs,
+        plans,
+        workflowRuns,
+        recovery,
+        agent,
+        json,
+        templates,
+        checks,
+        costs,
+        sourceArtifacts,
+        workspaceAuthorization,
+        ownership,
+        privateAgents,
+        traces,
+        nodeExecutor,
+        maxParallelNodes,
+        parallelAllPlans,
+        reflection,
+        memoryContext,
+        iterations,
+        approvals,
+        modelOverrides,
+        attributions,
+        publisher,
+        null);
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  WorkflowScheduler(
+      RunEvidenceRecordService evidence,
+      AgentAssemblyRecordService agents,
+      RunStateStore runs,
+      PlanService plans,
+      WorkflowExecutionService workflowRuns,
+      WorkflowRecoveryService recovery,
+      AgentExecutor agent,
+      ObjectMapper json,
+      List<WorkflowTemplate> templates,
+      SystemCheckRegistry checks,
+      dev.workbench.task.CostService costs,
+      SourceArtifactService sourceArtifacts,
+      WorkspaceAuthorizationService workspaceAuthorization,
+      dev.workbench.ownership.OwnershipService ownership,
+      dev.workbench.privateagent.PrivateAgentCatalog privateAgents,
+      dev.workbench.store.GlassboxTraceStore traces,
+      @Qualifier("workflowNodeExecutor") ExecutorService nodeExecutor,
+      @Value("${workbench.orchestration.max-parallel-nodes:3}") int maxParallelNodes,
+      @Value("${workbench.orchestration.parallel-all-plans:false}") boolean parallelAllPlans,
+      ReflectionCoordinator reflection,
+      WorkflowMemoryContext memoryContext,
+      dev.workbench.store.RunIterationRecordService iterations,
+      dev.workbench.tool.ToolApprovalService approvals,
+      dev.workbench.planning.PlanNodeModelOverrideStore modelOverrides,
+      dev.workbench.store.HandoffAttributionStore attributions,
+      org.springframework.context.ApplicationEventPublisher publisher,
+      org.springframework.beans.factory.ObjectProvider<dev.workbench.store.EvidenceLedgerService>
+          evidenceLedgerProvider) {
+    this.evidenceLedger =
+        evidenceLedgerProvider == null ? null : evidenceLedgerProvider.getIfAvailable();
     this.evidence = evidence;
     this.agents = agents;
     this.runs = runs;
@@ -691,7 +754,8 @@ class WorkflowScheduler {
                     node.id().toString(),
                     attributions,
                     handoffTexts)
-                    .withModelConnection(effectiveConnectionId),
+                    .withModelConnection(effectiveConnectionId)
+                    .withEvidenceLedger(evidenceLedger),
                 node.definitionRef(),
                 node.definitionSha256(),
                 writeFiles)

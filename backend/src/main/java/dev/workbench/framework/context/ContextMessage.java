@@ -1,5 +1,8 @@
 package dev.workbench.framework.context;
 
+import dev.workbench.framework.trace.ToolOrigin;
+import java.util.List;
+
 /**
  * 与框架无关的一条上下文消息。
  *
@@ -7,23 +10,49 @@ package dev.workbench.framework.context;
  *
  * @param originalIndex 该消息在本次模型请求原始列表中的下标；压缩后可据此精确还原为原始 SDK 对象， {@code null}
  *     表示这是压缩器新生成的消息（摘要检查点或硬保护通知），必须重新构建
+ * @param toolOrigin 单条工具结果消息对应的平台来源凭证；仅在直接传递或 1:1 卸载改写时保留，缺失时不靠猜
+ * @param derivedOrigins 摘要合并产生的派生来源集合（仅建立 {@code DERIVED_FROM} 关系，不宣称原块仍被直接消费）
  */
 public record ContextMessage(
-    String role, String name, String content, String toolCallId, Integer originalIndex) {
+    String role,
+    String name,
+    String content,
+    String toolCallId,
+    Integer originalIndex,
+    ToolOrigin toolOrigin,
+    List<ToolOrigin> derivedOrigins) {
   public ContextMessage {
     role = role == null || role.isBlank() ? "USER" : role.strip().toUpperCase();
     name = name == null ? null : name;
     content = content == null ? "" : content;
     toolCallId = toolCallId == null || toolCallId.isBlank() ? null : toolCallId;
+    derivedOrigins = derivedOrigins == null ? List.of() : List.copyOf(derivedOrigins);
+  }
+
+  /** 兼容保留原始下标与平台工具来源的构造器。 */
+  public ContextMessage(
+      String role,
+      String name,
+      String content,
+      String toolCallId,
+      Integer originalIndex) {
+    this(role, name, content, toolCallId, originalIndex, null, List.of());
   }
 
   /** 压缩器新建消息（无原始下标）。 */
   public ContextMessage(String role, String name, String content, String toolCallId) {
-    this(role, name, content, toolCallId, null);
+    this(role, name, content, toolCallId, null, null, List.of());
   }
 
   public ContextMessage(String role, String content) {
-    this(role, null, content, null, null);
+    this(role, null, content, null, null, null, List.of());
+  }
+
+  /** 单条工具消息改写（如 L1 卸载或 L3 摘录）时显式保留来源凭证与摘要派生关系。 */
+  public ContextMessage withRewrittenToolContent(String rewrittenContent) {
+    List<ToolOrigin> derived =
+        toolOrigin == null ? derivedOrigins : List.of(toolOrigin);
+    return new ContextMessage(role, name, rewrittenContent, toolCallId, null, toolOrigin, derived);
   }
 
   public boolean toolResult() {

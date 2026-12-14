@@ -31,6 +31,9 @@ public class TaskCreationService implements dev.workbench.planning.CandidateRunP
   private final WorkspaceAuthorizationService workspaceAuthorization;
   private final TaskCreationHooks hooks;
 
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private dev.workbench.store.LessonLaunchStore lessonLaunches;
+
   public TaskCreationService(
       RunCreationStore runs,
       BugIntakeService intakes,
@@ -73,7 +76,37 @@ public class TaskCreationService implements dev.workbench.planning.CandidateRunP
       EntryRouteService.Decision route,
       WorkspaceAuthorizationService.Prepared workspaceScope,
       Long maxCostMicros) {
-    runs.createTaskAndFirstRun(task, runId, limits, message, workflow, reviewRequired);
+    persist(
+        task,
+        runId,
+        limits,
+        message,
+        workflow,
+        reviewRequired,
+        entryValidation,
+        route,
+        workspaceScope,
+        maxCostMicros,
+        null);
+  }
+
+  /** 支持内部教学启动绑定的唯一创建事务：与任务、首运行、计划、授权和成本绑定同事务提交。 */
+  @Transactional
+  public void persist(
+      TaskDefinition task,
+      UUID runId,
+      RunLimits limits,
+      String message,
+      WorkflowTemplate workflow,
+      boolean reviewRequired,
+      EntryPolicyService.Validation entryValidation,
+      EntryRouteService.Decision route,
+      WorkspaceAuthorizationService.Prepared workspaceScope,
+      Long maxCostMicros,
+      dev.workbench.store.LessonLaunchStore.LaunchBinding launchBinding) {
+    String ownerScopeKey = launchBinding == null ? null : launchBinding.ownerScopeKey();
+    runs.createTaskAndFirstRunForOwner(
+        task, runId, limits, message, workflow, reviewRequired, ownerScopeKey);
     if (task.bugId() != null) intakes.record(task, runId.toString());
     if (entryValidation != null) {
       hooks.runBeforeEntryPolicySave();
@@ -85,6 +118,13 @@ public class TaskCreationService implements dev.workbench.planning.CandidateRunP
     if (maxCostMicros != null)
       costs.bindLimit(
           runId.toString(), task.modelMode(), task.modelConnectionId(), maxCostMicros);
+    if (launchBinding != null && lessonLaunches != null) {
+      lessonLaunches.bindRunInTransaction(
+          launchBinding,
+          runId.toString(),
+          task.workspaceId(),
+          java.time.Instant.now().plusSeconds(30));
+    }
   }
 
   /**

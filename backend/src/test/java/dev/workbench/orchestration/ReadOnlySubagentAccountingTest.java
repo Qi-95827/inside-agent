@@ -123,6 +123,38 @@ class ReadOnlySubagentAccountingTest {
     assertEquals(0, usage.outputTokens());
   }
 
+  @Test
+  void a1EvidenceCaptureCallbacksAreForwardedToDelegateWithChildIdentity() {
+    var delegate = mock(AgentRuntime.class);
+    var usage = new ReadOnlySubagentRunner.UsageCapturingRuntime(delegate);
+    var scope =
+        new dev.workbench.framework.trace.Scope(
+            RUN_ID, "plan-1", "node-1", "attempt-1", "child-agent", "main");
+    var handle = new dev.workbench.framework.trace.ModelHandle(scope, "mc-sub-1");
+    var dispatch = new dev.workbench.framework.trace.Dispatch(handle, 0);
+    var deliveryEvidence =
+        new dev.workbench.framework.trace.EvidenceCaptureModels.ModelDeliveryEvidence(
+            dispatch, "JSON", "RECONSTRUCTED", "{}", null, List.of());
+    var outputEvidence =
+        new dev.workbench.framework.trace.EvidenceCaptureModels.ModelOutputEvidence(
+            handle, dispatch, "JSON", "RECONSTRUCTED", "{}", null, List.of());
+
+    usage.beforeModelDelivery(dispatch, List.of("msg"), List.of(), deliveryEvidence);
+    usage.modelTrace(handle, dispatch, null, outputEvidence);
+    usage.modelDispatchCompleted(
+        dispatch,
+        List.of(),
+        dev.workbench.framework.trace.TraceCorrelation.OriginStatus.VERIFIED);
+
+    verify(delegate).beforeModelDelivery(dispatch, List.of("msg"), List.of(), deliveryEvidence);
+    verify(delegate).modelTrace(handle, dispatch, null, outputEvidence);
+    verify(delegate)
+        .modelDispatchCompleted(
+            dispatch,
+            List.of(),
+            dev.workbench.framework.trace.TraceCorrelation.OriginStatus.VERIFIED);
+  }
+
   private ReadOnlySubagentPort.Request request(AgentRuntime child) {
     var parent = mock(AgentRuntime.class);
     when(parent.subagentRuntime(anyString())).thenReturn(child);

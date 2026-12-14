@@ -69,7 +69,23 @@ public class InvocationRepository {
   @Transactional
   public void insertTool(
       String id, String runId, String agentId, String name, Integer version, String time) {
-    sessions.persist(new ToolInvocationEntity(id, runId, time, agentId, name, version));
+    insertTool(id, runId, agentId, name, version, time, null, null, null);
+  }
+
+  @Transactional
+  public void insertTool(
+      String id,
+      String runId,
+      String agentId,
+      String name,
+      Integer version,
+      String time,
+      String modelCallId,
+      String providerToolCallId,
+      String requestRef) {
+    sessions.persist(
+        new ToolInvocationEntity(
+            id, runId, time, agentId, name, version, modelCallId, providerToolCallId, requestRef));
   }
 
   public String findRoleCode(String runId, String agentId) {

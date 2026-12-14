@@ -100,12 +100,15 @@ public class AgentAssemblyPlanner {
       throw new IllegalStateException("Agent 定义内容与计划摘要不一致，不能执行。");
     }
     var authorized = roles.forRole(role).authorizedTools(hasWorkspace, writeEnabled);
+    var assembled =
+        assemble(
+            new AssemblySnapshotInput(
+                role, definition.tools(), hasWorkspace, readFileCount, writeFileCount),
+            new AssemblyGrants(hasWorkspace, writeEnabled, authorized));
     var versions = new EnumMap<ToolKind, Integer>(ToolKind.class);
-    for (var tool : definition.tools()) {
-      if (authorized.contains(tool)) {
-        int files = tool == ToolKind.WORKSPACE_WRITE ? writeFileCount : readFileCount;
-        versions.put(tool, ToolContracts.versionFor(tool, files));
-      }
+    for (var tool : assembled.effectiveToolKinds()) {
+      int files = tool == ToolKind.WORKSPACE_WRITE ? writeFileCount : readFileCount;
+      versions.put(tool, ToolContracts.versionFor(tool, files));
     }
     var components = definitions.privateComponents(ref);
     var privateKinds = new java.util.ArrayList<ToolKind>();
@@ -217,5 +220,68 @@ public class AgentAssemblyPlanner {
           List.of(),
           null);
     }
+  }
+
+  public record AssemblySnapshotInput(
+      AgentRole role,
+      List<ToolKind> declaredTools,
+      boolean hasWorkspace,
+      int readFileCount,
+      int writeFileCount) {}
+
+  public record AssemblyGrants(
+      boolean hasWorkspace, boolean writeEnabled, java.util.Set<ToolKind> roleAuthorizedTools) {}
+
+  public record AssemblyDecision(
+      boolean allowed,
+      List<ToolKind> effectiveToolKinds,
+      List<String> effectiveToolNames,
+      Map<String, String> itemReasons,
+      String reasonKey) {}
+
+  /**
+   * 共享纯函数装配与授权裁剪判定（05 §2 E02）：
+   * 生产 {@code plan(...)} 与 B2 纯内存 Dry-Run 共同调用此方法，零 I/O、零副作用。
+   */
+  public static AssemblyDecision assemble(
+      AssemblySnapshotInput snapshot, AssemblyGrants grants) {
+    if (snapshot == null || grants == null) {
+      return new AssemblyDecision(false, List.of(), List.of(), Map.of(), "MISSING_OPERAND");
+    }
+    var effective = new java.util.ArrayList<ToolKind>();
+    var effectiveNames = new java.util.ArrayList<String>();
+    var reasons = new java.util.LinkedHashMap<String, String>();
+    List<ToolKind> declared =
+        snapshot.declaredTools() == null ? List.of() : snapshot.declaredTools();
+    for (ToolKind tool : declared) {
+      if (tool == ToolKind.WORKSPACE_WRITE && !grants.writeEnabled()) {
+        reasons.put(tool.recordName(), "writeGrantRemoved");
+        continue;
+      }
+      if (!grants.hasWorkspace()
+          && (tool == ToolKind.WORKSPACE_READ
+              || tool == ToolKind.WORKSPACE_SEARCH
+              || tool == ToolKind.WORKSPACE_WRITE)) {
+        reasons.put(tool.recordName(), "workspaceScopeMissing");
+        continue;
+      }
+      if (grants.roleAuthorizedTools() != null && !grants.roleAuthorizedTools().contains(tool)) {
+        reasons.put(tool.recordName(), "roleNotAuthorized");
+        continue;
+      }
+      effective.add(tool);
+      effectiveNames.add(tool.recordName());
+      reasons.put(tool.recordName(), "authorized");
+    }
+    if (effective.isEmpty()) {
+      return new AssemblyDecision(
+          false, List.of(), List.of(), java.util.Collections.unmodifiableMap(reasons), "noToolsRemain");
+    }
+    return new AssemblyDecision(
+        true,
+        List.copyOf(effective),
+        List.copyOf(effectiveNames),
+        java.util.Collections.unmodifiableMap(reasons),
+        "assembled");
   }
 }

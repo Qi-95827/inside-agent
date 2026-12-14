@@ -28,7 +28,7 @@ class DeclarativeSecurityHookGatewayTest {
     private ToolApprovalDecision decision = ToolApprovalDecision.approve();
 
     @Override
-    public void beforeModel(ModelKind modelName) {}
+    public dev.workbench.framework.trace.ModelHandle beforeModel(ModelKind modelName) { return dev.workbench.framework.trace.ModelHandle.UNBOUND; }
 
     @Override
     public void modelResult(Integer inputTokens, Integer outputTokens) {}

@@ -152,7 +152,7 @@ class ToolGatewayValidationSplitTest {
     private GlassboxModels.ToolCallTrace trace;
 
     @Override
-    public void beforeModel(ModelKind modelName) {}
+    public dev.workbench.framework.trace.ModelHandle beforeModel(ModelKind modelName) { return dev.workbench.framework.trace.ModelHandle.UNBOUND; }
 
     @Override
     public void modelResult(Integer inputTokens, Integer outputTokens) {}

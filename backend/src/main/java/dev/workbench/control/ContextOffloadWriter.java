@@ -49,7 +49,7 @@ final class ContextOffloadWriter {
                 message.content(), focus, excerptBudget(message.content()));
         String ref = persistArtifact(message, id, excerpt, scope);
         String replacement = renderOffloaded(message, id, ref, excerpt);
-        updated.add(new ContextMessage(message.role(), message.name(), replacement, id));
+        updated.add(message.withRewrittenToolContent(replacement));
         ids.add(id);
         refs.add(ref);
         details.add(

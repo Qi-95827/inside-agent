@@ -53,7 +53,14 @@ final class RunCreationService {
 
   /** 创建一个个人示例任务并排队；不触发真实代码工具。 */
   String create(CreateTaskRequest request) {
+    return create(request, null);
+  }
+
+  /** 内部启动绑定入口：允许教学启动在同一创建事务中原子绑定 {@code lesson_launch}。 */
+  String create(
+      CreateTaskRequest request, dev.workbench.store.LessonLaunchStore.LaunchBinding launchBinding) {
     Draft draft = new Draft();
+    draft.launchBinding = launchBinding;
     readGoal(request, draft);
     resolveWorkspace(request, draft);
     readLimits(request, draft);
@@ -111,7 +118,12 @@ final class RunCreationService {
       draft.mode = requestedMode;
       if (requestedMode == ModelMode.USER) {
         if (connectionId != null && !connectionId.isEmpty()) {
-          draft.modelConnectionId = connections.requireEnabledOwned(connectionId);
+          String explicitOwner =
+              draft.launchBinding == null ? null : draft.launchBinding.connectionOwnerId();
+          draft.modelConnectionId =
+              explicitOwner != null
+                  ? connections.requireEnabledOwnedForUser(connectionId, explicitOwner)
+                  : connections.requireEnabledOwned(connectionId);
         } else if (!legacyFallback) {
           throw new dev.workbench.framework.api.CodedClientException(
               dev.workbench.modelconnection.ModelPolicyService.MODEL_CONNECTION_REQUIRED,
@@ -352,36 +364,41 @@ final class RunCreationService {
   }
 
   private void persist(Draft draft) {
-    String createdMessage;
-    if (draft.template == null) {
+    boolean english = dev.workbench.framework.prompt.PromptResourceLoader.isEnglish(draft.locale);
+    String persistedMessage =
+        draft.template == null
+            ? draft.createdMessage
+            : draft.reviewPlan
+                ? english ? "Workflow plan saved and awaiting user confirmation." : "工作流计划已保存，等待用户确认。"
+                : english ? "Workflow plan saved and awaiting execution." : "工作流计划已保存，等待执行。";
+    boolean review = draft.template != null && draft.reviewPlan;
+    java.util.UUID runUuid = java.util.UUID.fromString(draft.runId);
+    if (draft.launchBinding == null) {
       taskCreations.persist(
           draft.task,
-          java.util.UUID.fromString(draft.runId),
+          runUuid,
           draft.limits,
-          draft.createdMessage,
-          null,
-          false,
+          persistedMessage,
+          draft.template,
+          review,
           draft.entryValidation,
           draft.routeDecision,
           draft.workspaceScope,
           draft.maxCostMicros);
     } else {
-      boolean english = dev.workbench.framework.prompt.PromptResourceLoader.isEnglish(draft.locale);
-      createdMessage =
-          draft.reviewPlan
-              ? english ? "Workflow plan saved and awaiting user confirmation." : "工作流计划已保存，等待用户确认。"
-              : english ? "Workflow plan saved and awaiting execution." : "工作流计划已保存，等待执行。";
       taskCreations.persist(
           draft.task,
-          java.util.UUID.fromString(draft.runId),
+          runUuid,
           draft.limits,
-          createdMessage,
+          persistedMessage,
           draft.template,
-          draft.reviewPlan,
+          review,
           draft.entryValidation,
           draft.routeDecision,
           draft.workspaceScope,
-          draft.maxCostMicros);
+          draft.maxCostMicros,
+          draft.launchBinding);
+      dispatcher.trackLessonRun(draft.runId);
     }
     // 事务已提交；待确认计划仍等待用户批准，不触发派发。
     if (!draft.reviewPlan) dispatcher.dispatchAfterCommit(draft.runId);
@@ -438,5 +455,6 @@ final class RunCreationService {
     boolean reviewPlan;
     WorkflowTemplate template;
     String createdMessage;
+    dev.workbench.store.LessonLaunchStore.LaunchBinding launchBinding;
   }
 }

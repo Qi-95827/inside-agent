@@ -1,8 +1,9 @@
 package dev.workbench.sample;
 
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -11,47 +12,47 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 0-Key 只读标本入口。
+ * InsideAgent 2.0 兼容期 1.x 离线录制标本下线端点。
  *
- * <p>三个端点全部是纯读取：不写库、不创建任务、不触发模型或工具外呼；响应携带
- * {@code readOnlySample: true} 与 {@code provenance}，供前端在冷态首页与 `/runs/sample_*` 直接复用只读视图。
+ * <p>依据 PRD §3.3 与 A15 验收契约：2.0 不再发布 `samples/` 离线录制标本资源或脚本录制流水线。
+ * 旧 `/api/samples`、详情及产物路径在通过现有访问控制（{@code AuthenticationFilter}）后，统一返回
+ * HTTP 410 Gone 静态下线语义，不读取标本文件、不写库、不提供写能力，也不产生任何模型或工具外呼。
  */
 @RestController
 @RequestMapping("/api/samples")
 public class RecordedSampleController {
-  private final RecordedSampleCatalog samples;
 
-  public RecordedSampleController(RecordedSampleCatalog samples) {
-    this.samples = samples;
+  private static ResponseEntity<Map<String, Object>> retiredResponse(String sampleId) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("errorCode", "LEGACY_SAMPLES_RETIRED");
+    body.put("status", HttpStatus.GONE.value());
+    body.put("retiredInVersion", "2.0");
+    if (sampleId != null && !sampleId.isBlank()) {
+      body.put("sampleId", sampleId);
+    }
+    body.put(
+        "message",
+        "InsideAgent 1.x offline recorded samples have been retired in 2.0. "
+            + "Connect a real model (BYOK or local Ollama) or view your own run history.");
+    return ResponseEntity.status(HttpStatus.GONE)
+        .contentType(MediaType.APPLICATION_JSON)
+        .cacheControl(CacheControl.noStore())
+        .body(body);
   }
 
   @GetMapping
-  List<ObjectNode> list() {
-    return samples.list();
+  ResponseEntity<Map<String, Object>> list() {
+    return retiredResponse(null);
   }
 
   @GetMapping("/{sampleId}")
-  ObjectNode get(@PathVariable String sampleId) {
-    return samples.get(sampleId);
+  ResponseEntity<Map<String, Object>> get(@PathVariable String sampleId) {
+    return retiredResponse(sampleId);
   }
 
-  /** 文件柜原文：只返回标本内已脱敏的产物正文，并按声明的内容类型返回。 */
   @GetMapping("/{sampleId}/artifacts/{*artifactRef}")
-  ResponseEntity<String> artifact(
+  ResponseEntity<Map<String, Object>> artifact(
       @PathVariable String sampleId, @PathVariable String artifactRef) {
-    var artifact =
-        samples
-            .artifact(sampleId, artifactRef)
-            .orElseThrow(() -> new org.springframework.dao.EmptyResultDataAccessException(1));
-    MediaType mediaType;
-    try {
-      mediaType = MediaType.parseMediaType(artifact.mediaType());
-    } catch (RuntimeException invalid) {
-      mediaType = MediaType.TEXT_PLAIN;
-    }
-    return ResponseEntity.ok()
-        .contentType(mediaType)
-        .cacheControl(CacheControl.noStore())
-        .body(artifact.content());
+    return retiredResponse(sampleId);
   }
 }

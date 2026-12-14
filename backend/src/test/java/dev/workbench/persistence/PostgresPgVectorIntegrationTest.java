@@ -273,6 +273,257 @@ class PostgresPgVectorIntegrationTest {
     }
   }
 
+  /** 验证 V14–V16 真实 PG 表结构、索引及 A1/A2 新实体的 >10KB 中文长文本 JPA 往返读写。 */
+  @Test
+  void v14ThroughV16TablesIndexesAndA1A2JpaRoundTripWorkOnPostgres() throws Exception {
+    try (Connection connection = DriverManager.getConnection(URL, USER, PASSWORD)) {
+      assertEquals(
+          6,
+          scalar(
+              connection,
+              "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'"
+                  + " AND ((table_name = 'tool_invocations' AND column_name IN"
+                  + " ('model_call_id','provider_tool_call_id','request_ref'))"
+                  + " OR (table_name = 'tool_call_traces' AND column_name IN"
+                  + " ('model_call_id','provider_tool_call_id','request_ref')))"),
+          "V14 身份关联列必须存在于 tool_invocations 与 tool_call_traces");
+      assertEquals(
+          6,
+          scalar(
+              connection,
+              "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'"
+                  + " AND table_name IN"
+                  + " ('evidence_records','evidence_blocks','evidence_chunks',"
+                  + "'evidence_links','reader_heads','lesson_launch')"),
+          "V15/V16 新建结构化账本与教学启动表必须全部存在");
+      assertEquals(
+          4,
+          scalar(
+              connection,
+              "SELECT count(*) FROM pg_indexes WHERE schemaname = 'public'"
+                  + " AND indexname IN"
+                  + " ('idx_evidence_links_from','idx_evidence_links_to',"
+                  + "'idx_evidence_blocks_src_tool','idx_lesson_launch_status_lease')"),
+          "V15/V16 检索索引必须在 PostgreSQL 中创建");
+    }
+
+    var template = new TransactionTemplate(transactionManager);
+    String suffix = java.util.UUID.randomUUID().toString().substring(0, 8);
+    String runId = "pg-run-" + suffix;
+    String rec1 = "pg-rec1-" + suffix;
+    String rec2 = "pg-rec2-" + suffix;
+    String linkId = "pg-link-" + suffix;
+    String launchId = "pg-launch-" + suffix;
+    String now = java.time.Instant.now().toString();
+    long longBytes = LONG_TEXT.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+
+    try {
+      template.executeWithoutResult(
+          status -> {
+            em.persist(
+                new dev.workbench.persistence.entity.EvidenceRecordEntity(
+                    rec1,
+                    1,
+                    runId,
+                    "plan-1",
+                    "node-1",
+                    "att-1",
+                    null,
+                    "main",
+                    "MODEL_CALL",
+                    "M1",
+                    1,
+                    "OUTPUT",
+                    "FULL",
+                    "json",
+                    "RAW",
+                    "v1",
+                    longBytes,
+                    longBytes,
+                    null,
+                    now));
+            em.persist(
+                new dev.workbench.persistence.entity.EvidenceRecordEntity(
+                    rec2,
+                    1,
+                    runId,
+                    "plan-1",
+                    "node-1",
+                    "att-1",
+                    null,
+                    "main",
+                    "TOOL_CALL",
+                    "T1",
+                    1,
+                    "RESULT",
+                    "FULL",
+                    "json",
+                    "RAW",
+                    "v1",
+                    64L,
+                    64L,
+                    null,
+                    now));
+            em.persist(
+                new dev.workbench.persistence.entity.EvidenceBlockEntity(
+                    rec1,
+                    1,
+                    "B1",
+                    0,
+                    0,
+                    "ASSISTANT",
+                    "TOOL_USE",
+                    "Q1",
+                    "call_provider_" + "x".repeat(40),
+                    "T1",
+                    "sha-b1",
+                    0L,
+                    longBytes,
+                    "FULL"));
+            em.persist(
+                new dev.workbench.persistence.entity.EvidenceChunkEntity(
+                    rec1, 1, 0, 0L, (int) longBytes, LONG_TEXT, "checksum-pg-1"));
+            em.persist(
+                new dev.workbench.persistence.entity.EvidenceLinkEntity(
+                    linkId,
+                    runId,
+                    rec1,
+                    1,
+                    "B1",
+                    rec2,
+                    1,
+                    "B2",
+                    "TOOL_USE_TO_RESULT",
+                    "EXACT_CALL_ID",
+                    "v1",
+                    "pg-edge-" + suffix));
+            em.persist(
+                new dev.workbench.persistence.entity.ReaderHeadEntity(
+                    runId, 2L, longBytes, longBytes, 512L, now));
+            em.persist(
+                new dev.workbench.persistence.entity.LessonLaunchEntity(
+                    launchId,
+                    "owner-pg-" + suffix,
+                    "idem-pg-" + suffix,
+                    "req-digest",
+                    "shipping-v1",
+                    "2026.02.v1",
+                    "conn-1",
+                    "policy-digest",
+                    6,
+                    16,
+                    180,
+                    500_000L,
+                    "zh-CN",
+                    "ws-pg-" + suffix,
+                    runId,
+                    "RUN_BOUND",
+                    1,
+                    null,
+                    null,
+                    now,
+                    now));
+            em.flush();
+            em.clear();
+          });
+
+      template.executeWithoutResult(
+          status -> {
+            var chunk =
+                em.find(
+                    dev.workbench.persistence.entity.EvidenceChunkEntity.class,
+                    new dev.workbench.persistence.entity.EvidenceChunkId(rec1, 1, 0));
+            assertNotNull(chunk, "evidence_chunks 长文本分片必须可回读");
+            assertEquals(LONG_TEXT, chunk.getContent());
+
+            var link = em.find(dev.workbench.persistence.entity.EvidenceLinkEntity.class, linkId);
+            assertNotNull(link);
+            assertEquals("TOOL_USE_TO_RESULT", link.getKind());
+
+            var head = em.find(dev.workbench.persistence.entity.ReaderHeadEntity.class, runId);
+            assertNotNull(head);
+            assertEquals(2L, head.getEvidenceVersion());
+
+            var launch =
+                em.find(dev.workbench.persistence.entity.LessonLaunchEntity.class, launchId);
+            assertNotNull(launch);
+            assertEquals("shipping-v1", launch.getTemplateId());
+            assertEquals("RUN_BOUND", launch.getStatus());
+          });
+    } finally {
+      template.executeWithoutResult(
+          status -> {
+            var launch =
+                em.find(dev.workbench.persistence.entity.LessonLaunchEntity.class, launchId);
+            if (launch != null) em.remove(launch);
+            var head = em.find(dev.workbench.persistence.entity.ReaderHeadEntity.class, runId);
+            if (head != null) em.remove(head);
+            var link = em.find(dev.workbench.persistence.entity.EvidenceLinkEntity.class, linkId);
+            if (link != null) em.remove(link);
+            var chunk =
+                em.find(
+                    dev.workbench.persistence.entity.EvidenceChunkEntity.class,
+                    new dev.workbench.persistence.entity.EvidenceChunkId(rec1, 1, 0));
+            if (chunk != null) em.remove(chunk);
+            var block =
+                em.find(
+                    dev.workbench.persistence.entity.EvidenceBlockEntity.class,
+                    new dev.workbench.persistence.entity.EvidenceBlockId(rec1, 1, "B1"));
+            if (block != null) em.remove(block);
+            var r2 =
+                em.find(
+                    dev.workbench.persistence.entity.EvidenceRecordEntity.class,
+                    new dev.workbench.persistence.entity.EvidenceRecordId(rec2, 1));
+            if (r2 != null) em.remove(r2);
+            var r1 =
+                em.find(
+                    dev.workbench.persistence.entity.EvidenceRecordEntity.class,
+                    new dev.workbench.persistence.entity.EvidenceRecordId(rec1, 1));
+            if (r1 != null) em.remove(r1);
+            em.flush();
+          });
+    }
+  }
+
+  /** 在真实 PostgreSQL 空 Schema 中从 V1 执行到 V16，验证全新建库迁移路径。 */
+  @Test
+  void freshEmptyPostgresSchemaAppliesAllV1ToV16MigrationsCleanly() throws Exception {
+    String freshSchema =
+        "ia_fresh_v20_" + java.util.UUID.randomUUID().toString().substring(0, 8);
+    try (Connection connection = DriverManager.getConnection(URL, USER, PASSWORD)) {
+      try (var stmt = connection.createStatement()) {
+        stmt.execute("CREATE SCHEMA " + freshSchema);
+      }
+      try {
+        var flyway =
+            org.flywaydb.core.Flyway.configure()
+                .dataSource(URL, USER, PASSWORD)
+                .locations("classpath:db/migration-pg")
+                .schemas(freshSchema, "public")
+                .defaultSchema(freshSchema)
+                .baselineOnMigrate(true)
+                .baselineVersion("0")
+                .load();
+        flyway.migrate();
+        assertEquals("16", flyway.info().current().getVersion().getVersion());
+        assertEquals(
+            6,
+            scalar(
+                connection,
+                "SELECT count(*) FROM information_schema.tables WHERE table_schema = '"
+                    + freshSchema
+                    + "' AND table_name IN"
+                    + " ('evidence_records','evidence_blocks','evidence_chunks',"
+                    + "'evidence_links','reader_heads','lesson_launch')"),
+            "全新 PostgreSQL Schema 从 V1 迁移至 V16 必须建齐所有 A1/A2 表");
+      } finally {
+        try (var stmt = connection.createStatement()) {
+          stmt.execute("DROP SCHEMA IF EXISTS " + freshSchema + " CASCADE");
+        }
+      }
+    }
+  }
+
   private static String buildLongText() {
     var builder = new StringBuilder("PostgreSQL TEXT 长文本边界验证：中文、引号\"'、反斜杠\\、换行\n");
     while (builder.length() < 12_000) {

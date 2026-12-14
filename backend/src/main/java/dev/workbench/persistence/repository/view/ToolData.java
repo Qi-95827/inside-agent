@@ -15,7 +15,42 @@ public record ToolData(
     String errorMessage,
     Long durationMs,
     Integer toolVersion,
-    String resourceVersion) {
+    String resourceVersion,
+    String modelCallId,
+    String providerToolCallId,
+    String requestRef) {
+  /** 兼容历史 12 参投影构造器。 */
+  public ToolData(
+      String id,
+      String runId,
+      String status,
+      String createdAt,
+      String updatedAt,
+      String agentId,
+      String toolName,
+      String result,
+      String errorMessage,
+      Long durationMs,
+      Integer toolVersion,
+      String resourceVersion) {
+    this(
+        id,
+        runId,
+        status,
+        createdAt,
+        updatedAt,
+        agentId,
+        toolName,
+        result,
+        errorMessage,
+        durationMs,
+        toolVersion,
+        resourceVersion,
+        null,
+        null,
+        null);
+  }
+
   public Map<String, Object> apiFields() {
     var fields = new LinkedCaseInsensitiveMap<Object>();
     fields.put("ID", id);

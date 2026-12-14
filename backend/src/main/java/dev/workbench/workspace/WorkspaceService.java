@@ -71,6 +71,16 @@ public class WorkspaceService {
       ownership.stamp(dev.workbench.ownership.OwnershipService.WORKSPACE, workspaceId);
   }
 
+  private void stampOwner(String workspaceId, String explicitOwnerScopeKey) {
+    if (ownership == null) return;
+    if (explicitOwnerScopeKey == null || explicitOwnerScopeKey.isBlank()) {
+      stampOwner(workspaceId);
+      return;
+    }
+    ownership.stampWithOwner(
+        dev.workbench.ownership.OwnershipService.WORKSPACE, workspaceId, explicitOwnerScopeKey);
+  }
+
   /** 用户显式指定仓库和分支；只允许创建独立工作区，不覆盖当前工作区。 */
   public synchronized Workspace create(String repository, String branch) {
     return create(repository, branch, null, false);
@@ -120,6 +130,15 @@ public class WorkspaceService {
    */
   private synchronized Workspace create(
       String repository, String branch, String workBranch, boolean internal) {
+    return createWithExplicitOwner(repository, branch, workBranch, internal, null);
+  }
+
+  private synchronized Workspace createWithExplicitOwner(
+      String repository,
+      String branch,
+      String workBranch,
+      boolean internal,
+      String explicitOwnerScopeKey) {
     if (repository == null || branch == null || branch.isBlank() || branch.startsWith("-"))
       throw new IllegalArgumentException("请填写本地仓库目录与基础分支。");
     Path repo;
@@ -175,8 +194,130 @@ public class WorkspaceService {
             commit,
             name,
             dev.workbench.domain.WorkbenchTime.now()));
-    stampOwner(id);
+    stampOwner(id, explicitOwnerScopeKey);
     return get(id);
+  }
+
+  /**
+   * A2 教学隔离工作区初始化：在受控根目录按 {@code ownerScopeKey} 与 {@code launchId} 创建唯一目录，
+   * 拒绝外链与已有未知文件，仅写入单个初始文件并完成本地初始 Git 提交。
+   */
+  public synchronized Workspace createLessonWorkspace(
+      String launchId,
+      String ownerScopeKey,
+      String fileName,
+      String fileContent,
+      String expectedSha256) {
+    if (launchId == null || !launchId.matches("[0-9a-fA-F-]{36}"))
+      throw new IllegalArgumentException("无效的教学启动标识。");
+    String normalizedFile = WorkspaceFileService.pathIdentity(fileName);
+    if (normalizedFile.contains("/"))
+      throw new IllegalArgumentException("教学模板仅允许单文件根路径：" + fileName);
+    Path lessonRoot = lessonRepositoryRoot(ownerScopeKey);
+    Path repo = lessonRoot.resolve("lesson-" + launchId).normalize();
+    if (!repo.startsWith(lessonRoot))
+      throw new IllegalStateException("教学工作区路径越界。");
+    try {
+      Files.createDirectories(lessonRoot);
+      if (Files.isSymbolicLink(lessonRoot) || Files.isSymbolicLink(workspaceRoot))
+        throw new IllegalStateException("受控根目录不允许符号链接。");
+      if (Files.exists(repo, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        throw new IllegalStateException("该教学工作区目录已存在，需核对后再恢复。");
+      Files.createDirectory(repo);
+      Path starter = repo.resolve(normalizedFile).normalize();
+      if (!starter.startsWith(repo)) throw new IllegalStateException("模板文件路径越界。");
+      byte[] bytes = fileContent.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+      String actualSha = dev.workbench.framework.trace.Utf8CodepointChunker.sha256Utf8(fileContent);
+      if (expectedSha256 != null && !expectedSha256.equals(actualSha))
+        throw new IllegalStateException("模板文件摘要与内置基线不符。");
+      Files.write(starter, bytes);
+      git.runGit(repo, "init", "--initial-branch=main", "--template=");
+      git.runGit(repo, "add", "--force", "--", normalizedFile);
+      git.runGit(
+          repo,
+          "-c",
+          "user.name=InsideAgent Lesson",
+          "-c",
+          "user.email=lesson@localhost",
+          "-c",
+          "commit.gpgsign=false",
+          "commit",
+          "-m",
+          "Initialize lesson workspace");
+      return createWithExplicitOwner(repo.toString(), "main", null, true, ownerScopeKey);
+    } catch (IOException e) {
+      throw new IllegalStateException("无法创建教学隔离工作区。", e);
+    }
+  }
+
+  /**
+   * 核对可恢复的教学工作区：仅在归属一致、无外链、文件与初始摘要一致且已有登记时返回，
+   * 绝不清理未知目录内容。
+   */
+  public synchronized java.util.Optional<Workspace> verifyRecoverableLessonWorkspace(
+      String launchId,
+      String ownerScopeKey,
+      String fileName,
+      String expectedSha256) {
+    if (launchId == null || !launchId.matches("[0-9a-fA-F-]{36}"))
+      return java.util.Optional.empty();
+    String normalizedFile = WorkspaceFileService.pathIdentity(fileName);
+    Path lessonRoot = lessonRepositoryRoot(ownerScopeKey);
+    Path repo = lessonRoot.resolve("lesson-" + launchId).normalize();
+    if (!Files.exists(repo, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        || Files.isSymbolicLink(repo)
+        || !Files.isDirectory(repo)) {
+      return java.util.Optional.empty();
+    }
+    try {
+      String realRepo = repo.toRealPath().toString();
+      var existing = workspaceRows.findFirstByRepositoryPath(realRepo);
+      if (existing.isEmpty()) return java.util.Optional.empty();
+      var ws = map(existing.get());
+      if (ownership != null) {
+        String recordedOwner =
+            ownership
+                .owner(dev.workbench.ownership.OwnershipService.WORKSPACE, ws.id())
+                .orElse(null);
+        if (!java.util.Objects.equals(ownerScopeKey, recordedOwner)) {
+          return java.util.Optional.empty();
+        }
+      }
+      Path wsDir = Path.of(ws.workspacePath());
+      if (Files.isSymbolicLink(wsDir) || !Files.isDirectory(wsDir)) return java.util.Optional.empty();
+      try (var stream = Files.list(wsDir)) {
+        List<Path> entries =
+            stream
+                .filter(p -> !".git".equals(p.getFileName().toString()))
+                .toList();
+        if (entries.size() != 1 || !normalizedFile.equals(entries.getFirst().getFileName().toString()))
+          return java.util.Optional.empty();
+        Path file = entries.getFirst();
+        if (Files.isSymbolicLink(file)) return java.util.Optional.empty();
+        String content = Files.readString(file, java.nio.charset.StandardCharsets.UTF_8);
+        String actualSha =
+            dev.workbench.framework.trace.Utf8CodepointChunker.sha256Utf8(content);
+        if (expectedSha256 != null && !expectedSha256.equals(actualSha))
+          return java.util.Optional.empty();
+      }
+      return java.util.Optional.of(ws);
+    } catch (IOException | RuntimeException e) {
+      return java.util.Optional.empty();
+    }
+  }
+
+  public boolean lessonDirectoryExists(String launchId, String ownerScopeKey) {
+    if (launchId == null || !launchId.matches("[0-9a-fA-F-]{36}")) return false;
+    Path repo = lessonRepositoryRoot(ownerScopeKey).resolve("lesson-" + launchId).normalize();
+    return Files.exists(repo, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+  }
+
+  private Path lessonRepositoryRoot(String ownerScopeKey) {
+    String safeOwner =
+        dev.workbench.framework.trace.Utf8CodepointChunker.sha256Utf8(
+                ownerScopeKey == null ? "LOCAL" : ownerScopeKey)
+            .substring(0, 16);
+    return workspaceRoot.resolve("lesson-repositories").resolve(safeOwner).normalize();
   }
 
   public List<Workspace> list() {

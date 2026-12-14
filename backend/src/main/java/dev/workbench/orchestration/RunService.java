@@ -70,6 +70,27 @@ public class RunService
   /** 测试注入点：在派发前同步观察数据库提交结果。 */
   volatile Runnable beforeDispatch = () -> {};
 
+  /** 内部教学运行集合：仅教学启动/恢复的运行在派发后需要写回 SCHEDULED，普通运行不付额外查库开销。 */
+  final java.util.Set<String> lessonBoundRuns = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  /** 内部派发完成回调（例如 A2 更新 lesson_launch 为 SCHEDULED）。 */
+  volatile java.util.function.Consumer<String> onDispatched = runId -> {};
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void wireLessonLaunches(dev.workbench.store.LessonLaunchStore launches) {
+    if (launches != null) {
+      this.onDispatched =
+          runId -> {
+            if (lessonBoundRuns.remove(runId) && !suppressLessonScheduleAck) {
+              launches.markScheduledByRunId(runId);
+            }
+          };
+    }
+  }
+
+  /** 测试故障注入点：模拟“运行提交并派发后回执通知丢失”。 */
+  volatile boolean suppressLessonScheduleAck;
+
   /**
    * 生产装配。
    *
@@ -194,6 +215,27 @@ public class RunService
   /** 创建一个个人示例任务并排队；不触发真实代码工具。 */
   public String create(CreateTaskRequest request) {
     return creations.create(request);
+  }
+
+  /** 内部教学启动入口：禁止开放给通用 {@code /api/tasks}；在创建事务内绑定 {@code lesson_launch}。 */
+  public String createWithLaunchBinding(
+      CreateTaskRequest request, dev.workbench.store.LessonLaunchStore.LaunchBinding binding) {
+    if (binding == null) throw new IllegalArgumentException("内部教学绑定不能为空。");
+    return creations.create(request, binding);
+  }
+
+  /** 证明该 runId 尚未在本调度实例投递且仍为 PENDING 时，按 runId 幂等补投一次。 */
+  public boolean tryIdempotentDispatchPendingRun(String runId) {
+    if (runId == null || runId.isBlank() || dispatcher.wasDispatched(runId)) return false;
+    var snap = runs.runSnapshot(runId);
+    if (snap.status() != dev.workbench.domain.RunStatus.PENDING) return false;
+    lessonBoundRuns.add(runId);
+    dispatcher.dispatchInitial(runId);
+    return dispatcher.wasDispatched(runId);
+  }
+
+  public boolean wasRunDispatched(String runId) {
+    return dispatcher.wasDispatched(runId);
   }
 
   /** 一个计划版本只接受一次确认。 */

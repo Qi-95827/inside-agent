@@ -39,13 +39,12 @@ export const AGENT_KERNEL_RINGS = [
   }
 ] as const;
 
-/** 后端 RecordedSampleCatalog 白名单中的正式标本 ID；短 ID 会 404。 */
-export const DEFAULT_KERNEL_SAMPLE_ID = 'sample_84f_bubble_sort';
-
 /**
  * L1：单 Agent 六环节内核解剖。
  *
- * <p>默认绑定最近一次真实运行；没有任何真实运行时无缝落到只读标本 sample_84f_bubble_sort。
+ * <p>2.0 正式退出了 1.x 离线录制标本体系：
+ * - 存在本人真实运行时，默认绑定最近一次真实运行，点击「打开证据」直接定位对应内核环；
+ * - 尚无真实运行时，仅展示六环原理说明并引导前往首页启动首课，不再绑定或回落至离线标本。
  * 本组件只读任务列表与运行深链，绝不创建任务、绝不外呼模型。
  */
 export default function AgentKernelLifecycle() {
@@ -60,7 +59,7 @@ export default function AgentKernelLifecycle() {
         if (active) setTaskRows(Array.isArray(rows) ? rows : []);
       })
       .catch(() => {
-        // 读取失败时仍绑定只读标本；绝不因此创建任务或发起模型外呼。
+        // 读取失败时降级为纯原理模式；绝不因此创建任务或发起模型外呼。
         if (active) setTaskRows([]);
       });
     return () => {
@@ -68,15 +67,19 @@ export default function AgentKernelLifecycle() {
     };
   }, []);
   const latestRun = useMemo(
-    () => taskRows.find(row => row?.runId || row?.RUN_ID) ?? null,
+    () =>
+      taskRows.find(row => {
+        const id = String(row?.runId ?? row?.RUN_ID ?? '');
+        return id && !id.startsWith('sample_') && !id.startsWith('sample-');
+      }) ?? null,
     [taskRows]
   );
-  const sourceId = String(latestRun?.runId ?? latestRun?.RUN_ID ?? DEFAULT_KERNEL_SAMPLE_ID);
-  const isSample = !(latestRun?.runId ?? latestRun?.RUN_ID);
+  const sourceId = String(latestRun?.runId ?? latestRun?.RUN_ID ?? '');
+  const hasRealRun = Boolean(sourceId);
   const active = AGENT_KERNEL_RINGS.find(ring => ring.id === activeRing) ?? AGENT_KERNEL_RINGS[0];
-  const evidenceHref = isSample
-    ? `/runs/${DEFAULT_KERNEL_SAMPLE_ID}?kernelRing=${active.id}`
-    : `/runs/${encodeURIComponent(sourceId)}?kernelRing=${active.id}`;
+  const evidenceHref = hasRealRun
+    ? `/runs/${encodeURIComponent(sourceId)}?kernelRing=${active.id}`
+    : '/';
 
   return (
     <Stack spacing={2} data-testid="agent-kernel-lifecycle">
@@ -89,16 +92,21 @@ export default function AgentKernelLifecycle() {
         </Typography>
       </Box>
 
-      <Alert severity={isSample ? 'info' : 'success'} data-testid="kernel-source-banner">
+      <Alert severity={hasRealRun ? 'success' : 'info'} data-testid="kernel-source-banner">
         <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
           <Chip
             size="small"
-            label={isSample ? t('architecture.kernel.sample') : t('architecture.kernel.latestRun')}
+            label={
+              hasRealRun
+                ? t('architecture.kernel.latestRun')
+                : t('architecture.kernel.principleOnly')
+            }
           />
-          <Typography variant="caption" sx={{ fontFamily: googleTokens.mono }}>
-            {sourceId}
-          </Typography>
-          {isSample && (
+          {hasRealRun ? (
+            <Typography variant="caption" sx={{ fontFamily: googleTokens.mono }}>
+              {sourceId}
+            </Typography>
+          ) : (
             <Typography variant="caption" color="text.secondary">
               {t('architecture.kernel.noRun')}
             </Typography>
@@ -188,7 +196,10 @@ export default function AgentKernelLifecycle() {
               })()}
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              {t(active.detailKey)} · {t('architecture.kernel.openEvidence')}
+              {t(active.detailKey)} ·{' '}
+              {hasRealRun
+                ? t('architecture.kernel.openEvidence')
+                : t('architecture.kernel.startFirstLesson')}
             </Typography>
           </Box>
           <Button
@@ -199,7 +210,9 @@ export default function AgentKernelLifecycle() {
             endIcon={<ArrowForwardRounded />}
             data-testid="kernel-open-evidence"
           >
-            {t('architecture.kernel.openEvidence')}
+            {hasRealRun
+              ? t('architecture.kernel.openEvidence')
+              : t('architecture.kernel.startFirstLesson')}
           </Button>
         </Stack>
       </Box>

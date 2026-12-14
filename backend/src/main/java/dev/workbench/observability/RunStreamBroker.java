@@ -71,7 +71,34 @@ public class RunStreamBroker {
     emitter.onTimeout(() -> remove(runId, subscription));
     emitter.onError(error -> remove(runId, subscription));
 
-    long cursor = lastEventId == null || lastEventId < 0 ? 0 : lastEventId;
+    if (lastEventId != null && lastEventId < 0) {
+      sendNamedPayload(
+          emitter,
+          "resync_required",
+          java.util.Map.of(
+              "reason", "INVALID_CURSOR",
+              "requestedAfterRunSeq", Long.toString(lastEventId),
+              "latestRunSeq", Long.toString(events.latestSeq(runId))));
+      remove(runId, subscription);
+      emitter.complete();
+      return emitter;
+    }
+
+    long cursor = lastEventId == null ? 0 : lastEventId;
+    long latestSeq = lastEventId != null && lastEventId > 0 ? events.latestSeq(runId) : 0L;
+    if (lastEventId != null && lastEventId > 0 && latestSeq > 0 && lastEventId > latestSeq) {
+      sendNamedPayload(
+          emitter,
+          "resync_required",
+          java.util.Map.of(
+              "reason", "CURSOR_AHEAD",
+              "requestedAfterRunSeq", Long.toString(lastEventId),
+              "latestRunSeq", Long.toString(latestSeq)));
+      remove(runId, subscription);
+      emitter.complete();
+      return emitter;
+    }
+
     while (true) {
       var page = events.page(runId, cursor, 200);
       for (var event : page.events()) sendEvent(emitter, event);
@@ -83,6 +110,20 @@ public class RunStreamBroker {
       emitter.complete();
     }
     return emitter;
+  }
+
+  @EventListener
+  public void onEvidenceUpdated(dev.workbench.store.EvidenceLedgerService.ReaderHeadUpdatedEvent updated) {
+    if (updated == null || updated.runId() == null) return;
+    var list = subscribers.get(updated.runId());
+    if (list == null) return;
+    var payload =
+        java.util.Map.of(
+            "runId", updated.runId(),
+            "evidenceVersion", Long.toString(updated.evidenceVersion()));
+    for (var subscription : list) {
+      sendNamedPayload(subscription.emitter, "evidence_updated", payload);
+    }
   }
 
   @EventListener
@@ -145,6 +186,17 @@ public class RunStreamBroker {
               .data(json.writeValueAsString(event), MediaType.APPLICATION_JSON));
     } catch (IOException | IllegalStateException dead) {
       // 连接断开或序列化失败：由 onError/onCompletion 清理。
+    }
+  }
+
+  private void sendNamedPayload(SseEmitter emitter, String name, Object payload) {
+    try {
+      emitter.send(
+          SseEmitter.event()
+              .name(name)
+              .data(json.writeValueAsString(payload), MediaType.APPLICATION_JSON));
+    } catch (IOException | IllegalStateException ignored) {
+      // 非持久通知编码或连接异常时丢弃，不推进 runSeq。
     }
   }
 

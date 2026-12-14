@@ -419,7 +419,7 @@ class ToolGatewayTest {
     dev.workbench.framework.tool.ToolApprovalDecision nextApproval =
         dev.workbench.framework.tool.ToolApprovalDecision.approve();
 
-    public void beforeModel(ModelKind model) {}
+    public dev.workbench.framework.trace.ModelHandle beforeModel(ModelKind model) { return dev.workbench.framework.trace.ModelHandle.UNBOUND; }
 
     public void modelResult(Integer input, Integer output) {}
 

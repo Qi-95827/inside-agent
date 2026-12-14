@@ -499,13 +499,14 @@ public class ReadOnlySubagentRunner implements ReadOnlySubagentPort {
     }
 
     @Override
-    public void beforeModel(dev.workbench.domain.ModelKind model) {
-      delegate.beforeModel(model);
+    public dev.workbench.framework.trace.ModelHandle beforeModel(
+        dev.workbench.domain.ModelKind model) {
+      return delegate.beforeModel(model);
     }
 
     @Override
     public void modelResult(Integer input, Integer output) {
-      forward(input, output, dev.workbench.framework.control.ModelCallObservation.EMPTY);
+      forward(null, input, output, dev.workbench.framework.control.ModelCallObservation.EMPTY);
     }
 
     @Override
@@ -514,9 +515,27 @@ public class ReadOnlySubagentRunner implements ReadOnlySubagentPort {
         Integer output,
         dev.workbench.framework.control.ModelCallObservation observation) {
       forward(
+          null,
           input,
           output,
-          observation == null ? dev.workbench.framework.control.ModelCallObservation.EMPTY : observation);
+          observation == null
+              ? dev.workbench.framework.control.ModelCallObservation.EMPTY
+              : observation);
+    }
+
+    @Override
+    public void modelResult(
+        dev.workbench.framework.trace.ModelHandle handle,
+        Integer input,
+        Integer output,
+        dev.workbench.framework.control.ModelCallObservation observation) {
+      forward(
+          handle,
+          input,
+          output,
+          observation == null
+              ? dev.workbench.framework.control.ModelCallObservation.EMPTY
+              : observation);
     }
 
     /**
@@ -527,11 +546,13 @@ public class ReadOnlySubagentRunner implements ReadOnlySubagentPort {
      * （例如落库失败），则不得把没发生的费用写成已发生。
      */
     private void forward(
+        dev.workbench.framework.trace.ModelHandle handle,
         Integer input,
         Integer output,
         dev.workbench.framework.control.ModelCallObservation observation) {
       try {
-        delegate.modelResult(input, output, observation);
+        if (handle == null) delegate.modelResult(input, output, observation);
+        else delegate.modelResult(handle, input, output, observation);
       } catch (RuntimeException failure) {
         if (settledByDelegate()) observe(input, output);
         throw failure;
@@ -606,6 +627,22 @@ public class ReadOnlySubagentRunner implements ReadOnlySubagentPort {
     }
 
     @Override
+    public void modelTrace(
+        dev.workbench.framework.trace.ModelHandle handle,
+        GlassboxModels.ModelCallPayload payload) {
+      delegate.modelTrace(handle, payload);
+    }
+
+    @Override
+    public void modelTrace(
+        dev.workbench.framework.trace.ModelHandle handle,
+        dev.workbench.framework.trace.Dispatch dispatch,
+        GlassboxModels.ModelCallPayload payload,
+        dev.workbench.framework.trace.EvidenceCaptureModels.ModelOutputEvidence outputEvidence) {
+      delegate.modelTrace(handle, dispatch, payload, outputEvidence);
+    }
+
+    @Override
     public void beforeModelDelivery(String promptText) {
       delegate.beforeModelDelivery(promptText);
     }
@@ -613,6 +650,42 @@ public class ReadOnlySubagentRunner implements ReadOnlySubagentPort {
     @Override
     public void beforeModelDelivery(List<String> deliveredMessages) {
       delegate.beforeModelDelivery(deliveredMessages);
+    }
+
+    @Override
+    public void beforeModelDelivery(
+        dev.workbench.framework.trace.Dispatch dispatch,
+        List<String> deliveredMessages,
+        List<dev.workbench.framework.trace.TraceCorrelation.InboundToolResultOrigin> inboundOrigins) {
+      delegate.beforeModelDelivery(dispatch, deliveredMessages, inboundOrigins);
+    }
+
+    @Override
+    public void beforeModelDelivery(
+        dev.workbench.framework.trace.Dispatch dispatch,
+        List<String> deliveredMessages,
+        List<dev.workbench.framework.trace.TraceCorrelation.InboundToolResultOrigin> inboundOrigins,
+        dev.workbench.framework.trace.EvidenceCaptureModels.ModelDeliveryEvidence inputEvidence) {
+      delegate.beforeModelDelivery(dispatch, deliveredMessages, inboundOrigins, inputEvidence);
+    }
+
+    @Override
+    public void modelDispatchCompleted(
+        dev.workbench.framework.trace.Dispatch dispatch,
+        List<dev.workbench.framework.trace.RequestRef> requestRefs,
+        dev.workbench.framework.trace.TraceCorrelation.OriginStatus blockMappingStatus) {
+      delegate.modelDispatchCompleted(dispatch, requestRefs, blockMappingStatus);
+    }
+
+    @Override
+    public void modelDispatchFailed(
+        dev.workbench.framework.trace.Dispatch dispatch, Throwable error) {
+      delegate.modelDispatchFailed(dispatch, error);
+    }
+
+    @Override
+    public void modelDispatchCancelled(dev.workbench.framework.trace.Dispatch dispatch) {
+      delegate.modelDispatchCancelled(dispatch);
     }
 
     @Override
@@ -698,6 +771,19 @@ public class ReadOnlySubagentRunner implements ReadOnlySubagentPort {
     }
 
     @Override
+    public UUID beforeTool(
+        ToolKind tool,
+        int version,
+        String fingerprint,
+        dev.workbench.framework.trace.RequestRef requestRef) {
+      var callId = delegate.beforeTool(tool, version, fingerprint, requestRef);
+      synchronized (ledgerLock) {
+        toolCalls++;
+      }
+      return callId;
+    }
+
+    @Override
     public void check() {
       delegate.check();
     }
@@ -720,13 +806,33 @@ public class ReadOnlySubagentRunner implements ReadOnlySubagentPort {
     }
 
     @Override
+    public void toolResult(UUID callId, String result, String resourceVersion) {
+      saveChars(result);
+      delegate.toolResult(callId, result, resourceVersion);
+    }
+
+    @Override
     public void toolRejected(String safeMessage) {
       delegate.toolRejected(safeMessage);
     }
 
     @Override
+    public void toolRejected(UUID callId, String safeMessage) {
+      delegate.toolRejected(callId, safeMessage);
+    }
+
+    @Override
     public void toolTrace(UUID callId, GlassboxModels.ToolCallTrace trace) {
       delegate.toolTrace(callId, trace);
+    }
+
+    @Override
+    public void toolTrace(
+        UUID callId,
+        GlassboxModels.ToolCallTrace trace,
+        String fullMaskedInputArgs,
+        String fullMaskedResult) {
+      delegate.toolTrace(callId, trace, fullMaskedInputArgs, fullMaskedResult);
     }
 
     @Override

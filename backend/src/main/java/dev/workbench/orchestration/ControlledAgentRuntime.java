@@ -9,8 +9,15 @@ import dev.workbench.framework.agent.execution.AgentRuntime;
 import dev.workbench.framework.control.RunControl;
 import dev.workbench.framework.tool.ToolApprovalDecision;
 import dev.workbench.framework.tool.ToolRiskAssessment;
+import dev.workbench.framework.trace.Dispatch;
+import dev.workbench.framework.trace.EvidenceCaptureModels;
 import dev.workbench.framework.trace.GlassboxModels;
+import dev.workbench.framework.trace.ModelHandle;
+import dev.workbench.framework.trace.RequestRef;
+import dev.workbench.framework.trace.Scope;
+import dev.workbench.framework.trace.TraceCorrelation;
 import dev.workbench.store.AgentAssemblyRecordService;
+import dev.workbench.store.EvidenceLedgerService;
 import dev.workbench.store.GlassboxTraceStore;
 import dev.workbench.store.RunEvidenceRecordService;
 import dev.workbench.store.RunStateStore;
@@ -47,6 +54,10 @@ final class ControlledAgentRuntime implements AgentRuntime {
   private final java.util.Map<String, String> handoffTexts;
   /** 只有 {@link #subagentRuntime(String)} 派生的深度=1 只读子实例为 true。 */
   private final boolean readonlySubagent;
+  private final java.util.concurrent.ConcurrentMap<UUID, RequestRef> toolCallRefs =
+      new java.util.concurrent.ConcurrentHashMap<>();
+  private volatile EvidenceLedgerService evidenceLedger;
+  private volatile Scope cachedScope;
   private AgentAssemblySnapshot.Components assembly;
   private CostService.Reservation costReservation = CostService.Reservation.NONE;
   /**
@@ -362,6 +373,33 @@ final class ControlledAgentRuntime implements AgentRuntime {
     return this;
   }
 
+  /** 绑定 A1 证据台账服务；测试环境未注入时保持兼容跳过新表落库。 */
+  ControlledAgentRuntime withEvidenceLedger(EvidenceLedgerService evidenceLedger) {
+    this.evidenceLedger = evidenceLedger;
+    return this;
+  }
+
+  private Scope resolveScope() {
+    Scope current = this.cachedScope;
+    if (current != null) return current;
+    String planVersionId = null;
+    String nodeId = hitlNodeId;
+    String attemptId = null;
+    try {
+      var ref = evidence.eventRefForAgent(runId, agentId);
+      if (ref != null) {
+        if (ref.planVersionId() != null) planVersionId = ref.planVersionId().toString();
+        if (ref.nodeId() != null) nodeId = ref.nodeId().toString();
+        if (ref.attemptId() != null) attemptId = ref.attemptId().toString();
+      }
+    } catch (RuntimeException ignored) {
+      // 兼容性测试或非计划节点仅保留基础 scope
+    }
+    Scope built = new Scope(runId, planVersionId, nodeId, attemptId, agentId, null);
+    this.cachedScope = built;
+    return built;
+  }
+
   /** 最近一次模型调用是否已真实结算；只读子分队装饰器据此决定是否记录失败调用的用量。 */
   CostService.Settlement lastSettlement() {
     return lastSettlement;
@@ -398,6 +436,7 @@ final class ControlledAgentRuntime implements AgentRuntime {
             java.util.Map.of(),
             true);
     child.modelConnectionId = modelConnectionId;
+    child.evidenceLedger = evidenceLedger;
     return child;
   }
 
@@ -420,6 +459,44 @@ final class ControlledAgentRuntime implements AgentRuntime {
    * 不能等流正常结束再补写。绑定存储只推进仍处于「已认领未调模型」的行，重复调用不会覆盖首调。
    */
   @Override
+  public void beforeModelDelivery(
+      Dispatch dispatch,
+      List<String> deliveredMessages,
+      List<TraceCorrelation.InboundToolResultOrigin> inboundOrigins) {
+    if (attributions == null) return;
+    String callId =
+        dispatch != null && dispatch.modelCallId() != null
+            ? dispatch.modelCallId()
+            : currentCallIdOrNull();
+    if (callId == null) return;
+    try {
+      attributions.bindFirstModelCall(agentId, callId, deliveredMessages, handoffTexts);
+    } catch (RuntimeException ignored) {
+      // 归因是旁路证据：写入失败不能打断模型调用。
+    }
+  }
+
+  @Override
+  public void beforeModelDelivery(
+      Dispatch dispatch,
+      List<String> deliveredMessages,
+      List<TraceCorrelation.InboundToolResultOrigin> inboundOrigins,
+      EvidenceCaptureModels.ModelDeliveryEvidence inputEvidence) {
+    beforeModelDelivery(dispatch, deliveredMessages, inboundOrigins);
+    if (evidenceLedger == null || inputEvidence == null) return;
+    try {
+      evidenceLedger.recordModelInputEvidence(resolveScope(), inputEvidence, inboundOrigins);
+    } catch (RuntimeException ignored) {
+      // A1 采集异常不得中断模型调用或重放工具
+    }
+  }
+
+  private String currentCallIdOrNull() {
+    UUID callId = control.currentModelCallId(agentId);
+    return callId == null ? null : callId.toString();
+  }
+
+  @Override
   public void beforeModelDelivery(List<String> deliveredMessages) {
     if (attributions == null) return;
     UUID callId = control.currentModelCallId(agentId);
@@ -437,7 +514,7 @@ final class ControlledAgentRuntime implements AgentRuntime {
   }
 
   @Override
-  public void beforeModel(ModelKind model) {
+  public ModelHandle beforeModel(ModelKind model) {
     // 每次模型调用都是新的流：清空上一轮的滞留窗口与结束原因，避免跨调用拼接出「拼错的」敏感串或错用上一轮截断标记。
     contentMasker = new dev.workbench.framework.trace.StreamingMasker();
     reasoningMasker = new dev.workbench.framework.trace.StreamingMasker();
@@ -446,7 +523,9 @@ final class ControlledAgentRuntime implements AgentRuntime {
       throw new IllegalStateException("模型来源与本次 Agent 装配记录不一致。");
     if (costs != null) costReservation = costs.reserve(runId, model, modelConnectionId);
     try {
-      control.beginModel(agentId, model, nodePolicy);
+      UUID modelCallId = control.beginModel(agentId, model, nodePolicy);
+      Scope scope = resolveScope();
+      return new ModelHandle(scope, modelCallId == null ? null : modelCallId.toString());
     } catch (RuntimeException rejected) {
       if (costs != null) {
         costs.cancel(costReservation);
@@ -483,13 +562,33 @@ final class ControlledAgentRuntime implements AgentRuntime {
       Integer input,
       Integer output,
       dev.workbench.framework.control.ModelCallObservation observation) {
+    modelResult(null, input, output, observation);
+  }
+
+  @Override
+  public synchronized void modelResult(
+      ModelHandle handle,
+      Integer input,
+      Integer output,
+      dev.workbench.framework.control.ModelCallObservation observation) {
     // 先清空上一次结算：本次若在 finishModel 或 settle 之前失败，装饰器必须看到「未结算」。
     lastSettlement = CostService.Settlement.NONE;
     boolean truncated =
         dev.workbench.framework.trace.SensitiveDataMasker.isTruncatedFinishReason(lastFinishReason);
     lastFinishReason = null;
     flushStreamMaskers(truncated);
-    control.finishModel(agentId, InvocationStatus.COMPLETED, input, output, null, observation);
+    if (handle != null && handle.hasCallId()) {
+      control.finishModelById(
+          handle.modelCallId(),
+          agentId,
+          InvocationStatus.COMPLETED,
+          input,
+          output,
+          null,
+          observation);
+    } else {
+      control.finishModel(agentId, InvocationStatus.COMPLETED, input, output, null, observation);
+    }
     CostService.Settlement settlement = CostService.Settlement.NONE;
     if (costs != null) {
       settlement = costs.settle(costReservation, input, output);
@@ -568,11 +667,22 @@ final class ControlledAgentRuntime implements AgentRuntime {
 
   @Override
   public UUID beforeTool(ToolKind tool, int version, String fingerprint) {
+    return beforeTool(tool, version, fingerprint, null);
+  }
+
+  @Override
+  public UUID beforeTool(
+      ToolKind tool, int version, String fingerprint, RequestRef requestRef) {
     if (assembly == null || !Objects.equals(assembly.tools().get(tool), version))
       throw new IllegalStateException("工具版本与本次 Agent 装配记录不一致。");
     if (authorization != null)
       authorization.requireCurrent(runs.runSnapshot(runId).taskId().toString());
-    return control.beginTool(agentId, tool, version, fingerprint, nodePolicy);
+    UUID callId =
+        requestRef == null
+            ? control.beginTool(agentId, tool, version, fingerprint, nodePolicy)
+            : control.beginTool(agentId, tool, version, fingerprint, nodePolicy, requestRef);
+    if (callId != null && requestRef != null) toolCallRefs.put(callId, requestRef);
+    return callId;
   }
 
   @Override
@@ -607,13 +717,46 @@ final class ControlledAgentRuntime implements AgentRuntime {
   }
 
   @Override
+  public void toolResult(UUID callId, String result, String resourceVersion) {
+    control.finishToolById(
+        callId, agentId, InvocationStatus.COMPLETED, result, null, resourceVersion);
+  }
+
+  @Override
   public void modelTrace(GlassboxModels.ModelCallPayload payload) {
-    if (traces == null || payload == null) return;
-    UUID callId = control.lastModelCallId(agentId);
-    if (callId == null) callId = control.currentModelCallId(agentId);
+    modelTrace(null, payload);
+  }
+
+  @Override
+  public void modelTrace(ModelHandle handle, GlassboxModels.ModelCallPayload payload) {
+    modelTrace(handle, null, payload, null);
+  }
+
+  @Override
+  public void modelTrace(
+      ModelHandle handle,
+      Dispatch dispatch,
+      GlassboxModels.ModelCallPayload payload,
+      EvidenceCaptureModels.ModelOutputEvidence outputEvidence) {
+    if (payload == null) return;
+    String callId = handle != null && handle.hasCallId() ? handle.modelCallId() : null;
+    if (callId == null) {
+      UUID resolved = control.lastModelCallId(agentId);
+      if (resolved == null) resolved = control.currentModelCallId(agentId);
+      callId = resolved == null ? null : resolved.toString();
+    }
     if (callId != null) {
-      traces.recordModelPayload(runId, callId.toString(), payload);
-      bindHandoffAttribution(callId.toString(), payload.requestMessages());
+      if (traces != null) {
+        traces.recordModelPayload(runId, callId, payload);
+      }
+      bindHandoffAttribution(callId, payload.requestMessages());
+      if (evidenceLedger != null && outputEvidence != null) {
+        try {
+          evidenceLedger.recordModelOutputEvidence(resolveScope(), outputEvidence);
+        } catch (RuntimeException ignored) {
+          // A1 采集异常不得阻断运行
+        }
+      }
     }
   }
 
@@ -822,12 +965,60 @@ final class ControlledAgentRuntime implements AgentRuntime {
 
   @Override
   public void toolTrace(UUID callId, GlassboxModels.ToolCallTrace trace) {
-    if (traces == null || callId == null || trace == null) return;
-    traces.recordToolTrace(runId, callId.toString(), trace);
+    toolTrace(callId, trace, null, null);
+  }
+
+  @Override
+  public void toolTrace(
+      UUID callId,
+      GlassboxModels.ToolCallTrace trace,
+      String fullMaskedInputArgs,
+      String fullMaskedResult) {
+    if (callId == null || trace == null) return;
+    RequestRef ref = toolCallRefs.get(callId);
+    String modelCallId =
+        trace.modelCallId() != null
+            ? trace.modelCallId()
+            : (ref != null && ref.dispatch() != null && ref.dispatch().handle() != null
+                ? ref.dispatch().handle().modelCallId()
+                : null);
+    String providerId =
+        trace.providerToolCallId() != null
+            ? trace.providerToolCallId()
+            : (ref == null ? null : ref.providerToolCallId());
+    String reqRef =
+        trace.requestRef() != null
+            ? trace.requestRef()
+            : (ref == null ? null : ref.requestRef());
+    var enrichedTrace = trace.withIdentity(modelCallId, providerId, reqRef);
+    if (traces != null) {
+      traces.recordToolTrace(runId, callId.toString(), enrichedTrace);
+    }
+    if (evidenceLedger != null) {
+      try {
+        String checksJson =
+            new com.fasterxml.jackson.databind.ObjectMapper()
+                .writeValueAsString(enrichedTrace.gatewayChecks());
+        evidenceLedger.recordToolCallEvidence(
+            resolveScope(),
+            callId,
+            ref,
+            fullMaskedInputArgs != null ? fullMaskedInputArgs : enrichedTrace.inputArgs(),
+            fullMaskedResult != null ? fullMaskedResult : enrichedTrace.fullResult(),
+            checksJson);
+      } catch (Exception ignored) {
+        // A1 采集失败不得影响业务工具结果或重放工具
+      }
+    }
   }
 
   @Override
   public void toolRejected(String safeMessage) {
     control.finishTool(agentId, InvocationStatus.FAILED, null, safeMessage);
+  }
+
+  @Override
+  public void toolRejected(UUID callId, String safeMessage) {
+    control.finishToolById(callId, agentId, InvocationStatus.FAILED, null, safeMessage, null);
   }
 }

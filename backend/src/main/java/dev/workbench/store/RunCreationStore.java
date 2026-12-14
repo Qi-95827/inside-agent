@@ -45,9 +45,20 @@ public class RunCreationStore {
       String message,
       WorkflowTemplate workflow,
       boolean reviewRequired) {
+    createTaskAndFirstRunForOwner(task, runId, limits, message, workflow, reviewRequired, null);
+  }
+
+  public void createTaskAndFirstRunForOwner(
+      TaskDefinition task,
+      UUID runId,
+      RunLimits limits,
+      String message,
+      WorkflowTemplate workflow,
+      boolean reviewRequired,
+      String explicitOwnerScopeKey) {
     tx.executeWithoutResult(
         status -> {
-          tasks.createTaskRow(task);
+          tasks.createTaskRowForOwner(task, explicitOwnerScopeKey);
           createRunForWorkflow(
               runId.toString(),
               task.id().toString(),

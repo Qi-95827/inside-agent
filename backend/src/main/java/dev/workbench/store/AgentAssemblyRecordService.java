@@ -324,8 +324,27 @@ public class AgentAssemblyRecordService {
   }
 
   public void startTool(String id, String runId, String agentId, String toolName, Integer version) {
+    startTool(id, runId, agentId, toolName, version, (dev.workbench.framework.trace.RequestRef) null);
+  }
+
+  public void startTool(
+      String id,
+      String runId,
+      String agentId,
+      String toolName,
+      Integer version,
+      dev.workbench.framework.trace.RequestRef requestRef) {
     if (version != null && version < 1) throw new IllegalArgumentException("工具版本无效。");
-    invocationRows.insertTool(id, runId, agentId, toolName, version, RecordSupport.now());
+    invocationRows.insertTool(
+        id,
+        runId,
+        agentId,
+        toolName,
+        version,
+        RecordSupport.now(),
+        modelCallIdOf(requestRef),
+        providerToolCallIdOf(requestRef),
+        requestRefIdOf(requestRef));
   }
 
   /** 已启用重复保护时，调用记录与指纹在同一事务中写入。 */
@@ -336,13 +355,43 @@ public class AgentAssemblyRecordService {
 
   public void startTool(
       String id, String runId, String agentId, ToolKind kind, Integer version, String fingerprint) {
+    startTool(id, runId, agentId, kind, version, fingerprint, null);
+  }
+
+  public void startTool(
+      String id,
+      String runId,
+      String agentId,
+      ToolKind kind,
+      Integer version,
+      String fingerprint,
+      dev.workbench.framework.trace.RequestRef requestRef) {
     if (fingerprint == null || !fingerprint.matches("[0-9a-f]{64}"))
       throw new IllegalArgumentException("工具调用指纹无效。");
     tx.executeWithoutResult(
         s -> {
-          startTool(id, runId, agentId, kind.recordName(), version);
+          startTool(id, runId, agentId, kind.recordName(), version, requestRef);
           invocationRows.insertToolFingerprint(runId, id, kind, fingerprint);
         });
+  }
+
+  private static String modelCallIdOf(dev.workbench.framework.trace.RequestRef requestRef) {
+    if (requestRef == null || requestRef.dispatch() == null || requestRef.dispatch().handle() == null)
+      return null;
+    String id = requestRef.dispatch().handle().modelCallId();
+    return id == null || id.isBlank() ? null : id;
+  }
+
+  private static String providerToolCallIdOf(
+      dev.workbench.framework.trace.RequestRef requestRef) {
+    if (requestRef == null || requestRef.providerToolCallId() == null) return null;
+    return dev.workbench.framework.trace.SensitiveDataMasker.mask(requestRef.providerToolCallId());
+  }
+
+  private static String requestRefIdOf(dev.workbench.framework.trace.RequestRef requestRef) {
+    if (requestRef == null || requestRef.requestRef() == null || requestRef.requestRef().isBlank())
+      return null;
+    return requestRef.requestRef();
   }
 
   public void finishTool(

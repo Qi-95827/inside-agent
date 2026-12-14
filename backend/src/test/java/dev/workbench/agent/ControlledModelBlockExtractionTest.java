@@ -117,7 +117,7 @@ class ControlledModelBlockExtractionTest {
     var trace =
         org.mockito.ArgumentCaptor.forClass(
             dev.workbench.framework.trace.GlassboxModels.ModelCallPayload.class);
-    verify(runtime).modelTrace(trace.capture());
+    verify(runtime).modelTrace(any(), any(), trace.capture(), any());
     var rendered =
         trace.getValue().requestMessages().stream()
             .map(dev.workbench.framework.trace.GlassboxModels.PromptMessage::content)

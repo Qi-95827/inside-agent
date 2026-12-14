@@ -65,7 +65,10 @@ final class ContextCheckpointBuilder {
       head.add(messages.get(index));
     }
     int insertAt = Math.min(ContextWindowBoundaries.leadingSystemEnd(messages), head.size());
-    head.add(insertAt, new ContextMessage("SYSTEM", null, summary, null));
+    var derivedOrigins = collectDerivedOrigins(previousIndex < 0 ? null : messages.get(previousIndex), middle);
+    head.add(
+        insertAt,
+        new ContextMessage("SYSTEM", null, summary, null, null, null, derivedOrigins));
     var updated = new ArrayList<ContextMessage>(head);
     updated.addAll(messages.subList(recencyStart, messages.size()));
     return new Result(updated, summary, summary, true);
@@ -229,6 +232,22 @@ final class ContextCheckpointBuilder {
     text.append(title).append('\n');
     for (String line : lines)
       text.append("- ").append(ContextTextSignals.compact(line, 210)).append('\n');
+  }
+
+  private static List<dev.workbench.framework.trace.ToolOrigin> collectDerivedOrigins(
+      ContextMessage previousCheckpoint, List<ContextMessage> middle) {
+    var collected = new java.util.LinkedHashSet<dev.workbench.framework.trace.ToolOrigin>();
+    if (previousCheckpoint != null && previousCheckpoint.derivedOrigins() != null) {
+      collected.addAll(previousCheckpoint.derivedOrigins());
+    }
+    if (middle != null) {
+      for (var message : middle) {
+        if (message == null) continue;
+        if (message.toolOrigin() != null) collected.add(message.toolOrigin());
+        if (message.derivedOrigins() != null) collected.addAll(message.derivedOrigins());
+      }
+    }
+    return List.copyOf(collected);
   }
 
   private static void addLimited(List<String> lines, String line) {

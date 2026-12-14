@@ -23,7 +23,8 @@ public final class InvocationQueries {
   public static final String TOOL_CALLS =
       """
       select i.id, i.runId, cast(i.status as String), i.createdAt, i.updatedAt,
-        i.agentId, i.toolName, i.result, i.errorMessage, i.durationMs, i.toolVersion, i.resourceVersion
+        i.agentId, i.toolName, i.result, i.errorMessage, i.durationMs, i.toolVersion, i.resourceVersion,
+        i.modelCallId, i.providerToolCallId, i.requestRef
       from ToolInvocationEntity i where i.runId = :runId order by i.createdAt
       """;
 
