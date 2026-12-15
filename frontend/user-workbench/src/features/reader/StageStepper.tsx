@@ -39,7 +39,14 @@ export default function StageStepper({
 }: Props) {
   const { t } = useI18n();
 
-  const isTerminal = ['COMPLETED', 'FAILED', 'LIMITED', 'CANCELLED'].includes(runPhase);
+  const isTerminal = [
+    'COMPLETED',
+    'FAILED',
+    'LIMITED',
+    'CANCELLED',
+    'INTERRUPTED',
+    'BLOCKED'
+  ].includes(runPhase);
 
   return (
     <Box
@@ -54,72 +61,82 @@ export default function StageStepper({
       }}
     >
       {/* 连线式阶段步进条 */}
-      <Stack
-        direction="row"
-        spacing={0}
+      <Box
+        component="details"
         sx={{
-          alignItems: 'center',
-          overflowX: 'auto',
-          py: 0.25,
-          minWidth: 0
+          minWidth: 0,
+          maxWidth: '100%',
+          '& summary': { cursor: 'pointer', color: 'primary.main' }
         }}
       >
-        {stages.map((stage, idx) => {
-          const active = stage.nodeId === activeNodeId;
-          const seqText = String(stage.sequence ?? idx + 1).padStart(2, '0');
-          const label = stage.label || stage.key || stage.nodeId;
-          return (
-            <Box key={stage.nodeId} sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
-              <ButtonBase
-                onClick={() => onSelectStage?.(stage.nodeId)}
-                sx={{
-                  px: 1.5,
-                  py: 0.5,
-                  borderRadius: '9999px',
-                  fontSize: 12.5,
-                  fontWeight: active ? 600 : 500,
-                  bgcolor: active ? 'var(--ia-accent-soft)' : 'var(--ia-surface-card)',
-                  color: active ? 'var(--ia-accent-main)' : 'var(--ia-text-secondary)',
-                  border: `1px solid ${active ? 'var(--ia-accent-main)' : googleTokens.outline}`,
-                  fontVariantNumeric: 'tabular-nums',
-                  transition: 'background-color 120ms ease'
-                }}
-              >
-                {seqText} {label}
-              </ButtonBase>
-              <Box
-                aria-hidden
-                sx={{
-                  width: { xs: 14, sm: 24 },
-                  height: 1,
-                  bgcolor: googleTokens.outline,
-                  flexShrink: 0
-                }}
-              />
-            </Box>
-          );
-        })}
-
-        {/* 第 4 步聚合节点：交付结果 */}
-        <ButtonBase
-          onClick={onSelectOutcome}
-          data-testid="stepper-outcome-node"
+        <summary>{t('learn.deps')}</summary>
+        <Stack
+          direction="row"
+          spacing={0}
           sx={{
-            px: 1.5,
-            py: 0.5,
-            borderRadius: '9999px',
-            fontSize: 12.5,
-            fontWeight: isTerminal ? 600 : 500,
-            bgcolor: isTerminal ? 'var(--ia-surface-muted)' : 'var(--ia-surface-card)',
-            color: isTerminal ? 'var(--ia-text-primary)' : 'var(--ia-text-secondary)',
-            border: `1px solid ${googleTokens.outline}`,
-            fontVariantNumeric: 'tabular-nums',
-            flexShrink: 0
+            alignItems: 'center',
+            overflowX: 'auto',
+            py: 0.25,
+            minWidth: 0
           }}
         >
-          {String(stages.length + 1).padStart(2, '0')} {t('reader.stepperOutcome')}
-        </ButtonBase>
-      </Stack>
+          {stages.map((stage, idx) => {
+            const active = stage.nodeId === activeNodeId;
+            const seqText = String(stage.sequence ?? idx + 1).padStart(2, '0');
+            const label = stage.label || stage.key || stage.nodeId;
+            return (
+              <Box key={stage.nodeId} sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+                <ButtonBase
+                  onClick={() => onSelectStage?.(stage.nodeId)}
+                  sx={{
+                    px: 1.5,
+                    py: 0.5,
+                    borderRadius: '9999px',
+                    fontSize: 12.5,
+                    fontWeight: active ? 600 : 500,
+                    bgcolor: active ? 'var(--ia-accent-soft)' : 'var(--ia-surface-card)',
+                    color: active ? 'var(--ia-accent-main)' : 'var(--ia-text-secondary)',
+                    border: `1px solid ${active ? 'var(--ia-accent-main)' : googleTokens.outline}`,
+                    fontVariantNumeric: 'tabular-nums',
+                    transition: 'background-color 120ms ease'
+                  }}
+                >
+                  {seqText} {label}
+                </ButtonBase>
+                <Box
+                  aria-hidden
+                  sx={{
+                    width: { xs: 14, sm: 24 },
+                    height: 1,
+                    bgcolor: googleTokens.outline,
+                    flexShrink: 0
+                  }}
+                />
+              </Box>
+            );
+          })}
+
+          {/* 第 4 步聚合节点：交付结果 */}
+          <ButtonBase
+            onClick={onSelectOutcome}
+            data-testid="stepper-outcome-node"
+            sx={{
+              px: 1.5,
+              py: 0.5,
+              borderRadius: '9999px',
+              fontSize: 12.5,
+              fontWeight: isTerminal ? 600 : 500,
+              bgcolor: isTerminal ? 'var(--ia-surface-muted)' : 'var(--ia-surface-card)',
+              color: isTerminal ? 'var(--ia-text-primary)' : 'var(--ia-text-secondary)',
+              border: `1px solid ${googleTokens.outline}`,
+              fontVariantNumeric: 'tabular-nums',
+              flexShrink: 0
+            }}
+          >
+            {String(stages.length + 1).padStart(2, '0')} {t('reader.stepperOutcome')}
+          </ButtonBase>
+        </Stack>
+      </Box>
 
       {/* 右侧：阅读固定与回到现场 */}
       <Stack

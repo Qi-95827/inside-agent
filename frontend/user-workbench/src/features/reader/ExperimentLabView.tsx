@@ -1,3 +1,5 @@
+import { writes } from './teaching';
+import { VersionRows } from './TeachingBody';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -266,6 +268,16 @@ export default function ExperimentLabView({
               setTargetActionId(writeExec.actionId);
             }
           }
+          if (nextKind === 'E02') {
+            const candidate =
+              actions.find(
+                a =>
+                  a.scope.agentId &&
+                  a.scope.agentId === targetAction?.scope.agentId &&
+                  Array.isArray(a.args.assembledTools)
+              ) ?? actions.find(a => a.scope.agentId && Array.isArray(a.args.assembledTools));
+            if (candidate) setTargetActionId(candidate.actionId);
+          }
           handleReset();
         }}
       >
@@ -321,6 +333,22 @@ export default function ExperimentLabView({
         </Typography>
       </Box>
 
+      {presetKind === 'E01' && targetAction && writes(targetAction) && (
+        <Box>
+          <Typography variant="subtitle2">{t('learn.real')}</Typography>
+          <VersionRows fact={writes(targetAction)!} />
+        </Box>
+      )}
+      {presetKind === 'E02' && (
+        <Box>
+          <Typography variant="subtitle2">{t('learn.assembly')}</Typography>
+          <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+            {Array.isArray(targetAction?.args.assembledTools)
+              ? targetAction.args.assembledTools.join(' · ')
+              : t('learn.noAssembly')}
+          </Typography>
+        </Box>
+      )}
       {/* E04 本地预测（不提前暗示答案） */}
       <Box
         sx={{
@@ -523,7 +551,8 @@ export default function ExperimentLabView({
             }}
           >
             <Typography variant="caption" sx={{ fontWeight: 600, display: 'block' }}>
-              {t('reader.exp.basisRefsLabel')}: {result.basisRefs.join(', ') || '-'}
+              {t('learn.compare')} ·{' '}
+              {result.kind === 'E01' ? t('learn.stop') : t('reader.exp.e02Title')}
             </Typography>
             {result.unprovableConsequences.length > 0 && (
               <Typography

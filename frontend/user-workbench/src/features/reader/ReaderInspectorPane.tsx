@@ -124,32 +124,35 @@ export default function ReaderInspectorPane({
                   sx={{ height: 20, fontSize: 11, fontVariantNumeric: 'tabular-nums' }}
                 />
               </Stack>
-              <Typography
-                variant="caption"
-                sx={{
-                  display: 'block',
-                  fontFamily: googleTokens.mono,
-                  wordBreak: 'break-all',
-                  lineHeight: 1.5
-                }}
-              >
-                {primaryRecord.recordId}@{primaryRecord.revision} ({primaryRecord.direction} ·{' '}
-                {primaryRecord.format})
-              </Typography>
-              {primaryRecord.blocks?.[0] && (
+              <details>
+                <summary>{t('learn.technical')}</summary>
                 <Typography
                   variant="caption"
-                  color="text.secondary"
                   sx={{
                     display: 'block',
-                    mt: 0.5,
                     fontFamily: googleTokens.mono,
-                    wordBreak: 'break-all'
+                    wordBreak: 'break-all',
+                    lineHeight: 1.5
                   }}
                 >
-                  #{primaryRecord.blocks[0].blockId} · {primaryRecord.blocks[0].blockKind}
+                  {primaryRecord.recordId}@{primaryRecord.revision} ({primaryRecord.direction} ·{' '}
+                  {primaryRecord.format})
                 </Typography>
-              )}
+                {primaryRecord.blocks?.[0] && (
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{
+                      display: 'block',
+                      mt: 0.5,
+                      fontFamily: googleTokens.mono,
+                      wordBreak: 'break-all'
+                    }}
+                  >
+                    #{primaryRecord.blocks[0].blockId} · {primaryRecord.blocks[0].blockKind}
+                  </Typography>
+                )}
+              </details>
             </Box>
           )}
 

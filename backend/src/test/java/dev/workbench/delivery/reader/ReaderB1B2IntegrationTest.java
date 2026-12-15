@@ -313,10 +313,13 @@ class ReaderB1B2IntegrationTest {
     var facts = readerStore.loadFacts(runId);
     // 构造一条带写前 expectedSha256 的工具动作详情，验证 E01 推演
     String toolId = UUID.randomUUID().toString();
+    String writerId = UUID.randomUUID().toString();
     var writeTrace =
         new ToolCallTrace(
-            "{\"expectedSha256\":\"abc123def456\",\"content\":\"return 0;\"}",
-            List.of(),
+            "{\"expectedSha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"content\":\"return 0;\"}",
+            List.of(new dev.workbench.framework.trace.GlassboxModels.GatewayCheck(
+                "CAS_VERSION_GUARD", "CAS", "PASS", "", null,
+                Map.of("expectedVersion", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "actualVersion", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))),
             "{\"ok\":true}",
             false);
     var syntheticFacts =
@@ -334,13 +337,13 @@ class ReaderB1B2IntegrationTest {
                     "COMPLETED",
                     Instant.now().toString(),
                     Instant.now().toString(),
-                    UUID.randomUUID().toString(),
+                    writerId,
                     "write_authorized_file",
                     "{\"ok\":true}",
                     null,
                     5L,
                     1,
-                    "abc123def456",
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                     null,
                     null,
                     null)),
@@ -355,7 +358,7 @@ class ReaderB1B2IntegrationTest {
             facts.handoffs(),
             List.of(
                 new ReaderProjectionStore.AssemblyFact(
-                    UUID.randomUUID().toString(),
+                    writerId,
                     Instant.now().toString(),
                     "coder",
                     1,
@@ -510,7 +513,9 @@ class ReaderB1B2IntegrationTest {
     var trace =
         new ToolCallTrace(
             "{\"expectedSha256\":\"" + preWriteSha + "\",\"content\":\"ok\"}",
-            List.of(),
+            List.of(new dev.workbench.framework.trace.GlassboxModels.GatewayCheck(
+                "CAS_VERSION_GUARD", "CAS", "PASS", "", null,
+                Map.of("expectedVersion", preWriteSha, "actualVersion", preWriteSha))),
             "已修改授权文件",
             false,
             "mc_1",
@@ -535,7 +540,7 @@ class ReaderB1B2IntegrationTest {
             baseFacts.planNodes(),
             baseFacts.handoffs(),
             baseFacts.assemblies(),
-            baseFacts.pendingApprovals());
+            baseFacts.pendingApprovals(), baseFacts.stopCause());
 
     var result =
         ReaderExperimentEngine.evaluate(

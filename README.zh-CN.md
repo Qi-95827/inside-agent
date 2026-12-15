@@ -1,6 +1,8 @@
 <div align="center">
 
-# InsideAgent 2.0
+# InsideAgent 2.1.0-rc.1
+
+打开一次运行，先看写入是否改变了内容，再点进具体回执，追到模型下一轮收到的消息块。讲解由运行证据自动生成，不额外请求模型。下方图片来自 2.0。 [2.1 RC1](docs/交接/InsideAgent_2.1/发布候选说明.md)
 
 ### 面向初学者的 Agent Harness 交互式实验室 · 用一次真实运行看懂 AI Agent 内部机制
 

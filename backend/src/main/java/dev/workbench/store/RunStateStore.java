@@ -64,6 +64,10 @@ public class RunStateStore {
     return findRun(id).snapshot();
   }
 
+  RunData readerRun(String id) {
+    return findRun(id);
+  }
+
   private RunData findRun(String id) {
     return runRows.findRunById(id).orElseThrow(() -> new EmptyResultDataAccessException(1));
   }

@@ -383,7 +383,7 @@ public class ReaderProjectionStore {
       List<PlanNodeFact> planNodes,
       List<HandoffFact> handoffs,
       List<AssemblyFact> assemblies,
-      List<PendingApprovalFact> pendingApprovals) {
+      List<PendingApprovalFact> pendingApprovals, String stopCause) {
     public RunReaderFacts(
         RunSnapshot run,
         TaskDefinition task,
@@ -420,7 +420,7 @@ public class ReaderProjectionStore {
           planNodes,
           handoffs,
           assemblies,
-          List.of());
+          List.of(), null);
     }
 
     public RunReaderFacts(
@@ -454,7 +454,7 @@ public class ReaderProjectionStore {
           List.of(),
           List.of(),
           List.of(),
-          List.of());
+          List.of(), null);
     }
   }
 
@@ -486,7 +486,8 @@ public class ReaderProjectionStore {
   }
 
   private RunReaderFacts loadFactsOnce(String runId, long lastSeq, long evVersion) {
-    RunSnapshot run = runStateStore.runSnapshot(runId);
+    var row = runStateStore.readerRun(runId);
+    RunSnapshot run = row.snapshot();
     TaskDefinition task = taskRecords.taskDefinition(run.taskId().toString());
     List<AgentData> agents = invocationRows.findAgentCalls(runId);
     List<ModelData> models = invocationRows.findModelCalls(runId);
@@ -544,7 +545,7 @@ public class ReaderProjectionStore {
         planNodes,
         handoffs,
         assemblyFacts,
-        pendingApprovals);
+        pendingApprovals, row.stopCause());
   }
 
   /**

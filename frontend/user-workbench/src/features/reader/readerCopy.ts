@@ -6,7 +6,7 @@ import type { ReaderActionSummary, ReaderActionDetail } from '../../api/reader';
  */
 export function isWriteToolAction(action: ReaderActionSummary): boolean {
   const effect = String(action.args?.effect ?? '').toUpperCase();
-  if (effect === 'WRITE') return true;
+  if (effect) return effect === 'WRITE';
   const toolName = String(action.args?.toolName ?? '');
   const lowerTool = toolName.toLowerCase();
   const titleKey = String(action.titleKey ?? '').toLowerCase();
@@ -92,13 +92,15 @@ export function humanActionTitle(
     if (isWriteToolAction(action)) {
       return t('reader.human.writeRequest');
     }
-    return t('reader.human.readRequest');
+    return args.effect === 'READ' ? t('reader.human.readRequest') : t('learn.request');
   }
   if (action.kind === 'TOOL_EXECUTION') {
     if (isWriteToolAction(action)) {
       return t('reader.human.writeExec');
     }
-    return t('reader.human.readExec');
+    return args.effect === 'READ'
+      ? t('reader.human.readExec')
+      : String(args.toolName || t('learn.tool'));
   }
   if (action.kind === 'OUTCOME') {
     return t('reader.human.outcome');
@@ -125,7 +127,11 @@ export function humanActionSubtitle(
     return action.state;
   }
   if (action.kind === 'MODEL_CALL') {
-    return String(args.modelName || t('reader.human.subModelSent'));
+    return args.requestedToolCount
+      ? t('learn.calls', { count: args.requestedToolCount })
+      : args.hasTextResponse
+        ? t('learn.reply')
+        : t('reader.human.subModelSent');
   }
   if (action.kind === 'HANDOFF') {
     return t('reader.human.subHandoff');

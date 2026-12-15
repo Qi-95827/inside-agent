@@ -83,26 +83,11 @@ final class ReaderExperimentEngine {
             : String.valueOf(detail.summary().args().get("toolCallId"));
     var trace =
         toolCallId == null || facts.toolTraces() == null ? null : facts.toolTraces().get(toolCallId);
-    String expected = null;
-    String observed = null;
-    if (trace != null && trace.inputArgs() != null) {
-      var m =
-          java.util.regex.Pattern.compile("\"expectedSha256\"\\s*:\\s*\"([^\"]+)\"")
-              .matcher(trace.inputArgs());
-      if (m.find()) expected = m.group(1);
-    }
-    Object rawResVer = detail.summary().args().get("resourceVersion");
-    if (rawResVer != null) {
-      String rawStr = String.valueOf(rawResVer).trim();
-      // WorkspaceWriteTool 落库的是写后 ResourceVersion JSON（{"path":"<afterSha>"}），
-      // 不能与写前 expectedSha256 直接做 STRICT_MATCH；仅当其为单值摘要时才直接作为写前实测值。
-      if (!rawStr.startsWith("{")) {
-        observed = rawStr;
-      }
-    }
-    if (observed == null && expected != null && "COMPLETED".equals(detail.summary().state())) {
-      // 写前比较通过且历史记录已成功落盘，说明写前观测版本与 expectedSha256 一致
-      observed = expected;
+    var values = TeachingProjection.writeFacts(trace, "COMPLETED".equals(detail.summary().state()));
+    String expected = (String) values.get("expected");
+    String observed = (String) values.get("observed");
+    if (!"PASS".equals(values.get("gate")) && expected != null) {
+      throw new ExperimentUnprocessableException("BASELINE_MISMATCH", "原判不支持版本变化推演。");
     }
     if (expected == null || expected.isBlank() || observed == null || observed.isBlank()) {
       throw new ExperimentUnprocessableException(
@@ -165,11 +150,12 @@ final class ReaderExperimentEngine {
     }
 
     String agentId = detail.summary().scope() == null ? null : detail.summary().scope().agentId();
-    AssemblyFact matchedAssembly =
-        facts.assemblies().stream()
-            .filter(a -> agentId == null || agentId.equals(a.agentId()))
-            .findFirst()
-            .orElse(facts.assemblies().getFirst());
+    var candidates = facts.assemblies().stream()
+        .filter(a -> agentId != null && agentId.equals(a.agentId())).toList();
+    if (candidates.size() != 1) {
+      throw new ExperimentUnprocessableException("MISSING_OPERAND", "无法定位本次唯一装配记录。");
+    }
+    AssemblyFact matchedAssembly = candidates.getFirst();
 
     if (!matchedAssembly.writeAuthorized()) {
       throw new ExperimentUnprocessableException(

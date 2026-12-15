@@ -285,7 +285,7 @@ public final class MechanismCatalog {
         String decSummary = mod.reactionKey() + " (" + mod.ruleVersion() + ")";
         String outSummary = mod.outputRefs().size() + " output ref(s)";
         Map<String, Object> ctxDetails = Map.of();
-        if ("module.context_assembly".equals(mod.moduleKey())
+        if ("module.memory".equals(mod.moduleKey()) || "module.context_assembly".equals(mod.moduleKey())
             || "module.context_compaction".equals(mod.moduleKey())) {
           Object rawMcId = detail.summary().args().get("modelCallId");
           String mcId = rawMcId == null ? null : String.valueOf(rawMcId);
@@ -312,13 +312,13 @@ public final class MechanismCatalog {
       if ("MODEL_CALL".equals(detail.summary().kind()) && rawMcId != null) {
         String mcId = String.valueOf(rawMcId);
         var ctxDetails = buildContextDetails(facts, modelById.get(mcId), mcId);
-        if (!ctxDetails.isEmpty()) {
+        if (!ctxDetails.isEmpty() && detail.modules().stream().noneMatch(m -> "module.context_compaction".equals(m.moduleKey()))) {
           occsByModule
               .computeIfAbsent("module.context_compaction", k -> new ArrayList<>())
               .add(
                   new MechanismOccurrenceRef(
                       detail.summary().actionId(),
-                      "occ_ctx_" + mcId,
+                      "occ_ctx_" + detail.summary().actionId(),
                       "CONTEXT_OBSERVED",
                       List.of(),
                       List.of(),
@@ -389,6 +389,8 @@ public final class MechanismCatalog {
       out.put("savedTokens", cb.savedTokens());
       out.put("savedPercent", cb.savedPercent());
       var stages = new LinkedHashMap<String, Object>();
+      stages.put("tokensBefore", cb.beforeTokens());
+      stages.put("tier", cb.appliedTier().name());
       stages.put("tokensAfterL1", cb.detail().tokensAfterL1());
       stages.put("tokensAfterL2", cb.detail().tokensAfterL2());
       stages.put("mergedFrom", cb.detail().mergedFrom());
@@ -412,7 +414,7 @@ public final class MechanismCatalog {
       var vendor = new LinkedHashMap<String, Object>();
       vendor.put(
           "status",
-          model.vendorCacheHitTokens() != null || model.vendorCacheMissTokens() != null
+          model.vendorCacheHitTokens() != null || model.vendorCacheMissTokens() != null || model.vendorCacheWriteTokens() != null
               ? "REPORTED"
               : "UNREPORTED");
       vendor.put("hitTokens", model.vendorCacheHitTokens());

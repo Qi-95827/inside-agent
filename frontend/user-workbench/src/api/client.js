@@ -181,6 +181,13 @@ export async function request(path, options = {}) {
     }
   }
 
+  if (
+    (response.status === 401 || response.status === 403) &&
+    typeof window !== 'undefined' &&
+    /^\/runs\/[^/]+\/reader(?:[/?]|$)/.test(path)
+  ) {
+    window.dispatchEvent(new CustomEvent('reader-access-lost', { detail: path.split('/')[2] }));
+  }
   if (response.status === 401) {
     if (unauthorizedHandler) unauthorizedHandler();
     throw new ApiError(parsed.message || '登录状态已失效，请重新登录。', 401, parsed);

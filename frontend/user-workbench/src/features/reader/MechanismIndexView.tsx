@@ -7,7 +7,6 @@ import {
   Chip,
   Collapse,
   Divider,
-  LinearProgress,
   Stack,
   Typography
 } from '@mui/material';
@@ -20,11 +19,14 @@ import type {
 } from '../../api/reader';
 import { useI18n } from '../../i18n/I18nProvider';
 import { googleTokens } from '../../theme/googleTheme';
+import { teachingTitle } from './teaching';
 import { MODULE_DOC_META } from './readerCopy';
 
 interface Props {
   index: RunMechanismIndex | null;
   loading: boolean;
+  actions?: import('../../api/reader').ReaderActionSummary[];
+  currentId?: string | null;
   initialTopicKey?: string | null;
   onJumpToAction: (actionId: string) => void;
   onBackToStep: () => void;
@@ -45,7 +47,16 @@ const GROUP_ORDER: { groupKey: string; modules: string[] }[] = [
   }
 ];
 
-function ContextDetailsPanel({ details }: { details: ContextDetailsView }) {
+const segmentColors: Record<string, string> = {
+  SYSTEM: 'primary',
+  SKILLS: 'error-accent',
+  MEMORY: 'success-accent',
+  HANDOFF: 'purple-accent',
+  TOOL_OUTPUTS: 'warning-accent',
+  HISTORY: 'text-secondary'
+};
+const segmentColor = (name: string) => 'var(--wb-' + (segmentColors[name] ?? 'primary') + ')';
+export function ContextDetailsPanel({ details }: { details: ContextDetailsView }) {
   const { t } = useI18n();
 
   const segmentEntries: { name: string; value: number }[] = useMemo(() => {
@@ -65,6 +76,12 @@ function ContextDetailsPanel({ details }: { details: ContextDetailsView }) {
   const totalSeg = segmentEntries.reduce((acc, s) => acc + Math.max(0, s.value), 0);
   const comp = details.compactionStages;
   const prefix = details.prefixAnalysis;
+  const count = prefix?.blockNames?.length ?? 0;
+  const ratio = prefix?.localPrefixHitRatio;
+  const matches =
+    ratio != null && ratio >= 0 && ratio <= 1 && count && Number.isInteger(count * ratio)
+      ? count * ratio
+      : null;
   const vendor = details.vendorCacheUsage;
 
   return (
@@ -96,41 +113,105 @@ function ContextDetailsPanel({ details }: { details: ContextDetailsView }) {
             </Typography>
           </Stack>
 
-          <Stack spacing={0.75}>
+          {/* 比例条只对同一组估算值归一，精确数量始终随图例展示。 */}
+          <Box
+            aria-hidden
+            sx={{
+              display: 'flex',
+              height: 13,
+              overflow: 'hidden',
+              borderRadius: '6px',
+              my: 1.6,
+              bgcolor: 'var(--wb-hover)'
+            }}
+          >
+            {segmentEntries
+              .filter(seg => seg.value > 0)
+              .map(seg => (
+                <Box
+                  key={seg.name}
+                  sx={{
+                    flexGrow: seg.value,
+                    bgcolor: segmentColor(seg.name),
+                    '& + div': { borderLeft: '2px solid var(--wb-surface)' }
+                  }}
+                />
+              ))}
+          </Box>
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 180px),1fr))',
+              gap: 1.25,
+              columnGap: 3
+            }}
+          >
             {segmentEntries.map(seg => {
-              const pct =
-                totalSeg > 0 ? Math.min(100, Math.round((seg.value / totalSeg) * 100)) : 0;
+              const label = 'context.segment.' + seg.name;
+              const pct = totalSeg > 0 ? Math.round((seg.value * 100) / totalSeg) : null;
               return (
-                <Box key={seg.name}>
-                  <Stack
-                    direction="row"
-                    sx={{ justifyContent: 'space-between', mb: 0.25, alignItems: 'center' }}
-                  >
-                    <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                      {seg.name}
-                    </Typography>
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                      sx={{ fontVariantNumeric: 'tabular-nums' }}
-                    >
-                      {seg.value} ({pct}%)
-                    </Typography>
-                  </Stack>
-                  <LinearProgress
-                    variant="determinate"
-                    value={pct}
-                    sx={{ height: 6, borderRadius: '9999px' }}
+                <Box
+                  key={seg.name}
+                  title={seg.name}
+                  sx={{
+                    display: 'flex',
+                    gap: 0.85,
+                    alignItems: 'center',
+                    fontSize: 12.5,
+                    color: 'var(--wb-text-secondary)',
+                    fontVariantNumeric: 'tabular-nums'
+                  }}
+                >
+                  <Box
+                    aria-hidden
+                    sx={{
+                      width: 9,
+                      height: 9,
+                      flexShrink: 0,
+                      borderRadius: '3px',
+                      bgcolor: seg.value ? segmentColor(seg.name) : 'var(--wb-outline)'
+                    }}
                   />
+                  <Box sx={{ flex: 1 }}>{t(label) === label ? seg.name : t(label)}</Box>
+                  <Box sx={{ fontWeight: 600, color: 'var(--wb-text)' }}>{seg.value}</Box>
+                  <Box sx={{ minWidth: '4ch', textAlign: 'right' }}>
+                    {pct === null ? '—' : pct + '%'}
+                  </Box>
                 </Box>
               );
             })}
-          </Stack>
+          </Box>
         </Box>
       )}
 
+      {details.appliedTier === 'L0_OBSERVE_ONLY' && (
+        <Box
+          component="details"
+          sx={{
+            color: 'var(--wb-text-secondary)',
+            fontSize: 13,
+            '& summary': { cursor: 'pointer', py: 0.75 }
+          }}
+        >
+          <summary>{t('learn.noCompaction')}</summary>
+          <Stack direction="row" sx={{ pt: 0.75, flexWrap: 'wrap', gap: 1.5 }}>
+            {comp?.tokensBefore != null && (
+              <span>{t('learn.beforeBudget', { n: comp.tokensBefore })}</span>
+            )}
+            {typeof details.totalEstimatedTokens === 'number' && (
+              <span>{t('learn.afterBudget', { n: details.totalEstimatedTokens })}</span>
+            )}
+            {comp?.offloadCount != null && (
+              <span>{t('reader.offloadCount', { count: comp.offloadCount })}</span>
+            )}
+            {comp?.mergedMessageCount != null && (
+              <span>{t('reader.mergedMessages', { count: comp.mergedMessageCount })}</span>
+            )}
+          </Stack>
+        </Box>
+      )}
       {/* 2. L0/L1/L2/L3 分级压缩与卸载 */}
-      {comp && (
+      {comp && details.appliedTier !== 'L0_OBSERVE_ONLY' && (
         <Box
           sx={{
             p: 1.75,
@@ -142,11 +223,11 @@ function ContextDetailsPanel({ details }: { details: ContextDetailsView }) {
             {t('reader.compactionTitle')}
           </Typography>
           <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 0.75 }}>
-            {comp.tier && <Chip size="small" label={`Tier: ${comp.tier}`} />}
+            {comp.tier && <Chip size="small" label={t('reader.reaction.' + comp.tier)} />}
             {comp.tokensBefore !== undefined && (
               <Chip
                 size="small"
-                label={`Before: ${comp.tokensBefore}`}
+                label={t('learn.beforeBudget', { n: comp.tokensBefore })}
                 sx={{ fontVariantNumeric: 'tabular-nums' }}
               />
             )}
@@ -162,6 +243,12 @@ function ContextDetailsPanel({ details }: { details: ContextDetailsView }) {
                 size="small"
                 label={`L2: ${comp.tokensAfterL2}`}
                 sx={{ fontVariantNumeric: 'tabular-nums' }}
+              />
+            )}
+            {typeof details.totalEstimatedTokens === 'number' && (
+              <Chip
+                size="small"
+                label={t('learn.afterBudget', { n: details.totalEstimatedTokens })}
               />
             )}
             {comp.offloadCount !== undefined && (
@@ -206,9 +293,9 @@ function ContextDetailsPanel({ details }: { details: ContextDetailsView }) {
                 color="text.secondary"
                 sx={{ display: 'block', mt: 0.35 }}
               >
-                {t('reader.prefixMatchRatio', {
-                  ratio: Math.round((prefix.localPrefixHitRatio ?? 0) * 100)
-                })}
+                {matches == null
+                  ? t('learn.noPrefix')
+                  : t('learn.prefixBlocks', { n: matches, total: count })}
               </Typography>
               {(prefix.blockNames?.length ?? 0) > 0 && (
                 <Stack
@@ -217,18 +304,32 @@ function ContextDetailsPanel({ details }: { details: ContextDetailsView }) {
                   sx={{ mt: 0.75, flexWrap: 'wrap', rowGap: 0.5 }}
                 >
                   {prefix.blockNames?.map((name, idx) => {
-                    const broken =
-                      prefix.prefixBreakBlockIndex !== null &&
-                      prefix.prefixBreakBlockIndex !== undefined &&
-                      idx >= prefix.prefixBreakBlockIndex;
+                    const broken = matches !== null && idx >= matches;
                     return (
                       <Chip
                         key={name}
                         size="small"
-                        color={broken ? 'warning' : 'success'}
-                        variant={broken ? 'outlined' : 'filled'}
+
+                        variant="outlined"
                         label={`${idx + 1}. ${name}`}
-                        sx={{ height: 20, fontSize: 11 }}
+                        sx={{
+                          height: 24,
+                          fontSize: 11,
+                          borderRadius: '7px',
+                          ...(matches !== null && !broken
+                            ? {
+                                color: 'var(--wb-success-fg)',
+                                borderColor: 'var(--wb-success-border)',
+                                bgcolor: 'var(--wb-success-bg)'
+                              }
+                            : matches === idx
+                              ? {
+                                  color: 'var(--wb-warning-fg)',
+                                  borderColor: 'var(--wb-warning-border)',
+                                  bgcolor: 'var(--wb-warning-bg)'
+                                }
+                              : {})
+                        }}
                       />
                     );
                   })}
@@ -255,8 +356,11 @@ function ContextDetailsPanel({ details }: { details: ContextDetailsView }) {
                   color="text.secondary"
                   sx={{ display: 'block', mt: 0.35, fontVariantNumeric: 'tabular-nums' }}
                 >
-                  Hit: {vendor.hitTokens ?? 0} · Miss: {vendor.missTokens ?? 0} · Write:{' '}
-                  {vendor.writeTokens ?? 0}
+                  {t('learn.cache', {
+                    hit: vendor.hitTokens ?? '—',
+                    miss: vendor.missTokens ?? '—',
+                    write: vendor.writeTokens ?? '—'
+                  })}
                 </Typography>
               ) : (
                 <Typography
@@ -281,11 +385,14 @@ function ContextDetailsPanel({ details }: { details: ContextDetailsView }) {
 export default function MechanismIndexView({
   index,
   loading,
+  actions = [],
+  currentId,
   initialTopicKey,
   onJumpToAction,
   onBackToStep
 }: Props) {
   const { t } = useI18n();
+  const actionMap = useMemo(() => new Map(actions.map(a => [a.actionId, a])), [actions]);
   const items = useMemo(() => index?.items ?? [], [index?.items]);
   const [selectedTopic, setSelectedTopic] = useState<string>(
     initialTopicKey || items[0]?.definition.topicKey || ''
@@ -540,7 +647,9 @@ export default function MechanismIndexView({
                 {activeItem.occurrences.map((occ: MechanismOccurrenceRef, idx: number) => (
                   <Box
                     key={occ.occurrenceId}
+                    aria-current={occ.actionId === currentId ? 'step' : undefined}
                     sx={{
+                      bgcolor: occ.actionId === currentId ? 'action.selected' : undefined,
                       p: 1.5,
                       borderRadius: '12px',
                       border: `1px solid ${googleTokens.outline}`,
@@ -572,14 +681,32 @@ export default function MechanismIndexView({
                         {t('reader.jumpToStep')}
                       </Button>
                     </Stack>
-                    {(occ.inputSummary || occ.decisionSummary || occ.outputImpact) && (
-                      <Typography variant="caption" color="text.secondary">
-                        {[occ.inputSummary, occ.decisionSummary, occ.outputImpact]
-                          .filter(Boolean)
-                          .join(' → ')}
-                      </Typography>
+                    {(() => {
+                      const action = actionMap.get(occ.actionId);
+                      if (!action) return null;
+                      const args = action.args;
+                      return (
+                        <Box>
+                          <Typography variant="body2">{teachingTitle(action, t)}</Typography>
+                          {activeItem.definition.moduleKey === 'module.budget' && (
+                            <Typography variant="caption">
+                              {t('learn.usage', {
+                                input: args.inputTokens ?? '—',
+                                output: args.outputTokens ?? '—'
+                              })}
+                            </Typography>
+                          )}
+                          {Array.isArray(args.assembledTools) && (
+                            <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>
+                              {args.assembledTools.join(' · ')}
+                            </Typography>
+                          )}
+                        </Box>
+                      );
+                    })()}
+                    {occ.contextDetails && Object.keys(occ.contextDetails).length > 0 && (
+                      <ContextDetailsPanel details={occ.contextDetails} />
                     )}
-                    {occ.contextDetails && <ContextDetailsPanel details={occ.contextDetails} />}
                   </Box>
                 ))}
               </Stack>

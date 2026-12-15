@@ -1,6 +1,8 @@
 <div align="center">
 
-# InsideAgent 2.0
+# InsideAgent 2.1.0-rc.1
+
+Start with a write, inspect the versions it changed, then follow a receipt into a later model input. The reader builds these explanations from recorded evidence without another model call. Screenshots below show 2.0. [2.1 RC1](docs/交接/InsideAgent_2.1/发布候选说明.md)
 
 ### The Interactive Agent Harness Lab — Understand How AI Agents Really Work Through Real Runs & Verifiable Evidence
 

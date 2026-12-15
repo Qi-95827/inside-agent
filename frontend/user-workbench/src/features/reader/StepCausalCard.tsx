@@ -1,5 +1,5 @@
 import { Alert, Box, Button, ButtonBase, CircularProgress, Stack, Typography } from '@mui/material';
-import { ArrowLeft, ArrowRight, ArrowUpRight, Eye, GitCompare, Layers } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Eye, GitCompare } from 'lucide-react';
 import type {
   ReaderActionDetail,
   ReaderActionSummary,
@@ -10,7 +10,11 @@ import type {
 } from '../../api/reader';
 import { useI18n } from '../../i18n/I18nProvider';
 import { googleTokens } from '../../theme/googleTheme';
-import { MODULE_DOC_META, resolveStepQuestionKey } from './readerCopy';
+import TeachingBody from './TeachingBody';
+import { phase, teachingTitle } from './teaching';
+import { ContextDetailsPanel } from './MechanismIndexView';
+import type { ContextDetailsView } from '../../api/reader';
+import { MODULE_DOC_META } from './readerCopy';
 
 interface Props {
   action: ReaderActionSummary | null;
@@ -26,25 +30,19 @@ interface Props {
   nextAction: ReaderActionSummary | null;
   canCompareRound: boolean;
   onSelectModule: (occ: ReaderModuleOccurrence) => void;
-  onInspectRecord: (record: ReaderRecordSummary) => void;
+  actions: ReaderActionSummary[];
+  template?: string;
+  context?: ContextDetailsView | null;
+  onExperiment: () => void;
+  onInspectRecord: (record: ReaderRecordSummary, blockId?: string) => void;
   onTraceDirection: (direction: 'UPSTREAM' | 'DOWNSTREAM') => void;
   onJumpToEndpoint: (direction: 'UPSTREAM' | 'DOWNSTREAM', edge: ReaderRelationEdge) => void;
   onSelectStep: (action: ReaderActionSummary) => void;
-  onOpenContextTab: () => void;
+
   onOpenCompare: () => void;
 }
 
-/**
- * 单步因果阅读主卡（对齐 Figma F03 / F04）：
- *
- * <p>结构：
- * 1. 问题大标题 + 人话副标题；
- * 2. 若为模型调用，显示「上下文 / 前缀对齐 / 看全部机制 / 拆开本轮」胶囊条；
- * 3. 本步经过的真实内核模块条（无证据不点亮，观察类模块单独标注）；
- * 4. 三层因果卡：「从哪里来」「怎么处理」「交给谁」；
- * 5. 证据完整度与已知缺口提示；
- * 6. 底部因果顺读双按钮：「← 看上一个原因」与「看下一步去向 →」。
- */
+/** 先读真实变化，再沿本次实例查原始依据。 */
 export default function StepCausalCard({
   action,
   detail,
@@ -63,7 +61,10 @@ export default function StepCausalCard({
   onTraceDirection,
   onJumpToEndpoint,
   onSelectStep,
-  onOpenContextTab,
+  actions,
+  template,
+  context,
+  onExperiment,
   onOpenCompare
 }: Props) {
   const { t } = useI18n();
@@ -86,14 +87,10 @@ export default function StepCausalCard({
     );
   }
 
-  const questionKey = resolveStepQuestionKey(action, detail);
   const modules = detail?.modules ?? [];
   const records = detail?.records ?? [];
-  const primaryRecord = records[0] ?? null;
+  const primaryRecord = records.find(r => r.direction === 'INPUT') ?? records[0] ?? null;
   const gaps = [...new Set([...(action.gapCodes ?? []), ...(detail?.gaps ?? [])])];
-
-  const inputRecords = records.filter(r => r.direction === 'INPUT');
-  const outputRecords = records.filter(r => r.direction === 'OUTPUT' || r.direction === 'RESULT');
 
   return (
     <Box
@@ -101,12 +98,15 @@ export default function StepCausalCard({
       sx={{
         bgcolor: 'var(--wb-surface)',
         border: `1px solid ${googleTokens.outline}`,
-        borderRadius: '16px',
-        p: { xs: 2, sm: 3 },
-        boxShadow: 'var(--wb-shadow-sm)',
+        borderRadius: '20px',
+        p: { xs: 2, sm: 3, lg: 3.5 },
+        boxShadow:
+          'inset 0 1px 0 var(--ia-glass-highlight), 0 6px 24px rgba(var(--wb-shadow-rgb),0.06)',
         display: 'flex',
         flexDirection: 'column',
-        gap: 2.25
+        minWidth: 0,
+        overflowWrap: 'anywhere',
+        gap: 1.75
       }}
     >
       {/* 顶部面包屑与关联记录入口 */}
@@ -114,8 +114,29 @@ export default function StepCausalCard({
         direction="row"
         sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}
       >
-        <Typography variant="caption" sx={{ color: 'var(--ia-accent-main)', fontWeight: 600 }}>
-          {action.scope?.branchId || 'main'} / {action.kind} · {action.state}
+        <Typography
+          variant="caption"
+          sx={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 0.9,
+            px: 1.25,
+            py: 0.5,
+            borderRadius: '16px',
+            bgcolor:
+              action.state === 'BLOCKED' ? 'var(--wb-warning-bg)' : 'var(--wb-primary-softer)',
+            color: action.state === 'BLOCKED' ? 'var(--wb-warning-fg)' : 'var(--wb-primary-text)',
+            fontWeight: 600,
+            '&:before': {
+              content: '""',
+              borderRadius: '50%',
+              width: 7,
+              height: 7,
+              bgcolor: 'currentColor'
+            }
+          }}
+        >
+          {action.scope?.branchId || 'main'} · {phase(action.state, t)}
         </Typography>
         {primaryRecord && (
           <Button
@@ -126,7 +147,9 @@ export default function StepCausalCard({
             data-testid="step-open-primary-record"
             sx={{ fontSize: 12, borderRadius: '10px' }}
           >
-            {t('reader.openPrimaryRecord')}
+            {t(
+              action.kind === 'MODEL_CALL' ? 'reader.unpackThisRound' : 'reader.openPrimaryRecord'
+            )}
           </Button>
         )}
       </Stack>
@@ -136,54 +159,69 @@ export default function StepCausalCard({
         <Typography
           component="h2"
           data-testid="step-question-title"
-          sx={{ fontSize: 21, fontWeight: 600, letterSpacing: '-0.01em' }}
+          sx={{
+            fontSize: { xs: 21, sm: 24, lg: 26 },
+            fontWeight: 650,
+            lineHeight: 1.32,
+            letterSpacing: '-0.025em',
+            color: 'var(--wb-text-strong)'
+          }}
         >
-          {t(questionKey)}
-        </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-          {t(`reader.why.${action.kind}`, { defaultValue: action.titleKey })}
+          {teachingTitle(action, t)}
         </Typography>
       </Box>
-
-      {/* F04：模型调用专属胶囊栏（上下文 / 轮次对比 / 机制总览 / 拆开本轮） */}
-      {action.kind === 'MODEL_CALL' && (
-        <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 0.75 }}>
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<Layers size={13} />}
-            onClick={onOpenContextTab}
-            data-testid="step-open-context-mechanics"
-            sx={{ borderRadius: '9999px', fontSize: 12 }}
-          >
-            {t('reader.contextCapsule')}
-          </Button>
-          {canCompareRound && (
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={<GitCompare size={13} />}
-              onClick={onOpenCompare}
-              data-testid="step-open-compare-round"
-              sx={{ borderRadius: '9999px', fontSize: 12 }}
-            >
-              {t('reader.compareWithPrevRound')}
-            </Button>
-          )}
-          {primaryRecord && (
-            <Button
-              size="small"
-              variant="contained"
-              endIcon={<ArrowRight size={13} />}
-              onClick={() => onInspectRecord(primaryRecord)}
-              sx={{ borderRadius: '9999px', fontSize: 12 }}
-            >
-              {t('reader.unpackThisRound')}
-            </Button>
-          )}
-        </Stack>
-      )}
-
+      <TeachingBody
+        action={
+          detail?.summary?.actionId === action.actionId
+            ? { ...action, args: { ...action.args, ...detail.summary.args } }
+            : action
+        }
+        actions={actions}
+        records={records}
+        template={template}
+        onSelect={onSelectStep}
+        onInspect={onInspectRecord}
+        contextSlot={
+          <>
+            {context && (
+              <Box
+                component="details"
+                data-testid="step-open-context-mechanics"
+                sx={{
+                  '& summary': {
+                    cursor: 'pointer',
+                    color: 'primary.main',
+                    minHeight: 30,
+                    fontSize: 14,
+                    fontWeight: 600
+                  }
+                }}
+              >
+                <summary>{t('learn.context')}</summary>
+                <ContextDetailsPanel details={context} />
+              </Box>
+            )}
+            {/* F04：模型调用专属胶囊栏（上下文 / 轮次对比 / 机制总览 / 拆开本轮） */}
+            {action.kind === 'MODEL_CALL' && canCompareRound && (
+              <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 0.75 }}>
+                {canCompareRound && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<GitCompare size={13} />}
+                    onClick={onOpenCompare}
+                    data-testid="step-open-compare-round"
+                    sx={{ borderRadius: '8px', fontSize: 12 }}
+                  >
+                    {t('reader.compareWithPrevRound')}
+                  </Button>
+                )}
+              </Stack>
+            )}
+          </>
+        }
+        onExperiment={onExperiment}
+      />
       {loading && (
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center', py: 1 }}>
           <CircularProgress size={16} />
@@ -200,7 +238,7 @@ export default function StepCausalCard({
         <Box
           data-testid="step-module-bar"
           sx={{
-            px: 1.75,
+            px: 1.25,
             py: 1.25,
             borderRadius: '12px',
             bgcolor: 'var(--wb-surface-subtle)',
@@ -251,130 +289,54 @@ export default function StepCausalCard({
         </Box>
       )}
 
-      {/* 三层因果流卡片：从哪里来 / 怎么处理 / 交给谁 */}
-      {detail && (
-        <Stack spacing={1.25}>
-          {/* 1. 从哪里来 */}
-          <ButtonBase
+      {records.length > 0 && (
+        <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.5 }}>
+          <Button
+            size="small"
             onClick={() => onTraceDirection('UPSTREAM')}
-            disabled={!primaryRecord || relationsLoading}
-            data-testid={
-              primaryRecord ? `trace-up-${primaryRecord.recordId}` : 'trace-upstream-card'
-            }
-            sx={{
-              width: '100%',
-              textAlign: 'left',
-              p: 2,
-              borderRadius: '12px',
-              border: `1px solid ${googleTokens.outline}`,
-              display: 'grid',
-              gridTemplateColumns: { xs: '1fr', sm: '100px 1fr auto' },
-              gap: 1.25,
-              alignItems: 'center',
-              '&:hover': { bgcolor: 'var(--wb-hover)' }
-            }}
+            disabled={relationsLoading}
+            data-testid={'trace-up-' + primaryRecord?.recordId}
           >
-            <Typography variant="body2" color="text.secondary">
-              {t('reader.layerFrom')}
-            </Typography>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography sx={{ fontSize: 14, fontWeight: 600 }}>
-                {inputRecords.length > 0
-                  ? t('reader.layerFromSummary', {
-                      count: inputRecords[0].blocks?.length || inputRecords.length,
-                      bytes: inputRecords[0].storedBytes
-                    })
-                  : t('reader.layerFromFallback', { count: detail.refs.length })}
-              </Typography>
-              <Typography variant="caption" color="text.secondary">
-                {t('reader.clickToTraceUpstream')}
-              </Typography>
-            </Box>
-            <ArrowUpRight size={16} />
-          </ButtonBase>
-
-          {/* 2. 怎么处理 */}
-          <ButtonBase
-            onClick={() => primaryRecord && onInspectRecord(primaryRecord)}
-            disabled={!primaryRecord}
-            data-testid="step-process-card"
-            sx={{
-              width: '100%',
-              textAlign: 'left',
-              p: 2,
-              borderRadius: '12px',
-              bgcolor: 'var(--wb-surface-subtle)',
-              border: `1px solid ${googleTokens.outline}`,
-              display: 'grid',
-              gridTemplateColumns: { xs: '1fr', sm: '100px 1fr auto' },
-              gap: 1.25,
-              alignItems: 'center',
-              '&:hover': { borderColor: 'var(--ia-accent-main)' }
-            }}
-          >
-            <Typography variant="body2" sx={{ color: 'var(--ia-accent-main)', fontWeight: 600 }}>
-              {t('reader.layerProcess')}
-            </Typography>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography sx={{ fontSize: 14, fontWeight: 600, color: 'var(--ia-accent-main)' }}>
-                {modules[0]
-                  ? `${t(`reader.module.${modules[0].moduleKey.replace(/^module\./, '')}`)} · ${t(`reader.reaction.${modules[0].reactionKey}`)}`
-                  : action.state}
-              </Typography>
-              <Typography variant="caption" color="text.secondary">
-                {primaryRecord
-                  ? t('reader.layerProcessWithRecord', {
-                      format: primaryRecord.format,
-                      state: primaryRecord.captureState,
-                      bytes: primaryRecord.storedBytes
-                    })
-                  : t('reader.layerProcessNoRecord')}
-              </Typography>
-            </Box>
-            <ArrowUpRight size={16} />
-          </ButtonBase>
-
-          {/* 3. 交给谁 */}
-          <ButtonBase
+            {t('learn.traceUp')}
+          </Button>
+          {records.map(r => (
+            <Button
+              key={r.recordId + '@' + r.revision}
+              size="small"
+              variant="outlined"
+              onClick={() => onInspectRecord(r)}
+            >
+              {t(
+                r.direction === 'RESULT'
+                  ? 'learn.result'
+                  : r.direction === 'SNAPSHOT'
+                    ? 'learn.checks'
+                    : r.direction === 'OUTPUT'
+                      ? 'learn.output'
+                      : action.kind === 'MODEL_CALL'
+                        ? 'learn.blocks'
+                        : 'learn.args'
+              )}{' '}
+              · {r.storedBytes} B
+            </Button>
+          ))}
+          <Button
+            size="small"
             onClick={() => onTraceDirection('DOWNSTREAM')}
-            disabled={!primaryRecord || relationsLoading}
+            disabled={relationsLoading}
             data-testid="trace-downstream-card"
-            sx={{
-              width: '100%',
-              textAlign: 'left',
-              p: 2,
-              borderRadius: '12px',
-              border: `1px solid ${googleTokens.outline}`,
-              display: 'grid',
-              gridTemplateColumns: { xs: '1fr', sm: '100px 1fr auto' },
-              gap: 1.25,
-              alignItems: 'center',
-              '&:hover': { bgcolor: 'var(--wb-hover)' }
-            }}
           >
-            <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 500 }}>
-              {t('reader.layerTo')}
-            </Typography>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography sx={{ fontSize: 14, fontWeight: 600 }}>
-                {outputRecords.length > 0
-                  ? t('reader.layerToSummary', {
-                      count: outputRecords.length,
-                      bytes: outputRecords[0].storedBytes
-                    })
-                  : detail.impacts.length > 0
-                    ? t('reader.layerToImpacts', { count: detail.impacts.length })
-                    : t('reader.clickToTraceDownstream')}
-              </Typography>
-              <Typography variant="caption" color="text.secondary">
-                {t('reader.clickToTraceDownstream')}
-              </Typography>
-            </Box>
-            <ArrowUpRight size={16} />
-          </ButtonBase>
+            {t('learn.traceDown')}
+          </Button>
         </Stack>
       )}
-
+      <Box
+        component="details"
+        sx={{ color: 'text.secondary', fontSize: 12, '& summary': { cursor: 'pointer' } }}
+      >
+        <summary>{t('learn.technical')}</summary>
+        {action.kind} · {action.state} · {action.actionId}
+      </Box>
       {/* 上下游追踪结果列表（严格按方向跳转：UPSTREAM -> edge.from，DOWNSTREAM -> edge.to） */}
       {relationsError && <Alert severity="warning">{relationsError}</Alert>}
       {relations && (
@@ -428,7 +390,7 @@ export default function StepCausalCard({
       )}
 
       {/* 证据完整度与已知缺口 */}
-      {gaps.length > 0 && (
+      {gaps.filter(g => g !== 'BEHAVIOR_EVIDENCE_UNKNOWN').length > 0 && (
         <Alert severity="info" data-testid="step-gaps-alert">
           {t('reader.gapsNotice', { gaps: gaps.join(', ') })}
         </Alert>

@@ -125,8 +125,9 @@ public class ReaderController {
     int resolvedLimit = normalizeLimit(limit);
     var facts = store.loadFacts(runId);
     try {
-      return ReaderProjector.projectActionDetail(
+      var detail=ReaderProjector.projectActionDetail(
           facts, actionId, section, cursor, resolvedLimit, principalKey(), cursorCodec);
+      return section == null ? TeachingProjection.withReadExcerpt(store, runId, detail) : detail;
     } catch (IllegalArgumentException invalid) {
       throw new UnprocessableConditionException(invalid.getMessage());
     }

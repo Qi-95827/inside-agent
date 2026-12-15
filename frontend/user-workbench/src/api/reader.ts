@@ -263,6 +263,7 @@ export interface ContextSegmentBreakdown {
 }
 
 export interface ContextDetailsView {
+  appliedTier?: string;
   segments?: Record<string, number> | ContextSegmentBreakdown[];
   totalInputTokens?: number;
   totalSentTokens?: number;
@@ -368,6 +369,9 @@ export interface CompareEligibility {
 }
 
 export interface CompareChangeItem {
+  left?: { blockId: string; path?: string };
+  right?: { blockId: string; path?: string };
+  decisive?: boolean;
   kind: 'SAME' | 'ADDED' | 'REMOVED' | 'MODIFIED' | 'UNALIGNED' | 'UNKNOWN' | string;
   path?: string | null;
   blockId?: string | null;

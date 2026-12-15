@@ -1,0 +1,2 @@
+# Prompt and skill digests must survive Windows checkouts and release archives.
+backend/src/main/resources/prompts/** text eol=lf

@@ -42,7 +42,14 @@ interface Props {
   onSwitchToClassic: () => void;
 }
 
-const TERMINAL_PHASES = new Set(['COMPLETED', 'FAILED', 'LIMITED', 'CANCELLED']);
+const TERMINAL_PHASES = new Set([
+  'COMPLETED',
+  'FAILED',
+  'LIMITED',
+  'CANCELLED',
+  'BLOCKED',
+  'INTERRUPTED'
+]);
 
 function buildAnchor(
   accountEpoch: number,
@@ -91,7 +98,11 @@ export default function ReaderPageShell({
   const queryClient = useQueryClient();
   const auth = useAuth() as { user?: { id?: string; username?: string } } | null;
   const user = auth?.user ?? null;
-  const accountEpoch = user?.id ? user.id.length + user.id.charCodeAt(0) : 0;
+  const identity = user?.id ?? user?.username ?? '';
+  const accountEpoch = useMemo(
+    () => identity.split('').reduce((v, ch) => (Math.imul(v, 31) + ch.charCodeAt(0)) | 0, 0),
+    [identity]
+  );
 
   const isWideThreeCol = useMediaQuery('(min-width: 1280px)');
   const [navTab, setNavTab] = useState<ReaderNavTab>('run');
@@ -121,8 +132,30 @@ export default function ReaderPageShell({
   const [payloadModal, setPayloadModal] = useState<{
     open: boolean;
     record: ReaderRecordSummary | null;
+    blockId?: string;
     initialTab: 'payload' | 'search' | 'compare';
   }>({ open: false, record: null, initialTab: 'payload' });
+
+  const [accessLost, setAccessLost] = useState(false);
+  useEffect(() => {
+    setAccessLost(false);
+    const revoke = (event: Event) => {
+      if ((event as CustomEvent).detail !== encodeURIComponent(runId)) return;
+      setAccessLost(true);
+      requestEpochRef.current += 1;
+      detailAbortRef.current?.abort();
+      setSelectedDetail(null);
+      setRelations(null);
+      setPayloadModal({ open: false, record: null, initialTab: 'payload' });
+      dispatch({ type: 'RESET_FOR_RUN', runId, accountEpoch });
+      queryClient.removeQueries({
+        predicate: q =>
+          q.queryKey[0] === 'reader' && q.queryKey[2] === identity && q.queryKey[4] === runId
+      });
+    };
+    window.addEventListener('reader-access-lost', revoke);
+    return () => window.removeEventListener('reader-access-lost', revoke);
+  }, [identity, accountEpoch, runId, queryClient]);
 
   // 切换运行或账号变化时清理所有状态与在途请求
   useEffect(() => {
@@ -140,13 +173,13 @@ export default function ReaderPageShell({
     setRelations(null);
     setRelationsError('');
     setPayloadModal({ open: false, record: null, initialTab: 'payload' });
-  }, [runId, accountEpoch]);
+  }, [runId, accountEpoch, identity]);
 
   const overviewQuery = useQuery<ReaderOverview>({
-    queryKey: ['reader', 'overview', accountEpoch, runId],
+    queryKey: ['reader', 'overview', identity, accountEpoch, runId],
     queryFn: ({ signal }) => readerApi.overview(runId, { limit: 200 }, { signal }),
     initialData: initialOverview ?? undefined,
-    enabled: Boolean(runId),
+    enabled: !accessLost && Boolean(runId),
     refetchInterval: query => {
       const phase = query.state.data?.phase;
       if (!phase || TERMINAL_PHASES.has(phase)) return false;
@@ -160,43 +193,73 @@ export default function ReaderPageShell({
     queryKey: [
       'reader',
       'actions',
+      identity,
       accountEpoch,
       runId,
-      state.activeBranch,
+      overview?.lastRunSeq,
       overview?.evidenceVersion ?? '0'
     ],
-    queryFn: ({ signal }) =>
-      readerApi.actions(runId, { branch: state.activeBranch, limit: 200 }, { signal }),
-    enabled: Boolean(runId)
+    queryFn: async ({ signal }) => {
+      const first =
+        overview?.actionsPage && !overview.actionsPage.prev
+          ? overview.actionsPage
+          : await readerApi.actions(runId, { limit: 200 }, { signal });
+      const items = first.items.slice();
+      let cursor = first.next;
+      const seen = new Set<string>();
+      while (cursor && !signal.aborted) {
+        if (seen.has(cursor)) throw new Error(t('reader.overviewUnavailable'));
+        seen.add(cursor);
+        const page = await readerApi.actions(runId, { limit: 200, cursor }, { signal });
+        if (
+          page.snapshot?.lastRunSeq !== first.snapshot?.lastRunSeq ||
+          page.snapshot?.evidenceVersion !== first.snapshot?.evidenceVersion
+        )
+          throw new Error(t('reader.overviewUnavailable'));
+        items.push(...page.items);
+        cursor = page.next;
+      }
+      return { ...first, items, next: null };
+    },
+    enabled: !accessLost && Boolean(runId)
   });
 
   const mechanismsQuery = useQuery<RunMechanismIndex>({
     queryKey: [
       'reader',
       'mechanisms',
+      identity,
       accountEpoch,
       runId,
       locale,
       overview?.evidenceVersion ?? '0'
     ],
     queryFn: ({ signal }) => readerApi.mechanisms(runId, locale, { signal }),
-    enabled: Boolean(runId)
+    enabled: !accessLost && Boolean(runId)
   });
 
+  const allActions = actionsQuery.data?.items ?? overview?.actionsPage?.items;
+  const branches = useMemo(
+    () => Array.from(new Set(['main', ...(allActions ?? []).map(x => x.scope.branchId || 'main')])),
+    [allActions]
+  );
   const actions = useMemo(
-    () => actionsQuery.data?.items ?? overview?.actionsPage?.items ?? [],
-    [actionsQuery.data, overview]
+    () =>
+      state.activeBranch === 'main'
+        ? (allActions ?? [])
+        : (allActions ?? []).filter(x => x.scope.branchId === state.activeBranch),
+    [state.activeBranch, allActions]
   );
 
   // 实时水位推进：FOLLOW 模式自动跟随最新动作；PIN 模式仅增加 unseenStepsSincePin
   useEffect(() => {
-    if (liveLastRunSeq === null) return;
+    if (accessLost || liveLastRunSeq === null) return;
     if (prevLiveSeqRef.current !== null && liveLastRunSeq > prevLiveSeqRef.current) {
       dispatch({ type: 'LIVE_WATERMARK_ADVANCED' });
     }
     prevLiveSeqRef.current = liveLastRunSeq;
     void overviewQuery.refetch();
-    void actionsQuery.refetch();
+
     void mechanismsQuery.refetch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveLastRunSeq]);
@@ -204,7 +267,6 @@ export default function ReaderPageShell({
   useEffect(() => {
     if (actions.length === 0) return;
     const latest = actions[actions.length - 1];
-    dispatch({ type: 'LIVE_WATERMARK_ADVANCED', latestActionId: latest.actionId });
     if (state.mode === 'FOLLOW' && !state.current) {
       dispatch({
         type: 'FOLLOW_LIVE',
@@ -238,14 +300,24 @@ export default function ReaderPageShell({
   const prevModelCallAction = useMemo(() => {
     if (selectedActionIndex <= 0) return null;
     for (let i = selectedActionIndex - 1; i >= 0; i -= 1) {
-      if (actions[i].kind === 'MODEL_CALL') return actions[i];
+      const a = actions[i],
+        s = selectedAction?.scope;
+      if (
+        a.kind === 'MODEL_CALL' &&
+        s &&
+        a.scope.agentId === s.agentId &&
+        a.scope.branchId === s.branchId &&
+        a.scope.nodeId === s.nodeId &&
+        a.scope.attemptId === s.attemptId
+      )
+        return a;
     }
     return null;
-  }, [actions, selectedActionIndex]);
+  }, [actions, selectedActionIndex, selectedAction]);
 
   // 加载当前选中动作详情（带 epoch 与 AbortController 防竞态）
   useEffect(() => {
-    if (!selectedAction) {
+    if (accessLost || !selectedAction) {
       setSelectedDetail(null);
       return;
     }
@@ -254,6 +326,8 @@ export default function ReaderPageShell({
     detailAbortRef.current = ctrl;
     const epoch = ++requestEpochRef.current;
 
+    setSelectedDetail(null);
+    setRelationsLoading(false);
     setDetailLoading(true);
     setDetailError('');
     setRelations(null);
@@ -284,7 +358,14 @@ export default function ReaderPageShell({
     return () => {
       ctrl.abort();
     };
-  }, [runId, selectedAction?.actionId, selectedAction?.revision, selectedAction]);
+  }, [
+    runId,
+    identity,
+    accessLost,
+    selectedAction?.actionId,
+    selectedAction?.revision,
+    selectedAction
+  ]);
 
   const handleSelectAction = useCallback(
     (action: ReaderActionSummary, pushToStack = true) => {
@@ -302,6 +383,7 @@ export default function ReaderPageShell({
     const latest = actions[actions.length - 1];
     dispatch({
       type: 'FOLLOW_LIVE',
+      pushCurrent: true,
       anchor: latest ? buildAnchor(accountEpoch, runId, latest) : undefined
     });
   }, [actions, accountEpoch, runId]);
@@ -311,8 +393,18 @@ export default function ReaderPageShell({
     setNavTab('run');
   }, []);
 
+  const pin = () => {
+    if (selectedAction && state.mode === 'FOLLOW') handleSelectAction(selectedAction, false);
+  };
   const handleTraceDirection = async (direction: 'UPSTREAM' | 'DOWNSTREAM') => {
-    const primaryRecord = selectedDetail?.records?.[0];
+    pin();
+    const records = selectedDetail?.records ?? [];
+    const primaryRecord =
+      records.find(r =>
+        direction === 'UPSTREAM'
+          ? r.direction === 'INPUT'
+          : r.direction === 'RESULT' || r.direction === 'OUTPUT'
+      ) ?? records[0];
     if (!primaryRecord || !selectedAction) return;
     const epoch = requestEpochRef.current;
     setRelationsDirection(direction);
@@ -323,7 +415,10 @@ export default function ReaderPageShell({
         anchor: {
           recordId: primaryRecord.recordId,
           revision: primaryRecord.revision,
-          blockId: primaryRecord.blocks?.[0]?.blockId ?? null
+          blockId:
+            primaryRecord.blocks?.find(b => b.sourceToolCallId)?.blockId ??
+            primaryRecord.blocks?.[0]?.blockId ??
+            null
         },
         direction
       });
@@ -342,27 +437,17 @@ export default function ReaderPageShell({
   // 修复 A2 遗留 P1：严格按方向取跳转目标（UPSTREAM -> edge.from，DOWNSTREAM -> edge.to）
   const handleJumpToEndpoint = (direction: 'UPSTREAM' | 'DOWNSTREAM', edge: ReaderRelationEdge) => {
     const endpoint = direction === 'UPSTREAM' ? edge.from : edge.to;
-    const matched = actions.find(act => {
-      if (act.actionId === endpoint.sourceId) return true;
-      if (act.args?.sourceId === endpoint.sourceId) return true;
-      if (
-        endpoint.providerToolCallId &&
-        act.args?.providerToolCallId === endpoint.providerToolCallId
-      ) {
-        return true;
-      }
-      if (endpoint.sourceToolCallId && act.args?.sourceToolCallId === endpoint.sourceToolCallId) {
-        return true;
-      }
-      if (
-        endpoint.sourceKind === 'MODEL_CALL' &&
-        act.kind === 'MODEL_CALL' &&
-        Number(act.args?.dispatchOrdinal) === endpoint.dispatchOrdinal
-      ) {
-        return true;
-      }
-      return false;
-    });
+    const matched = actions.find(
+      act =>
+        act.actionId === endpoint.sourceId ||
+        (endpoint.sourceKind === 'MODEL_CALL' &&
+          act.kind === 'MODEL_CALL' &&
+          act.args.modelCallId === endpoint.sourceId &&
+          act.args.dispatchOrdinal === endpoint.dispatchOrdinal) ||
+        (endpoint.sourceKind === 'TOOL_CALL' &&
+          act.kind === 'TOOL_EXECUTION' &&
+          act.args.toolCallId === endpoint.sourceId)
+    );
     if (matched) {
       handleSelectAction(matched, true);
     }
@@ -411,7 +496,12 @@ export default function ReaderPageShell({
     );
   }
 
-  if (overviewQuery.isError && !overview) {
+  if (
+    accessLost ||
+    overviewQuery.isError ||
+    actionsQuery.isError ||
+    (mechanismsQuery.isError && !mechanismsQuery.data && !overview)
+  ) {
     return (
       <Box sx={{ maxWidth: 680, mx: 'auto', p: 3 }}>
         <Alert
@@ -458,6 +548,8 @@ export default function ReaderPageShell({
       data-testid="reader-page-shell"
       sx={{
         maxWidth: 1440,
+        width: '100%',
+        minWidth: 0,
         mx: 'auto',
         px: { xs: 1.5, sm: 2.5 },
         py: 2,
@@ -472,7 +564,10 @@ export default function ReaderPageShell({
         phase={overview?.phase || 'UNKNOWN'}
         workspaceSummary={workspaceSummary}
         navTab={navTab}
-        onChangeTab={tab => setNavTab(tab)}
+        onChangeTab={tab => {
+          if (tab !== 'run') pin();
+          setNavTab(tab);
+        }}
         pendingCount={pendingItems.length}
         onOpenPending={() => setPendingDrawerOpen(v => !v)}
         onSwitchToClassic={onSwitchToClassic}
@@ -492,48 +587,63 @@ export default function ReaderPageShell({
       {/* 3. 主视图分流：运行 / 实验 / 机制索引 */}
       {navTab === 'run' && (
         <>
-          <StageStepper
-            stages={stages}
-            activeNodeId={selectedAction?.scope?.nodeId}
-            runPhase={overview?.phase || 'UNKNOWN'}
-            mode={state.mode}
-            unseenStepsSincePin={state.unseenStepsSincePin}
-            stackLength={state.stack.length}
-            streamConnected={streamConnected}
-            onSelectStage={nodeId => {
-              const target = actions.find(a => a.scope?.nodeId === nodeId);
-              if (target) handleSelectAction(target, true);
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1.5,
+              flexWrap: 'wrap',
+              '& > :first-of-type': { flex: '1 1 auto', minWidth: 0 }
             }}
-            onSelectOutcome={() => {
-              const outcome =
-                actions.find(a => a.kind === 'OUTCOME') ?? actions[actions.length - 1];
-              if (outcome) handleSelectAction(outcome, true);
-            }}
-            onFollowLive={handleFollowLive}
-            onPopBack={handlePopBack}
-          />
+          >
+            <StageStepper
+              stages={stages}
+              activeNodeId={selectedAction?.scope?.nodeId}
+              runPhase={overview?.phase || 'UNKNOWN'}
+              mode={state.mode}
+              unseenStepsSincePin={state.unseenStepsSincePin}
+              stackLength={state.stack.length}
+              streamConnected={streamConnected}
+              onSelectStage={nodeId => {
+                const target = actions.find(a => a.scope?.nodeId === nodeId);
+                if (target) handleSelectAction(target, true);
+              }}
+              onSelectOutcome={() => {
+                const outcome =
+                  actions.find(a => a.kind === 'OUTCOME') ?? actions[actions.length - 1];
+                if (outcome) handleSelectAction(outcome, true);
+              }}
+              onFollowLive={handleFollowLive}
+              onPopBack={handlePopBack}
+            />
 
-          {!isWideThreeCol && (
-            <Stack direction="row" sx={{ justifyContent: 'flex-end' }}>
-              <Button
-                size="small"
-                variant="outlined"
-                startIcon={<PanelRight size={14} />}
-                onClick={() => setDrawerInspectorOpen(true)}
-                data-testid="open-mobile-inspector"
-                sx={{ borderRadius: '10px' }}
-              >
-                {t('reader.inspectorTitle')}
-              </Button>
-            </Stack>
-          )}
-
+            {!drawerInspectorOpen && (
+              <Stack direction="row" sx={{ justifyContent: 'flex-end' }}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<PanelRight size={14} />}
+                  onClick={() => {
+                    pin();
+                    setDrawerInspectorOpen(true);
+                  }}
+                  data-testid="open-mobile-inspector"
+                  sx={{ borderRadius: '10px' }}
+                >
+                  {t('reader.inspectorTitle')}
+                </Button>
+              </Stack>
+            )}
+          </Box>
           <Box
             sx={{
               display: 'grid',
               gridTemplateColumns: {
-                xs: '1fr',
-                md: isWideThreeCol ? '250px 1fr 320px' : '240px 1fr'
+                xs: 'minmax(0,1fr)',
+                md:
+                  isWideThreeCol && drawerInspectorOpen
+                    ? '235px minmax(0,1fr) 300px'
+                    : 'minmax(248px, 23%) minmax(0,1fr)'
               },
               gap: 2,
               alignItems: 'start'
@@ -543,15 +653,37 @@ export default function ReaderPageShell({
             <ActionRail
               actions={actions}
               selectedActionId={selectedAction?.actionId}
-              branches={overview?.branches ?? ['main']}
+              branches={branches}
               activeBranch={state.activeBranch}
               onSelectBranch={branch => dispatch({ type: 'SET_BRANCH', branch })}
               onSelectAction={act => handleSelectAction(act, true)}
-              onOpenMechanisms={() => setNavTab('mechanisms')}
+              onOpenMechanisms={() => {
+                pin();
+                setMechFocusTopic(null);
+                setNavTab('mechanisms');
+              }}
             />
 
             {/* 中栏：单步因果阅读主卡 */}
             <StepCausalCard
+              key={selectedAction?.actionId}
+              template={overview?.capabilities?.lessonTemplateId ?? undefined}
+              actions={actions}
+              context={
+                mechanismsQuery.data?.items
+                  .flatMap(item => item.occurrences ?? [])
+                  .find(
+                    o =>
+                      selectedAction?.kind === 'MODEL_CALL' &&
+                      o.actionId === selectedActionId &&
+                      o.contextDetails &&
+                      Object.keys(o.contextDetails).length
+                  )?.contextDetails
+              }
+              onExperiment={() => {
+                pin();
+                setNavTab('experiments');
+              }}
               action={selectedAction}
               detail={selectedDetail}
               loading={detailLoading}
@@ -564,19 +696,21 @@ export default function ReaderPageShell({
               previousAction={previousAction}
               nextAction={nextAction}
               canCompareRound={Boolean(prevModelCallAction)}
-              onSelectModule={occ => setSelectedOccurrenceId(occ.occurrenceId)}
-              onInspectRecord={rec =>
-                setPayloadModal({ open: true, record: rec, initialTab: 'payload' })
-              }
+              onSelectModule={occ => {
+                pin();
+                setSelectedOccurrenceId(occ.occurrenceId);
+                setDrawerInspectorOpen(true);
+              }}
+              onInspectRecord={(rec, blockId) => {
+                pin();
+                setPayloadModal({ open: true, record: rec, blockId, initialTab: 'payload' });
+              }}
               onTraceDirection={dir => void handleTraceDirection(dir)}
               onJumpToEndpoint={handleJumpToEndpoint}
               onSelectStep={act => handleSelectAction(act, true)}
-              onOpenContextTab={() => {
-                setMechFocusTopic(null);
-                setNavTab('mechanisms');
-              }}
               onOpenCompare={() => {
-                const rec = selectedDetail?.records?.[0] ?? null;
+                pin();
+                const rec = selectedDetail?.records?.find(r => r.direction === 'INPUT') ?? null;
                 if (rec) {
                   setPayloadModal({ open: true, record: rec, initialTab: 'compare' });
                 }
@@ -584,7 +718,12 @@ export default function ReaderPageShell({
             />
 
             {/* 右栏：桌面端固定浮空玻璃检视片 */}
-            {isWideThreeCol && inspectorNode}
+            {isWideThreeCol && drawerInspectorOpen && (
+              <Box sx={{ minWidth: 0 }}>
+                <Button onClick={() => setDrawerInspectorOpen(false)}>{t('common.close')}</Button>
+                {inspectorNode}
+              </Box>
+            )}
           </Box>
 
           <Drawer
@@ -621,6 +760,8 @@ export default function ReaderPageShell({
 
       {navTab === 'mechanisms' && (
         <MechanismIndexView
+          actions={actions}
+          currentId={selectedActionId}
           index={mechanismsQuery.data ?? null}
           loading={mechanismsQuery.isLoading}
           initialTopicKey={mechFocusTopic}
@@ -647,6 +788,7 @@ export default function ReaderPageShell({
         actionRevision={selectedAction?.revision ?? 1}
         record={payloadModal.record}
         compareLeftActionId={prevModelCallAction?.actionId ?? null}
+        initialBlockId={payloadModal.blockId}
         initialTab={payloadModal.initialTab}
         onClose={() => setPayloadModal({ open: false, record: null, initialTab: 'payload' })}
       />

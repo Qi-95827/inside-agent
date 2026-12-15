@@ -308,6 +308,22 @@ describe('ReaderPageShell 真实因果阅读、PIN 隔离、溯源返回与机�
     vi.restoreAllMocks();
   });
 
+  it('撤权后隐藏固定动作、记录和目录', async () => {
+    vi.mocked(readerApi.actionDetail).mockImplementation(async (_runId, id) =>
+      makeActionDetail('shipping-v1', id)
+    );
+    vi.mocked(readerApi.overview).mockResolvedValue(makeOverview('shipping-v1', '4'));
+    renderReader('shipping-v1', '4');
+    fireEvent.click(await screen.findByTestId('reader-action-item-act-tool-1'));
+    await waitFor(() =>
+      expect(screen.getByTestId('reader-mode-chip')).toHaveTextContent(/阅读已固定|PIN/)
+    );
+    fireEvent(window, new CustomEvent('reader-access-lost', { detail: 'run-shipping-v1' }));
+    await waitFor(() => expect(screen.queryByTestId('reader-step-main')).toBeNull());
+    expect(screen.queryByTestId('reader-action-rail')).toBeNull();
+    expect(screen.queryByTestId('reader-record-modal')).toBeNull();
+  });
+
   it('首课展示教学问题；迁移任务严格零提示；PIN 模式不受新运行水位抢夺焦点', async () => {
     vi.mocked(readerApi.actionDetail).mockImplementation(async (_runId, actionId) =>
       makeActionDetail('shipping-v1', actionId)

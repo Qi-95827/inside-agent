@@ -263,6 +263,7 @@ class ReaderProjectionA2Test {
     var outcome =
         page.items().stream().filter(a -> "OUTCOME".equals(a.kind())).findFirst().orElseThrow();
     assertEquals(0, outcome.args().get("completedReadCount"));
-    assertEquals(false, outcome.args().get("verificationExecuted"));
+    assertEquals("UNKNOWN", outcome.args().get("verificationState"));
+    assertFalse(outcome.args().containsKey("verificationExecuted"));
   }
 }

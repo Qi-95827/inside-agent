@@ -204,6 +204,10 @@ class ReaderEvidenceChainIT {
     assertNotNull(b9Block, "D2 必须包含 sourceToolCallId == T7 的块 B9");
     assertEquals(q7Ref, b9Block.get("requestRef").asText());
     String b9BlockId = b9Block.get("blockId").asText();
+    var received = m2Detail.path("summary").path("args").path("consumed");
+    assertEquals(1, received.size());
+    assertEquals("act_tc_" + t7Id, received.get(0).path("actionId").asText());
+    assertEquals(b9BlockId, received.get(0).path("blockId").asText());
 
     // Step 4：POST /reader/relations 从 B9 向上游查唯一链 B9 -> T7(RESULT) -> T7(INPUT) -> Q7(M1 OUTPUT)
     JsonNode upstreamResp =

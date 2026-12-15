@@ -532,6 +532,12 @@ final class ReaderProjector {
                 outputBlockRefs,
                 "v1"));
       }
+      if (payload != null && payload.context() != null
+          && payload.context().segmentTokens().getOrDefault("MEMORY", 0) > 0) {
+        modules.add(new ModuleOccurrenceDto("occ_memory_" + actionId, matched.summary().scope(),
+            actionId, "module.memory", "SYSTEM", "MEMORY_SEGMENT", inputBlockRefs,
+            List.of(), List.of(), "v1"));
+      }
       var matchedModel =
           facts.models().stream().filter(m -> mcId.equals(m.id())).findFirst().orElse(null);
       if (matchedModel != null
@@ -634,6 +640,14 @@ final class ReaderProjector {
               "v1"));
     }
 
+    if ("TOOL_EXECUTION".equals(kind) && matched.summary().args().get("toolName") instanceof String name
+        && java.util.List.of(dev.workbench.domain.ToolKind.SUBAGENT_READONLY_EXPLORE,
+            dev.workbench.domain.ToolKind.MCP, dev.workbench.domain.ToolKind.SKILL_MANUAL_READ)
+            .stream().anyMatch(tool -> tool.recordName().equals(name) || tool.name().equals(name))) {
+      modules.add(new ModuleOccurrenceDto("occ_ext_" + actionId, matched.summary().scope(),
+          actionId, "module.extension", "SYSTEM", "EXTENSION_TOOL", inputBlockRefs,
+          List.of(), outputBlockRefs, "v1"));
+    }
     var opportunities = selectOpportunities(facts, matched, refs);
 
     return new ActionDetailDto(
@@ -672,6 +686,7 @@ final class ReaderProjector {
                 null));
       }
       if ("WRITE".equals(args.get("effect"))) {
+        if (!(args.get("writeFacts") instanceof Map<?,?> wf) || !"PASS".equals(wf.get("gate"))) return List.of();
         return List.of(
             new TeachingOpportunityDto(
                 "shipping-v1",
@@ -681,6 +696,7 @@ final class ReaderProjector {
                 "E01",
                 null));
       }
+      if (!"READ".equals(args.get("effect"))) return List.of();
       return List.of(
           new TeachingOpportunityDto(
               "shipping-v1", "lesson.q.whoReadFile", 40, targetRefs, null, null));
@@ -691,7 +707,7 @@ final class ReaderProjector {
               "shipping-v1", "lesson.q.requestVsExec", 20, targetRefs, null, null));
     }
     if ("MODEL_CALL".equals(kind)) {
-      boolean hasToolResult = Boolean.TRUE.equals(args.get("hasToolResultInput"));
+      boolean hasToolResult = args.containsKey("consumed");
       if (hasToolResult) {
         return List.of(
             new TeachingOpportunityDto(
@@ -981,12 +997,15 @@ final class ReaderProjector {
   private static List<NormalizedAction> buildActions(RunReaderFacts facts) {
     var result = new ArrayList<NormalizedAction>();
     var recordsBySource = new LinkedHashMap<String, List<RecordView>>();
+    var modelDispatches = new java.util.HashMap<String, java.util.SortedSet<Integer>>();
     for (RecordView r : facts.records()) {
+      if ("MODEL_CALL".equals(r.sourceKind())) modelDispatches.computeIfAbsent(r.sourceId(), key -> new java.util.TreeSet<>()).add(r.dispatchOrdinal());
       recordsBySource
           .computeIfAbsent(r.sourceKind() + "#" + r.sourceId() + "#" + r.dispatchOrdinal(), k -> new ArrayList<>())
           .add(r);
     }
     var blocksByRecord = indexBlocks(facts.blocks());
+    var teaching = new TeachingProjection(facts, blocksByRecord);
     var nodeMap = new LinkedHashMap<String, PlanNodeFact>();
     for (PlanNodeFact n : facts.planNodes()) {
       nodeMap.put(n.nodeId(), n);
@@ -1072,20 +1091,17 @@ final class ReaderProjector {
 
     var toolsByRequestRef = new LinkedHashMap<String, ToolData>();
     for (ToolData t : facts.tools()) {
-      if (t.requestRef() != null) toolsByRequestRef.put(t.requestRef(), t);
+      if (t.requestRef() != null && !t.requestRef().isBlank()) {
+        if (toolsByRequestRef.containsKey(t.requestRef())) toolsByRequestRef.put(t.requestRef(), null);
+        else toolsByRequestRef.put(t.requestRef(), t);
+      }
     }
 
     int modelRound = 0;
     for (ModelData m : facts.models()) {
       modelRound += 1;
       // 查找该 model_call_id 下的所有 dispatchOrdinal（无新证据则默认 0 兼容历史）
-      var dispatches =
-          facts.records().stream()
-              .filter(r -> "MODEL_CALL".equals(r.sourceKind()) && m.id().equals(r.sourceId()))
-              .map(RecordView::dispatchOrdinal)
-              .distinct()
-              .sorted()
-              .toList();
+      List<Integer> dispatches = List.copyOf(modelDispatches.getOrDefault(m.id(), java.util.Collections.emptySortedSet()));
       if (dispatches.isEmpty()) dispatches = List.of(0);
       PlanNodeFact fallbackNode = m.agentId() == null ? null : nodeByAgent.get(m.agentId());
       for (int disp : dispatches) {
@@ -1129,8 +1145,10 @@ final class ReaderProjector {
         var args = new LinkedHashMap<String, Object>();
         args.put("modelCallId", m.id());
         args.put("modelName", m.modelName());
+        if (recs.stream().filter(r -> "OUTPUT".equals(r.direction())).flatMap(r->blocksByRecord.getOrDefault(r.recordId()+"#"+r.revision(),List.of()).stream()).anyMatch(block->"TEXT".equals(block.blockKind()))) args.put("hasTextResponse",true);
         args.put("dispatchOrdinal", disp);
         args.put("modelRound", modelRound);
+        teaching.model(recs, args);
         if (m.inputTokens() != null) args.put("inputTokens", m.inputTokens());
         if (m.outputTokens() != null) args.put("outputTokens", m.outputTokens());
         if (hasToolResultInput) args.put("hasToolResultInput", true);
@@ -1154,6 +1172,7 @@ final class ReaderProjector {
         for (BlockView reqBlk : outputToolUseBlocks) {
           ToolData matchedTool =
               reqBlk.requestRef() == null ? null : toolsByRequestRef.get(reqBlk.requestRef());
+          if (matchedTool != null && !m.id().equals(matchedTool.modelCallId())) matchedTool = null;
           var reqArgs = new LinkedHashMap<String, Object>();
           reqArgs.put("modelCallId", m.id());
           reqArgs.put("dispatchOrdinal", disp);
@@ -1165,6 +1184,7 @@ final class ReaderProjector {
           if (matchedTool != null) {
             reqArgs.put("toolCallId", matchedTool.id());
             reqArgs.put("toolName", matchedTool.toolName());
+            reqArgs.put("effect", TeachingProjection.effect(matchedTool.toolName()));
           }
           String reqState = matchedTool != null ? "MATCHED_EXECUTION" : "REQUESTED_ONLY";
           List<String> reqGaps = matchedTool != null ? List.of() : List.of("UNEXECUTED_TOOL_REQUEST");
@@ -1190,7 +1210,10 @@ final class ReaderProjector {
 
     int writeCount = 0;
     int readCount = 0;
+    int changes = 0, unchanged = 0, matchedReads = 0;
+    var seenCalls = new java.util.HashSet<String>();
     for (ToolData t : facts.tools()) {
+      if (!seenCalls.add(t.id())) continue;
       String key = "TOOL_CALL#" + t.id() + "#-1";
       String snapKey = "GATEWAY_SNAPSHOT#" + t.id() + "#-1";
       var recs = new ArrayList<RecordView>();
@@ -1220,11 +1243,17 @@ final class ReaderProjector {
       int rev = recs.stream().mapToInt(RecordView::revision).max().orElse(1);
       boolean isWriteTool = isWriteToolName(t.toolName());
       if (isWriteTool && "COMPLETED".equals(t.status())) writeCount++;
-      if (!isWriteTool && "COMPLETED".equals(t.status())) readCount++;
+      if ("READ".equals(TeachingProjection.effect(t.toolName())) && "COMPLETED".equals(t.status())) readCount++;
       var args = new LinkedHashMap<String, Object>();
       args.put("toolCallId", t.id());
       args.put("toolName", t.toolName());
-      args.put("effect", isWriteTool ? "WRITE" : "READ");
+      args.put("effect", TeachingProjection.effect(t.toolName()));
+      teaching.tool(t, args);
+      if (args.get("writeFacts") instanceof Map<?,?> wf) {
+        if ("CHANGED".equals(wf.get("change"))) changes++;
+        if ("SAME".equals(wf.get("change"))) unchanged++;
+        if ("MATCH".equals(wf.get("readback"))) matchedReads++;
+      }
       if (t.modelCallId() != null) args.put("modelCallId", t.modelCallId());
       if (t.requestRef() != null) args.put("requestRef", t.requestRef());
       if (t.providerToolCallId() != null) args.put("providerToolCallId", t.providerToolCallId());
@@ -1253,8 +1282,18 @@ final class ReaderProjector {
       outArgs.put("runStatus", facts.run().status().name());
       outArgs.put("writtenCount", writeCount);
       outArgs.put("completedReadCount", readCount);
-      outArgs.put("verificationExecuted", false);
-      outArgs.put("hasModelOutput", !facts.models().isEmpty());
+      outArgs.put("changedWrites", changes);
+      outArgs.put("unchangedWrites", unchanged);
+      outArgs.put("readbackMatches", matchedReads);
+      // 不以缺少测试记录推断未执行，更不反推阻断原因。
+      outArgs.put("verificationState", "UNKNOWN");
+      var cause = java.util.Arrays.stream(dev.workbench.domain.StopCause.values())
+          .filter(c -> c.name().equals(facts.stopCause()) && c.status() == facts.run().status())
+          .findFirst();
+      cause.ifPresent(c -> outArgs.put("stopCause", c.name()));
+      outArgs.put("reasonState", cause.isPresent() ? "RECORDED" : "UNKNOWN");
+      outArgs.put("hasModelOutput", result.stream().anyMatch(a ->
+          "MODEL_CALL".equals(a.summary().kind()) && Boolean.TRUE.equals(a.summary().args().get("hasTextResponse"))));
       String lastTime =
           result.stream()
               .map(NormalizedAction::sortTime)
@@ -1271,7 +1310,7 @@ final class ReaderProjector {
                   "reader.action.outcome",
                   outArgs,
                   facts.run().status().name(),
-                  writeCount > 0 ? List.of("BEHAVIOR_UNVERIFIED") : List.of()),
+                  writeCount > 0 ? List.of("BEHAVIOR_EVIDENCE_UNKNOWN") : List.of()),
               lastTime,
               90,
               List.of()));
@@ -1289,6 +1328,7 @@ final class ReaderProjector {
     for (BlockView b : all) {
       map.computeIfAbsent(b.recordId() + "#" + b.revision(), k -> new ArrayList<>()).add(b);
     }
+    map.values().forEach(items->items.sort(Comparator.comparingInt(BlockView::messageIndex).thenComparingInt(BlockView::blockIndex)));
     return map;
   }
 
@@ -1325,14 +1365,7 @@ final class ReaderProjector {
   }
 
   static boolean isWriteToolName(String toolName) {
-    if (toolName == null || toolName.isBlank()) return false;
-    String lower = toolName.toLowerCase(java.util.Locale.ROOT);
-    return toolName.contains("写")
-        || toolName.contains("改")
-        || lower.contains("write")
-        || lower.contains("edit")
-        || lower.contains("patch")
-        || lower.contains("replace");
+    return "WRITE".equals(TeachingProjection.effect(toolName));
   }
 
   static SearchResponseDto projectSearchResponse(
@@ -1422,7 +1455,10 @@ final class ReaderProjector {
     }
     String leftBranch = Objects.requireNonNullElse(leftAct.summary().scope().branchId(), "main");
     String rightBranch = Objects.requireNonNullElse(rightAct.summary().scope().branchId(), "main");
-    if (!leftBranch.equals(rightBranch)) {
+    if (!leftBranch.equals(rightBranch)
+        || !Objects.equals(leftAct.summary().scope().agentId(),rightAct.summary().scope().agentId())
+        || !Objects.equals(leftAct.summary().scope().nodeId(),rightAct.summary().scope().nodeId())
+        || !Objects.equals(leftAct.summary().scope().attemptId(),rightAct.summary().scope().attemptId())) {
       return new CompareResponseDto(
           new CompareEligibilityDto(false, "INELIGIBLE_BRANCH", leftActionId, rightActionId),
           null,
@@ -1461,7 +1497,7 @@ final class ReaderProjector {
     String overallCov = (leftIntact && rightIntact) ? "COMPLETE" : "PARTIAL";
 
     int maxLen = Math.max(leftBlocks.size(), rightBlocks.size());
-    int minLen = Math.min(leftBlocks.size(), rightBlocks.size());
+
     int prefixCount = 0;
     boolean prefixOpen = leftIntact && rightIntact
         && Objects.equals(leftRec.maskVersion(), rightRec.maskVersion());
@@ -1479,9 +1515,9 @@ final class ReaderProjector {
                 && Objects.equals(lb.blockKind(), rb.blockKind())
                 && Objects.equals(lb.messageIndex(), rb.messageIndex());
         boolean bothComplete = "COMPLETE".equals(lb.coverage()) && "COMPLETE".equals(rb.coverage());
-        boolean sameDigest = Objects.equals(lb.digest(), rb.digest());
+        boolean sameDigest = lb.digest()!=null && !lb.digest().isBlank() && Objects.equals(lb.digest(), rb.digest());
 
-        if (!bothComplete) {
+        if (!bothComplete || !Objects.equals(leftRec.maskVersion(),rightRec.maskVersion()) || lb.digest()==null || rb.digest()==null) {
           prefixOpen = false;
           allChanges.add(
               new ChangeItemDto(
@@ -1527,7 +1563,7 @@ final class ReaderProjector {
                   true));
         }
       } else if (rb != null) {
-        String kind = prefixOpen || i >= minLen ? "ADDED" : "UNALIGNED";
+        String kind = !leftIntact || !rightIntact || !"COMPLETE".equals(rb.coverage()) ? "UNKNOWN" : prefixOpen ? "ADDED" : "UNALIGNED";
         allChanges.add(
             new ChangeItemDto(
                 null,
@@ -1543,7 +1579,7 @@ final class ReaderProjector {
             new ChangeItemDto(
                 la,
                 null,
-                "REMOVED",
+                !rightIntact || !leftIntact ? "UNKNOWN" : "UNALIGNED",
                 List.of(la.ref()),
                 leftAct.summary().scope(),
                 lb.coverage(),
@@ -1606,8 +1642,8 @@ final class ReaderProjector {
         !"UNKNOWN".equals(blk.coverage()),
         "/" + blk.messageIndex() + "/" + blk.blockIndex(),
         List.of(),
-        Long.toString(blk.startByte()),
-        Long.toString(blk.endByte()),
+        blk.startByte()==null?null:Long.toString(blk.startByte()),
+        blk.endByte()==null?null:Long.toString(blk.endByte()),
         null);
   }
 }

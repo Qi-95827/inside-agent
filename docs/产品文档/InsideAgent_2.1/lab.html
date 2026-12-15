@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>InsideAgent · 证据怎样变成讲解</title>
+<style>
+*{box-sizing:border-box}body{--bg:#edf1f6;--fg:#162131;--dim:#526377;--pane:#fff;--glass:#ffffffa8;--line:#758bad47;--blue:#005abe;--tint:#e8f2ff;--warn:#915300;margin:0;background:radial-gradient(ellipse at top right,var(--tint),transparent 65%),var(--bg);color:var(--fg);font:15px/1.65 system-ui,"Microsoft YaHei";min-height:100vh}body.dark{color-scheme:dark;--bg:#0b1018;--fg:#f0f4fa;--dim:#b1bdcf;--pane:#181e29;--glass:#1d2636c9;--blue:#86bcff;--tint:#1b3559;--warn:#ffc079}
+main{max-width:1190px;padding:28px;margin:auto}header,footer,.row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}header{margin-bottom:32px}header b{font-size:20px;letter-spacing:-.6px}button,select{font:inherit;background:none;color:var(--blue);border:none;border-radius:8px;min-height:44px;padding:8px 12px;cursor:pointer}button:hover,button[aria-current=true]{background:var(--tint)}button[aria-current=true]{font-weight:650}button.primary{background:#095fc9;color:white}select{background:var(--pane);border:1px solid var(--line);max-width:100%}
+section{margin:18px 0;display:grid;grid-template-columns:232px minmax(0,1fr);border-radius:14px;overflow:hidden;background:var(--glass);backdrop-filter:blur(20px);border:1px solid var(--line);box-shadow:0 16px 45px #2d48600b}nav{padding:16px 12px}nav button{display:block;width:100%;text-align:left;overflow-wrap:anywhere;color:var(--fg);margin:4px 0}nav small{display:block;padding:0 12px;margin:6px 0 14px}article{padding:32px 36px;min-width:0;background:var(--pane)}h1{font-size:clamp(24px,3.1vw,34px);line-height:1.28;letter-spacing:-.6px;margin:9px 0 15px}h2{font-size:17px;margin:0}small,footer,p{color:var(--dim)}p{margin:9px 0 20px}h1,p,b,small{overflow-wrap:anywhere}.fact{width:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) 22px;align-items:center;text-align:left;gap:10px;border-top:1px solid var(--line);border-radius:0;min-height:58px;color:var(--fg);overflow-wrap:anywhere}.fact span{color:var(--blue);font-weight:580}.fact i{color:var(--blue)}.accent{color:var(--blue)}#result,#warn{color:var(--warn)}#result{margin:18px 0}details{margin:12px 0}summary{cursor:pointer;min-height:44px;padding:8px 0;color:var(--blue)}pre,textarea{width:100%;background:#101a2b;color:#e8f0fe;border:0;border-radius:10px;line-height:1.65;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.6 Consolas,monospace}textarea{height:300px;resize:vertical}footer{font-size:13px}#evidence:not(:empty){padding:14px 0}#editor{padding:8px 16px;border:1px solid var(--line);background:var(--glass);border-radius:12px}
+@media(max-width:759px){main,article{padding:16px}section{grid-template-columns:minmax(0,1fr)}nav{padding:10px}nav button{display:inline-block;width:auto;margin:0}nav small{margin:2px 10px}header{margin-bottom:14px}.fact{font-size:14px;padding:10px 2px}header b{font-size:17px}}
+</style>
+<main><header><b>InsideAgent　<small>教学设计实验室</small></b><button id="theme">深空暗</button></header>
+<div class="row"><select id="choose" aria-label="更换设计输入"></select><div><button id="remove">移除一项关键证据</button><button onclick="$('choose').onchange()">恢复输入</button></div></div>
+<section><nav id="rail" aria-label="结论目录"></nav><article><small id="label" class="accent"></small><h1 id="title"></h1><p id="lead"></p><div id="facts"></div><div id="evidence"></div><div id="result"></div><h2>为什么要区分这些信息？</h2><p id="why"></p><details><summary>看这句话怎样生成</summary><div id="rule"></div></details></article></section>
+<details id="editor"><summary>替换输入，重新生成讲解</summary><p>只接受下列简化的事实格式。尝试改文件名、交换事件顺序、加入新事件，或删除某个值。只用虚构数据，勿粘贴密钥或私人记录。数据不上传。</p><textarea spellcheck="false" id="source" aria-label="输入事实"></textarea><div class="row"><button class="primary" id="apply">重新生成</button><button id="reset">恢复本组输入</button><span id="warn" role="alert"></span></div></details>
+<footer>2.1 设计验证 · 合成输入 · 只读本地计算 · 非线上运行记录</footer></main>
+<script>
+const $=id=>document.getElementById(id), el=(tag,t)=>{let e=document.createElement(tag);e.textContent=t;return e};
+const samples=[
+['两次写入 · 运费函数',{state:'BLOCKED',complete:true,events:[{id:'w1',op:'write',resource:'shipping.js',ok:true,before:'v1',after:'v2'},{id:'w2',op:'write',resource:'shipping.js',ok:true,before:'v2',after:'v2'}]}],
+['换个任务 · 配色配置',{state:'DONE',complete:true,events:[{id:'update',op:'write',resource:'theme.json',ok:true,before:'r6',after:'r7'},{id:'check',op:'test',resource:'theme.json',version:'r6',ok:true}]}],
+['只读 · 获取活动列表',{state:'DONE',complete:true,events:[{id:'t7',op:'read',resource:'activities.json',ok:true},{id:'m3',op:'input',source:'t7',round:3,block:'4.0'}]}],
+['部分记录 · 新工具',{state:'BLOCKED',reason:'预算耗尽',complete:false,events:[{id:'x',op:'lookup',ok:true},{id:'r',op:'read',resource:'notes.txt',ok:true}]}],
+['拒止 · 写授权不足',{state:'BLOCKED',complete:true,events:[{id:'g',op:'deny',resource:'draft.md',reason:'当前角色只有读取权'}]}]
+];
+const str=x=>typeof x==='string'&&x.trim().length>0, known=x=>str(x)&&x.length<=160;
+function project(run){
+ if(!run||!Array.isArray(run.events)||!run.events.length||run.events.length>80)throw Error('输入需要 1 到 80 个事件。');
+ const rows=run.events, ids=new Set(), groups=new Map(), out=[];
+ for(let e of rows){if(!e||!known(e.id)||ids.has(e.id)||!known(e.op))throw Error('每项需要唯一字符串 id 和 op。重复 ID 无法确认来源。');ids.add(e.id)}
+ for(let e of rows){
+  if(e.op==='write'&&known(e.resource)&&e.ok===true){if(!groups.has(e.resource))groups.set(e.resource,[]);groups.get(e.resource).push(e);continue}
+  if(e.op==='read'&&known(e.resource)&&e.ok===true){
+   let links=rows.filter(x=>x.op==='input'&&x.source===e.id&&Number.isSafeInteger(x.round)&&x.round>0&&known(x.block));
+   out.push(['读取 '+e.resource,links.length===1?e.resource+' 的结果进入第 '+links[0].round+' 轮输入':'已读回 '+e.resource,links.length?'以下输入块明确引用了这份结果。':'在这些记录中没有找到可确认的消费位置。',[['执行回执','读取成功',e],...links.map(x=>['消息装配','第 '+x.round+' 轮 · #'+x.block+' 工具结果',x])],'工具返回数据后，Harness 还需要把结果放进模型输入。执行成功本身不能证明模型收到结果。','R2 + R3 · 读取执行 ID 必须与输入来源相同。']);continue}
+  if(e.op==='input'&&rows.some(x=>x.op==='read'&&known(x.resource)&&x.id===e.source&&x.ok===true&&Number.isSafeInteger(e.round)&&e.round>0&&known(e.block)))continue;
+  if(e.op==='deny'){out.push(['网关拒止','网关拒绝了这项操作',known(e.reason)?e.reason:'没有可核对的拒止原因。',[['检查结果',known(e.resource)?e.resource:'未提供资源',e]],'操作被拒止只说明这次请求没有通过这一关。整个任务为什么结束要单独核对。','R2 · 明确的拒止记录。']);continue}
+  if(e.op==='test'&&known(e.resource)&&known(e.version)&&typeof e.ok==='boolean'){
+   out.push(['版本验证','版本 '+e.version+' 的这项测试'+(e.ok?'通过':'失败'),'验证范围只覆盖本次测试对象。',[['测试目标',e.resource+' · '+e.version,e]],'一个版本通过不能自动证明其他版本也通过。','R9 · 测试有结果和目标版本。']);continue}
+  out.push(['记录 '+e.id,e.op==='input'?'输入来源无法确认':'记录了一个动作 · '+e.op,'只展示已记录的状态，无法解释更多内部行为。',[['事件 '+e.id,e.ok===true?'已报告成功':e.ok===false?'已报告失败':'结果未知',e]],'工具名称和正文中的自述都不足以证明产生了具体副作用。','R11 · 无匹配规则或证据不足。']);
+ }
+ for(let [name,ws] of [...groups].reverse()){
+  let pairs=ws.map(w=>known(w.before)&&known(w.after)?w.before===w.after?'内容相同':'内容改变':'无法比较'), all=run.complete===true&&!pairs.includes('无法比较')&&rows.every(x=>x.op!=='write'||known(x.resource)&&x.ok===true);
+  const ts=rows.filter(t=>t.op==='test'&&t.resource===name&&known(t.version)&&typeof t.ok==='boolean');
+  let note='写入成功只能证明工具完成了操作。';
+  if(ws.length===1&&known(ws[0].after)&&ts.length)note+=ts.some(t=>t.version===ws[0].after)?'有对应写后版本的测试，逐项查看结果。':'可见测试对应其他版本，本次写后版本尚无匹配证据。';
+  out.unshift(['写入 '+name,all?(ws.length===1?name+' 写入成功，'+pairs[0]:name+' 的 '+ws.length+' 次写入中，'+pairs.filter(x=>x==='内容改变').length+' 次改变了内容'):'已看到 '+name+' 的写入回执，变化总数未确认',note,ws.map((w,k)=>['回执 '+w.id,(known(w.before)?w.before:'未知')+' → '+(known(w.after)?w.after:'未知')+'　'+pairs[k],w]).concat(ts.map(t=>['测试版本',t.version+' · '+(t.ok?'通过':'失败'),t])),'执行状态回答有没有写。比较同一文件写前与写后的内容版本，才能判断内容是否变化。','R4 + R9 · 这里的版本是合成的完整内容标识，限定同一工作区。缺失值不参与比较。完整范围才报总数。'])
+ }
+ return out
+}
+let run, cards;
+function show(i){
+ const c=cards[i];['title','lead','why','rule'].forEach((k,n)=>$(k).textContent=c[[1,2,4,5][n]]);
+ $('label').textContent=c[0]+'　/　点下方数值核对依据';$('facts').replaceChildren();$('evidence').replaceChildren();
+ document.querySelectorAll('nav button').forEach((b,j)=>b.setAttribute('aria-current',String(i===j)));
+ for(const [label,value,src] of c[3]){
+ let b=el('button',label);b.className='fact';b.append(el('span',value),el('i','↗'));b.onclick=()=>{$('evidence').replaceChildren(el('b','依据 · '+src.id),el('pre',JSON.stringify(src,null,2)));let close=el('button','收起依据');close.onclick=()=>{$('evidence').replaceChildren();b.focus()};$('evidence').append(close)};$('facts').append(b)}
+ $('result').textContent=run.state==='BLOCKED'?'运行已阻断 · '+(known(run.reason)?'终态记录给出的原因是'+run.reason:'终态原因没有直接依据'):run.state==='DONE'?'运行已结束 · 各项结果需分别核实':'运行状态未知';
+}
+function load(x){const projected=project(x);cards=projected;run=x;$('source').value=JSON.stringify(x,null,2);$('rail').replaceChildren(el('small','本次可核对的事实'));cards.forEach((c,i)=>{let b=el('button',c[0]);b.onclick=()=>show(i);$('rail').append(b)});$('warn').textContent='';show(0)}
+samples.forEach(([t],i)=>$('choose').add(new Option(t,i)));
+$('choose').onchange=$('reset').onclick=()=>load(structuredClone(samples[$('choose').selectedIndex][1]));
+$('apply').onclick=()=>{try{load(JSON.parse($('source').value));$('editor').open=false}catch(e){$('warn').textContent='未应用。'+(e instanceof SyntaxError?'请检查 JSON。':e.message)}};
+$('remove').onclick=()=>{let x=structuredClone(run);let pair=x.events.find(e=>e.op==='write'&&known(e.before)),link=x.events.find(e=>e.op==='input'&&known(e.source)),d=x.events.find(e=>e.op==='deny'&&known(e.reason));if(pair)delete pair.before;else if(link)delete link.source;else if(d)delete d.reason;else if(x.reason)delete x.reason;else {let ok=x.events.find(e=>typeof e.ok==='boolean');if(ok)delete ok.ok;else return $('result').textContent='没有更多可移除的关键字段。请恢复本组输入。'}load(x)};
+$('theme').onclick=()=>{$('theme').textContent=document.body.classList.toggle('dark')?'瓷白浅':'深空暗'};$('choose').onchange()
+</script></html>

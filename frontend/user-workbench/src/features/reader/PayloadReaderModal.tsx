@@ -40,6 +40,7 @@ interface Props {
   actionRevision: number;
   record: ReaderRecordSummary | null;
   compareLeftActionId?: string | null;
+  initialBlockId?: string;
   initialTab?: 'payload' | 'search' | 'compare';
   onClose: () => void;
 }
@@ -218,6 +219,7 @@ export default function PayloadReaderModal({
   actionRevision,
   record,
   compareLeftActionId,
+  initialBlockId,
   initialTab = 'payload',
   onClose
 }: Props) {
@@ -268,6 +270,7 @@ export default function PayloadReaderModal({
       return;
     }
     setActiveTab(initialTab);
+    setSelectedBlockId(initialBlockId ?? null);
     const epoch = ++epochRef.current;
     const ctrl = new AbortController();
     abortRef.current = ctrl;
@@ -313,7 +316,7 @@ export default function PayloadReaderModal({
     return () => {
       cleanupAndReset();
     };
-  }, [open, runId, record, initialTab, cleanupAndReset]);
+  }, [open, runId, record, initialTab, initialBlockId, cleanupAndReset]);
 
   const handleLoadNextSlice = async () => {
     if (!record || slices.length === 0) return;
@@ -929,8 +932,9 @@ export default function PayloadReaderModal({
                 )}
 
                 {compareRes.changes
-                  .filter(c => !(prefixCollapsed && c.kind === 'SAME'))
+                  .filter(c => !(prefixCollapsed && c.kind === 'SAME' && !c.decisive))
                   .map((chg, idx) => {
+                    const focusBlock = blocks.find(b => b.blockId === chg.right?.blockId);
                     const color =
                       chg.kind === 'ADDED'
                         ? 'success'
@@ -959,7 +963,24 @@ export default function PayloadReaderModal({
                             variant="caption"
                             sx={{ fontFamily: googleTokens.mono, fontWeight: 600 }}
                           >
-                            {chg.path || chg.blockId || `#${idx + 1}`}
+                            {focusBlock ? (
+                              <Button
+                                size="small"
+                                onClick={() => {
+                                  setSelectedBlockId(focusBlock.blockId);
+                                  setActiveTab('payload');
+                                }}
+                              >
+                                #{focusBlock.messageIndex}.{focusBlock.blockIndex} ·{' '}
+                                {focusBlock.role} / {focusBlock.blockKind}
+                              </Button>
+                            ) : (
+                              chg.right?.path ||
+                              chg.left?.path ||
+                              chg.path ||
+                              chg.blockId ||
+                              `#${idx + 1}`
+                            )}
                           </Typography>
                         </Stack>
                         {chg.leftSummary && (

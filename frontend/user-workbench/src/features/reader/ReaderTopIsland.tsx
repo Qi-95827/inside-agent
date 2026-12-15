@@ -1,3 +1,4 @@
+import { phase as localPhase } from './teaching';
 import {
   Box,
   Button,
@@ -47,7 +48,10 @@ export default function ReaderTopIsland({
       className="ia-glass"
       data-testid="reader-top-island"
       sx={{
-        borderRadius: '22px',
+        borderRadius: '20px',
+        border: '1px solid var(--ia-glass-border)',
+        boxShadow:
+          'inset 0 1px 0 var(--ia-glass-highlight),0 4px 16px rgba(var(--wb-shadow-rgb),0.07)',
         px: { xs: 1.5, md: 2.25 },
         py: 1,
         display: 'flex',
@@ -80,8 +84,15 @@ export default function ReaderTopIsland({
           onChange={(_, value) => value && onChangeTab(value as ReaderNavTab)}
           aria-label={t('reader.navGroupAria')}
           sx={{
-            bgcolor: 'var(--ia-surface-muted)',
-            p: 0.4,
+            bgcolor: 'var(--wb-hover)',
+            p: 0.45,
+            '& .MuiToggleButton-root.Mui-selected': {
+              borderRadius: '16px',
+              bgcolor: 'var(--wb-surface)',
+              boxShadow: 'var(--wb-shadow-sm)',
+              color: 'var(--wb-primary-text)',
+              fontWeight: 600
+            },
             borderRadius: '9999px',
             '& .MuiToggleButton-root': {
               border: 0,
@@ -119,12 +130,12 @@ export default function ReaderTopIsland({
       >
         <Chip
           size="small"
-          label={t('reader.liveStatus', { phase })}
+          label={t('reader.liveStatus', { phase: localPhase(phase, t) })}
           data-testid="reader-phase-chip"
           sx={{
             height: 26,
             fontSize: 12,
-            bgcolor: 'var(--ia-surface-muted)',
+            bgcolor: 'var(--wb-hover)',
             color: 'var(--ia-text-secondary)'
           }}
         />
