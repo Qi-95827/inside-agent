@@ -37,8 +37,6 @@ import jakarta.servlet.http.HttpSessionListener;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
-import java.net.ProxySelector;
-import java.net.SocketAddress;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -106,33 +104,9 @@ import org.springframework.test.web.servlet.MvcResult;
 @AutoConfigureObservability
 @Import(ReadOnlySideEffectProbeA0Test.ProbeConfig.class)
 class ReadOnlySideEffectProbeA0Test {
-  private static final ProxySelector ORIGINAL_PROXY_SELECTOR = ProxySelector.getDefault();
-  private static final List<URI> OUTBOUND_URIS = new CopyOnWriteArrayList<>();
-  private static final AtomicBoolean HTTP_PROBE_ACTIVE = new AtomicBoolean(false);
-
-  static {
-    // 必须在 OutboundHttpClients.Holder 初始化之前安装默认 ProxySelector，以捕获共享 HttpClient 的出站目标。
-    ProxySelector.setDefault(
-        new ProxySelector() {
-          @Override
-          public List<java.net.Proxy> select(URI uri) {
-            if (HTTP_PROBE_ACTIVE.get() && uri != null) OUTBOUND_URIS.add(uri);
-            return ORIGINAL_PROXY_SELECTOR != null
-                ? ORIGINAL_PROXY_SELECTOR.select(uri)
-                : List.of(java.net.Proxy.NO_PROXY);
-          }
-
-          @Override
-          public void connectFailed(URI uri, SocketAddress sa, IOException ioe) {
-            if (ORIGINAL_PROXY_SELECTOR != null) ORIGINAL_PROXY_SELECTOR.connectFailed(uri, sa, ioe);
-          }
-        });
-  }
-
   @AfterAll
-  static void restoreProxySelector() {
-    HTTP_PROBE_ACTIVE.set(false);
-    ProxySelector.setDefault(ORIGINAL_PROXY_SELECTOR);
+  static void stopHttpRecording() {
+    OutboundProbeSession.setActive(false);
   }
 
   @Autowired MockMvc mvc;
@@ -248,7 +222,7 @@ class ReadOnlySideEffectProbeA0Test {
       assertTrue(probe.sqlWriteCount() >= 1, "SQL 写探针阳性对照必须触发");
       assertFalse(fsDiffCtrl.isEmpty(), "磁盘写探针阳性对照必须触发");
       assertTrue(serverHits.get() >= 1, "本地测试 HTTP 服务必须收到出站探活请求");
-      assertFalse(probe.outboundUris().isEmpty(), "ProxySelector 出站 HTTP 探针阳性对照必须触发");
+      assertTrue(probe.outboundUris().contains(probeUri), "出站探针必须捕获本次回环 HTTP 请求");
       assertTrue(probe.modelFactoryCount() >= 1, "模型装配探针阳性对照必须触发");
       assertTrue(probe.modelStreamCount() >= 1, "模型流式调用探针阳性对照必须触发");
       assertTrue(probe.toolCallCount() >= 1, "工具执行探针阳性对照必须触发");
@@ -868,7 +842,7 @@ class ReadOnlySideEffectProbeA0Test {
     private final List<String> toolCalls = new CopyOnWriteArrayList<>();
 
     void setActive(boolean enabled) {
-      HTTP_PROBE_ACTIVE.set(enabled);
+      OutboundProbeSession.setActive(enabled);
       active.set(enabled);
     }
 
@@ -880,7 +854,7 @@ class ReadOnlySideEffectProbeA0Test {
       modelFactoryCount.set(0);
       vectorCalls.clear();
       toolCalls.clear();
-      OUTBOUND_URIS.clear();
+      OutboundProbeSession.clear();
     }
 
     boolean isActive() {
@@ -967,7 +941,7 @@ class ReadOnlySideEffectProbeA0Test {
     }
 
     List<URI> outboundUris() {
-      return List.copyOf(OUTBOUND_URIS);
+      return OutboundProbeSession.snapshot();
     }
 
     private static String stripLeadingComments(String raw) {
