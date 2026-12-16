@@ -2,9 +2,7 @@
 
 # InsideAgent 2.1.0-rc.1
 
-Start with a write, inspect the versions it changed, then follow a receipt into a later model input. The reader builds these explanations from recorded evidence without another model call. Screenshots below show 2.0. [2.1 RC1](docs/交接/InsideAgent_2.1/发布候选说明.md)
-
-### The Interactive Agent Harness Lab — Understand How AI Agents Really Work Through Real Runs & Verifiable Evidence
+### Learn how an agent harness works by tracing a real run
 
 **English** | [简体中文](./README.zh-CN.md)
 
@@ -15,33 +13,25 @@ Start with a write, inspect the versions it changed, then follow a receipt into 
 [![AgentScope](https://img.shields.io/badge/AgentScope-Java%202.0-blue.svg)](https://github.com/agentscope-ai/agentscope-java)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-**An interactive, beginner-friendly Agent Harness lab.**  
-Connect your own cloud API key (**BYOK**) or local **Ollama** model, launch a minimal isolated Git sandbox lesson, and step through **real model calls, real tool executions, cross-turn data handoffs, 9 core harness mechanisms, and zero-side-effect local counterfactual experiments** — without black boxes or fabricated mock transcripts.
+**Two successful writes. How many times did the file change?** In this shipping lesson, only the first write changed the file. Open either receipt to compare versions and trace what reached the next model call.
 
-<br />
-
-![InsideAgent 2.0 Causal Step Reader (Porcelain Light)](docs/images/readme/v2-en-02-causal-reader.png)
+![InsideAgent 2.1 shipping lesson in Chinese showing one change across two successful writes](docs/images/readme/v21-shipping-outcome.png)
 
 </div>
 
 ---
 
-## What Is InsideAgent 2.0?
+## What to explore first
 
-An AI Agent is not just a prompt — it is a **Harness**: the surrounding engineering layer that schedules tasks, assembles context and tool permissions, enforces security gates, passes handoffs, and records evidence.
+InsideAgent is an interactive lab for developers learning how a harness coordinates models, tools, permissions and context. Connect a cloud model with your own key or use local Ollama. Each lesson runs in an isolated Git workspace.
 
-**InsideAgent 2.0** is designed for developers and learners who can read basic code and want to truly understand **what the model decides vs. what the platform harness executes**:
+1. **Check the outcome.** Compare successful writes, content changes and readbacks. A matching readback alone cannot establish that the code works. Behavioral verification stays unknown without evidence for that version.
+2. **Trace a handoff.** Follow a tool receipt into a later model input and open the exact message block. Expand grouped actions or pin a step while the run continues.
+3. **Inspect a decision.** Explore the context breakdown, compare local prefix continuity with provider cache usage, then try changing the expected file version or removing write access in memory.
 
-- **Real Runs & Verifiable Evidence**: Every action, tool request (`Q`), gateway execution (`T`), and next-turn input block (`B`) is captured from a real model and persisted in a structured evidence ledger. No pre-recorded fake scripts and no extra LLM-generated lecture calls.
-- **Causal Step Reader**: Read any real run one step at a time with **Where it came from → How this module processed it → Who receives it next**, alongside the exact kernel module chain and source references.
-- **Full Authorized Payload Reading**: Unpack complete retained JSON/text payloads via streaming UTF-8 codepoint chunks, block directory navigation, tree/formatted/raw views, literal search, and cross-turn common-prefix diffing.
-- **Zero-Side-Effect Local Experiments**: Change one condition in memory (e.g., pre-write CAS file version or removing write tool grants) using the backend's real production rule functions — without modifying disk, database, or calling the model again.
-- **Transfer Verification**: Apply what you learned to an unfamiliar read-only task (`activities.json`) with zero hints or prefilled answers.
-- **Advanced Workbench Preserved**: Switch anytime to the 1.x engineering perspective (multi-agent DAG canvas, Workflow Studio, Private Agent Workshop, Workspace Change Center, Monitoring, and Eval Lab).
+The 2.1 reader builds explanations from recorded actions and explicit links without another model call. It separates model responses from execution evidence and preserves uncertainty when a tool or link is missing.
 
-> **Honest Scope**: InsideAgent 2.0 is a **learning and harness-inspection lab**, not an unproven general-purpose production coding agent. It does not auto-run project test suites inside lesson sandboxes and honestly distinguishes between a model statement, a file write receipt, and verified behavior testing.
-
----
+[RC1 scope and limitations](docs/交接/InsideAgent_2.1/发布候选说明.md) · [Product and interaction design](docs/产品文档/InsideAgent_2.1/README.md) · [Projection rules](docs/产品文档/InsideAgent_2.1/自动讲解规则与验收.md) (Chinese)
 
 ## Quick Start
 
@@ -69,7 +59,7 @@ cd ../..
 mvn spring-boot:run
 ```
 
-Open **http://127.0.0.1:8088**, initialize your local admin account, and you will land directly on the **2.0 Learning Home**.
+Open **http://127.0.0.1:8088**, initialize your local admin account, and you will land directly on the **Learning Home**.
 
 ### Option B: Docker
 
@@ -95,7 +85,7 @@ docker compose up -d postgres
 
 ## Connect a Real Model & Run Your First Lesson
 
-InsideAgent 2.0 supports two explicit connection paths on the home screen:
+InsideAgent supports two explicit connection paths on the home screen:
 
 1. **Cloud API Key (BYOK)**: Choose an OpenAI-compatible provider (e.g., DeepSeek, OpenAI, Qwen), enter your own API key (encrypted locally with AES-256-GCM), and select a **tool-calling capable** model.
 2. **Local Ollama (Loopback)**: Point to your local Ollama server (e.g., `http://127.0.0.1:11434/v1`) with an installed model that supports function/tool calling (e.g., `qwen2.5-coder:7b`). No cloud key or cloud API fees — runs on your local hardware.
@@ -113,7 +103,7 @@ InsideAgent 2.0 supports two explicit connection paths on the home screen:
 
 ---
 
-## Core Learning Workflow (Live 2.0 Screenshots)
+## Learning workflow (additional screenshots from 2.0)
 
 ### 1. Single-Step Causal Reader & Module Chain
 Follow every real step with live/pinned reading decoupling (`FOLLOW` vs `PIN`). Inspect the module chain, why each mechanism exists, its design boundaries, and exact Java source symbol.
@@ -158,7 +148,7 @@ Full light and dark theme parity with solid high-contrast surfaces for code, JSO
 ### Tech Stack & Core Packages
 - **Frontend**: React 19, TypeScript, Vite 6, MUI, CodeMirror 6, `@xyflow/react`, Apache ECharts, Vitest
 - **Backend**: Java 21, Spring Boot 3.5, Spring Data JPA, Flyway (**H2 `V1–V26`** / **PostgreSQL 16 + `pgvector` `V1–V16`**), AgentScope Java 2.0, ArchUnit (8 architecture rules)
-- **Key 2.0 Backend Modules**: `dev.workbench.lesson` (sandbox templates & idempotent launch), `dev.workbench.store.EvidenceLedgerService` (UTF-8 chunked evidence ledger & provenance links), `dev.workbench.delivery.reader` (deterministic projector, mechanism catalog, zero-side-effect experiment engine, SSE & optimistic-lock command API), `dev.workbench.sample` (HTTP 410 compatibility controller)
+- **Key backend modules**: `dev.workbench.lesson` (sandbox templates & idempotent launch), `dev.workbench.store.EvidenceLedgerService` (UTF-8 chunked evidence ledger & provenance links), `dev.workbench.delivery.reader` (deterministic projector, mechanism catalog, zero-side-effect experiment engine, SSE & optimistic-lock command API), `dev.workbench.sample` (HTTP 410 compatibility controller)
 
 ### Run Local Quality Gates
 ```bash
@@ -171,6 +161,7 @@ npm run format:check && npm run lint && npm run typecheck && npm test && npm run
 ```
 
 ### Documentation Hub
+- [2.1 overview](docs/概要设计/InsideAgent_2.1_教学投影概要设计.md) · [Implementation details](docs/详细设计/InsideAgent_2.1_教学投影详细设计.md)
 - **[Documentation Center (Chinese)](docs/README.md)**
 - **[InsideAgent 2.0 Final Delivery Report](docs/交接/InsideAgent_2.0/InsideAgent_2.0_最终工程交付报告.md)**
 - **[InsideAgent 2.0 Acceptance Matrix (A01–A16 / I01–I10)](docs/交接/InsideAgent_2.0/InsideAgent_2.0_最终验收对账表.md)**

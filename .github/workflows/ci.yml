@@ -34,7 +34,8 @@ jobs:
       - name: 静态红线：主代码零 @Lob
         run: |
           set +e
-          git grep -n "@Lob" -- "backend/src/main"
+          # JPA 注解只用于 Java。历史 SQL 中的说明文字必须保留原始 Flyway 校验和。
+          git grep -nE '@[[:space:]]*((jakarta|javax)\.persistence\.)?Lob([^[:alnum:]_$]|$)' -- 'backend/src/main/**/*.java'
           rc=$?
           set -e
           if [ "$rc" -eq 0 ]; then

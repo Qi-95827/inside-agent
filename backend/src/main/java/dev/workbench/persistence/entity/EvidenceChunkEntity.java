@@ -8,7 +8,7 @@ import jakarta.persistence.Table;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
-/** A1 V25：证据记录按 UTF-8 码点边界切分后的正文分片（使用受控 TEXT 列，禁止 @Lob）。 */
+/** A1 V25：证据记录按 UTF-8 码点边界切分后的正文分片（使用受控 TEXT 列，避免映射为 PostgreSQL OID）。 */
 @Entity
 @Table(name = "evidence_chunks")
 @IdClass(EvidenceChunkId.class)

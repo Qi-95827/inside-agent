@@ -2,9 +2,7 @@
 
 # InsideAgent 2.1.0-rc.1
 
-打开一次运行，先看写入是否改变了内容，再点进具体回执，追到模型下一轮收到的消息块。讲解由运行证据自动生成，不额外请求模型。下方图片来自 2.0。 [2.1 RC1](docs/交接/InsideAgent_2.1/发布候选说明.md)
-
-### 面向初学者的 Agent Harness 交互式实验室 · 用一次真实运行看懂 AI Agent 内部机制
+### 用一次真实运行看懂 Agent Harness
 
 [English](./README.md) | **简体中文**
 
@@ -15,33 +13,25 @@
 [![AgentScope](https://img.shields.io/badge/AgentScope-Java%202.0-blue.svg)](https://github.com/agentscope-ai/agentscope-java)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-**通过接入真实模型、运行一个极简隔离任务，亲眼看懂 Agent 内部的模块反应、数据交接、规则判定与能力边界。**  
-接入你自己的云端 API Key（**BYOK**）或本机 **Ollama**，在隔离 Git 小仓发起真实首课，沿着 **单步因果阅读器、完整获准留存数据、九大机制索引与后端零副作用局部实验** 拆解每一次交互——无假模型、无录制剧本、无额外讲义扣费。
+**模型要求写两次，文件内容就变了两次吗？** 下图的运费函数有两次成功写入，只有第一次改变了文件。点进回执，可以核对写前版本、写后摘要和下一轮收到的消息。
 
-<br />
-
-![InsideAgent 2.0 单步因果阅读器（瓷白浅色主题）](docs/images/readme/v2-zh-02-causal-reader.png)
+![InsideAgent 2.1 运费函数实机运行，两次成功写入中一次改变内容](docs/images/readme/v21-shipping-outcome.png)
 
 </div>
 
 ---
 
-## InsideAgent 2.0 是什么？
+## 从哪里开始读
 
-现代 AI Agent 并不只是“一段 Prompt”，而是由 **Harness（围绕模型组织任务、装配上下文与工具、执行安全检查、交接结果并留存证据的工程程序）** 共同驱动的。
+InsideAgent 是面向初学者的交互式实验室。Harness 负责组织模型周围的工作，包括装配上下文、授权工具、校验写入和传递结果。连接自己的云端模型或本机 Ollama，即可在隔离的 Git 小仓里观察这些步骤。
 
-**InsideAgent 2.0** 面向能读懂基础代码、希望彻底搞清楚**“哪些由模型决定、哪些由平台执行”**的学习者与开发者：
+1. **先看变化。** 在「交付与核实」里区分写入成功、内容变化、回读匹配和行为验证。没有对应版本的测试证据时，验证状态保持未知。
+2. **沿着数据往回找。** 从工具回执进入后续模型输入，打开具体消息块。可切换「关键变化」和「全部动作」，固定阅读时任务仍可继续运行。
+3. **看 Harness 如何决策。** 展开六段上下文、前缀对照和供应商缓存统计，或在内存中试验文件版本改变、写权限移除会怎样影响决策。
 
-- **真实运行与真实证据**：每次模型请求块（`Q`）、安全网关执行（`T`）与下一轮输入消费块（`B`）均来自真实执行并持久化入证据台账，不依赖预录脚本，也不追加额外模型调用生成讲义。
-- **单步因果阅读**：以「**从哪里来 → 怎么处理 → 交给谁**」组织每一步动作，同屏呈现真实穿过的内核模块链、设计取舍与源码入口。
-- **完整获准留存数据访问**：支持 UTF-8 码点流式分片、左侧块目录聚焦、格式化 JSON / 原始留存文本 / 树形折叠三视图、流式字面检索与相邻轮次公共前缀折叠对比。
-- **后端零副作用局部条件实验**：在内存中只改变一个条件（如写前文件 CAS 版本或移除写工具授权），直接复用后端生产规则纯函数推演结果，不改磁盘、不改库、不重调模型。
-- **陌生任务知识迁移检验**：内置零提示、零预填答案的只读活动记录练习（`activities.json`），检验是否真正理解请求、执行与回执消费。
-- **保留 1.x 进阶工作台**：随时可从运行页或侧栏进入 1.x 工程透视（多 Agent DAG 画布、工作流工作室、私有 Agent 工坊、工作区变更中心、监控大盘与评测实验室）。
+2.1 根据真实记录和明确的调用关系生成讲解，无需额外调用模型。陌生工具和证据缺失的步骤保留可查看的原始记录，无法确认的原因会标明未知。模型答复和执行证据分开展示。
 
-> **诚实定位边界**：InsideAgent 2.0 是**教学与 Harness 机理实验平台**，而非面向复杂生产仓库的全自动黑盒编码 Agent。教学沙箱默认不自动执行项目测试脚本，阅读器会诚实区分“模型自述”“文件写入回执”与“行为测试验证”。
-
----
+[2.1 RC1 交付范围与限制](docs/交接/InsideAgent_2.1/发布候选说明.md) · [产品与交互](docs/产品文档/InsideAgent_2.1/README.md) · [自动讲解规则](docs/产品文档/InsideAgent_2.1/自动讲解规则与验收.md)
 
 ## 快速启动
 
@@ -69,7 +59,7 @@ cd ../..
 mvn spring-boot:run
 ```
 
-浏览器访问 **http://127.0.0.1:8088** → 完成首次本地管理员初始化 → 自动进入 **InsideAgent 2.0 教学首页**。
+浏览器访问 **http://127.0.0.1:8088** → 完成首次本地管理员初始化 → 自动进入 **InsideAgent 教学首页**。
 
 ### 方式二：Docker 运行
 
@@ -113,7 +103,7 @@ docker compose up -d postgres
 
 ---
 
-## 核心学习体验（2.0 实机界面）
+## 学习流程（以下配图沿用 2.0）
 
 ### 1. 单步因果阅读与模块反应
 支持现场跟随（`FOLLOW`）与固定阅读（`PIN`）解耦，查阅历史步骤不影响任务继续执行；同屏展示模块链、设计原因、边界局限与后端真实源码符号。
@@ -160,7 +150,7 @@ docker compose up -d postgres
 ### 技术栈与核心包
 - **前端**：React 19、TypeScript、Vite 6、MUI、CodeMirror 6、`@xyflow/react`、Apache ECharts、Vitest
 - **后端**：Java 21、Spring Boot 3.5、Spring Data JPA、Flyway（**H2 `V1–V26`** / **PostgreSQL 16 + `pgvector` `V1–V16`**）、AgentScope Java 2.0、ArchUnit（8 条架构铁律）
-- **2.0 新增核心模块**：`dev.workbench.lesson`（教学模板与幂等隔离启动）、`dev.workbench.store.EvidenceLedgerService`（UTF-8 分片证据台账与因果边）、`dev.workbench.delivery.reader`（确定性投影、九大机制目录、零副作用推演引擎、SSE 与乐观锁命令端点）、`dev.workbench.sample`（HTTP 410 下线兼容控制器）
+- **后端核心模块**：`dev.workbench.lesson`（教学模板与幂等隔离启动）、`dev.workbench.store.EvidenceLedgerService`（UTF-8 分片证据台账与因果边）、`dev.workbench.delivery.reader`（确定性投影、九大机制目录、零副作用推演引擎、SSE 与乐观锁命令端点）、`dev.workbench.sample`（HTTP 410 下线兼容控制器）
 
 ### 本地质量门禁命令
 ```powershell
@@ -177,6 +167,7 @@ npm run build
 ```
 
 ### 文档导航
+- [2.1 概要设计](docs/概要设计/InsideAgent_2.1_教学投影概要设计.md) · [详细设计](docs/详细设计/InsideAgent_2.1_教学投影详细设计.md)
 - **[完整文档中心](docs/README.md)**
 - **[InsideAgent 2.0 最终工程交付报告](docs/交接/InsideAgent_2.0/InsideAgent_2.0_最终工程交付报告.md)**
 - **[InsideAgent 2.0 最终验收对账表（A01–A16 / I01–I10）](docs/交接/InsideAgent_2.0/InsideAgent_2.0_最终验收对账表.md)**
