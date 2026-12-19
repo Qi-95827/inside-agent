@@ -1,0 +1,72 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>InsideAgent · 证据对照实验室</title>
+<style>
+*{box-sizing:border-box}body{--ink:#192536;--sub:#526174;--line:#18253a21;--paper:#fff;--glass:#ffffffa8;--accent:#055cbf;--tint:#edf5ff;--bg:#edf2f8;--warn:#875008;margin:0;color:var(--ink);background:radial-gradient(ellipse at 10% 0%,#76b8fc35,transparent 55%),radial-gradient(ellipse at 100% 95%,#6bc6ad33,transparent 55%),var(--bg);min-height:100vh;font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+body.dark{--ink:#f1f4fc;--sub:#afbdcf;--line:#edf4ff26;--paper:#171e29;--glass:#17202dc9;--bg:#0b111b;--accent:#80baff;--tint:#20334a;--warn:#ffc87e;color-scheme:dark}
+header,main,footer{width:min(1100px,94%);margin:auto}header,footer,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{padding:30px 0}header strong{font-size:21px;letter-spacing:-.6px}i{background:var(--ink);color:var(--paper);border-radius:13px;padding:4px 12px;font-style:normal;font-weight:bold}.push{margin-left:auto}
+main,dialog{border:1px solid var(--line);box-shadow:0 24px 68px #17294414;border-radius:26px;overflow:hidden;background:var(--glass);backdrop-filter:blur(22px)}
+main{display:grid;grid-template-columns:246px minmax(0,1fr)}aside{padding:24px 14px}small,footer,aside p{font-size:13px;color:var(--sub)}aside p,aside small{display:block;margin:6px 12px 16px}
+button,select{font:inherit;font-size:14px;min-height:44px;cursor:pointer;border:1px solid var(--line);border-radius:13px;padding:8px 14px;background:var(--paper);color:inherit;max-width:100%}
+button:hover,button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+nav button{display:block;width:100%;background:none;border-color:transparent;text-align:left;margin-bottom:5px}
+nav button[aria-pressed=true]{background:var(--paper);box-shadow:0 2px 9px #1420350e;color:var(--accent);font-weight:600}
+hr{border:none;border-top:1px solid var(--line);margin:26px 0}article{padding:clamp(20px,3.6vw,48px);background:var(--paper);min-width:0}
+h1{font-size:clamp(24px,3vw,34px);line-height:1.35;letter-spacing:-.7px;margin:18px 0 10px}p{margin:8px 0 18px;color:var(--sub)}.k{color:var(--accent);font-weight:600;font-size:14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;border-block:1px solid var(--line);margin:24px 0 12px}.grid section{min-width:0;padding:22px 18px 20px 0;display:flex;flex-direction:column;align-items:flex-start}.grid section+section{padding-left:22px;border-left:1px solid var(--line)}
+h3{font-size:17px;margin:6px 0 12px}.grid button{margin-top:auto;color:var(--accent);border:none;background:none;padding:4px}
+code,pre{font:14px/1.8 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}code{display:block;margin-bottom:14px}
+.primary{background:#0764cf;color:white;border-color:transparent}.note{color:var(--warn);font-size:14px;margin:14px 0 24px}.quiz{background:var(--tint);padding:18px;border-radius:17px}.quiz p{margin:12px 0 0;color:var(--ink)}.quiz [aria-pressed=true]{outline:2px solid var(--accent)}details{margin-top:24px;color:var(--sub);font-size:14px}summary{cursor:pointer;padding:10px 0}footer{padding:18px 4px}dialog{background:var(--paper);color:var(--ink);width:min(620px,94%);max-height:86vh;overflow:auto;padding:24px}dialog::backdrop{background:#09132666}pre{padding:18px;background:var(--tint);border-radius:14px}
+@media(max-width:760px){main,.grid{grid-template-columns:1fr}nav{display:flex;overflow:auto}nav button{white-space:nowrap;width:auto}aside p,aside hr{display:none}aside{padding:12px}aside small{margin:0 8px 6px}.grid section+section{border-left:0;border-top:1px solid var(--line);padding-left:0}header{padding:16px 0}header small{display:none}.push{margin-left:auto}}
+</style>
+<header><i>∿</i><strong>InsideAgent</strong><small>运行　 /　 复盘</small><button id="theme" class="push">切换深色</button></header>
+<main><aside><small>设计试验 · 选择运行</small><nav id="nav"></nav><hr><small>如何试用</small><p>先做一次判断，再改变右侧的证据条件。观察哪句话必须撤回，哪一项依然成立。</p><p>所有材料均为合成示例。生产界面不会出现这些条件开关。</p></aside>
+<article><div class="row"><span class="k" id="kind"></span><label class="push"><small>模拟条件　</small><select id="variant"></select></label></div>
+<div id="view"></div></article></main><footer>2.2　 /　 交互设计原型　 ·　 本地合成数据，无模型调用，无任务写入</footer>
+<dialog id="source"><div class="row"><b id="path"></b><button class="push" onclick="this.closest('dialog').close()">关闭</button></div><pre id="json"></pre><small>合成字段节选 · 仅用于核对本次判断</small></dialog>
+<script>
+const $=id=>document.getElementById(id), cases=[
+['活动筛选',['只有文字资料','已绑定派发块','仅上游已送达'],{direct:[['晨读',true],['夜跑',false],['观星',true]],summary:'符合条件的有晨读、观星',binding:false}],
+['修改运费',['只有回读','旧版测试通过','同版测试通过','同版测试失败'],{changes:[['A','B'],['B','B'],['B','B']],verified:3,target:'B'}],
+['陌生任务 · 生成清单',['只有回读','旧版测试通过','同版测试通过','同版测试失败'],{changes:[['u7','u8']],verified:1,target:'u8'}],
+['陌生任务 · 插件问答',['只有文字答复','仅记录工具请求'],{text:'已经全部处理完毕。'}]]
+let n=0,lesson
+function data(){const f={...cases[n][2]},v=$('variant').selectedIndex
+if(f.direct){f.binding=v===1;if(v===2)delete f.summary}
+if(f.changes&&v)f.test={version:v===1?f.changes[0][0]:f.target,passed:v!==3,scope:'检查项 01'}
+if(f.text&&v)f.request='check_status'
+return f}
+function project(f){
+if(f.changes){
+ const c=f.changes.filter(([a,b])=>a!==b).length,t=f.test,same=t?.version===f.target
+ return ['写入与验证',!t?'回读匹配，行为仍待核对':!same?'通过检查的是旧版':t.passed?'目标版本通过了这项检查':'目标版本未通过这项检查',
+ f.changes.length+' 次成功写入，'+c+' 次改变了内容。目标版本为 '+f.target+'。',
+ ['写入工具','每次写入的版本',f.changes.map(a=>a.join(' → ')).join('\n')+'\n写后校验匹配 '+f.verified+' 次',{writes:f.changes,matched:f.verified}],
+ ['验证记录',t?t.scope:'没有可核对的测试记录',t?'版本 '+t.version+' · '+(t.passed?'通过':'未通过'):'仅凭回读，无法确认行为。',t||{testEvidence:'unknown'}],
+ same?'此结论只适用于已执行的检查范围。':'内容匹配只能说明写入后读到的版本相符。',
+ '哪份材料能证明目标版本通过了检查项 01？',same&&t.passed?1:2,
+ !same?(t?'检查版本与目标版本不同。':'还需要绑定到目标版本的测试结果。'):t.passed?'核对检查记录中的版本和结果，两项都吻合。':'版本一致，但检查结果是未通过。',
+ '写后校验关注保存结果。行为测试必须在可识别的版本上运行，并说明实际检查范围。']}
+if(f.direct){
+ const rows=f.direct.map(([name,enabled])=>({name,enabled}))
+ return ['交接与输入',f.binding?'上游摘要进入了汇总节点':f.summary?'两轮里看到了什么？':'交接已送达，能确认进入输入吗？',
+ '分析节点拿到了工具结果。'+(f.summary?'汇总节点的输入里有一段整理过的文字。':'当前只有接收记录。'),
+ ['分析节点 · 工具结果','读取回执',rows.map(x=>x.name+'     '+x.enabled).join('\n'),{role:'TOOL',data:{content:rows}}],
+ ['汇总节点 · '+(f.summary?'用户消息':'交接信封'),f.summary?'上游资料':'接收状态',f.summary||'已送达',f.summary?{role:'USER',dependencies:[{result:f.summary}],bound:f.binding}:{status:'DELIVERED'}],
+ f.binding?'已确认派发关联。收到摘要仍不代表汇总节点亲自执行了读取。':f.summary?'独立对照 · 尚未确认具体交接与输入块的绑定。':'送达记录不能代替派发记录。',
+ f.summary?'哪份材料能直接证明工具返回了 '+rows.length+' 条记录？':'哪份材料能证明汇总节点的模型输入包含了上游摘要？',f.summary?0:2,
+ f.summary?'工具回执列出了每一条记录。上游整理的文字不是独立读取。':'现有记录只能证明送达，还缺实际派发的输入块。',
+ '交接负责传递资料。上下文装配决定哪些内容进入本次请求。用同一依赖的派发引用才能连接这两个环节。']}
+return ['执行边界',f.request?'已发出请求，执行结果未知':'当前只看到一段答复','仅展示这次能核对的记录。',['模型输出','文字答复',f.text,{role:'ASSISTANT',text:f.text}],['工具记录',f.request?'请求':'缺少执行证据',f.request||'未见可核对回执',{request:f.request||null}],'模型的自述无法证明工具成功。',null,null,null,'真正的工具执行需要可定位的回执。只凭答复不能判断外部系统的状态。']}
+function render(){
+lesson=project(data())
+const [k,title,lead,a,b,note,q,answer,why,rule]=lesson
+$('kind').textContent=k
+$('view').innerHTML='<h1>'+title+'</h1><p>'+lead+'</p><div class="grid">'+[a,b].map(([tag,name,body],i)=>'<section><small>'+tag+'</small><h3>'+name+'</h3><code>'+body+'</code><button onclick="inspect('+i+')">查看材料 ↗</button></section>').join('')+'</div><div class="note">'+note+'</div><div id="practice">'+(q?'<button class="primary" onclick="ask()">我来判断</button>　<button onclick="ask(true)">直接看解释</button>':'本次记录不足以生成对照题。')+'</div><details><summary>为什么要区分这些记录？</summary>'+rule+'</details>'}
+function ask(skip=false){$('practice').innerHTML='<div class="quiz"><h3>'+lesson[6]+'</h3><div class="row">'+[lesson[3][1],lesson[4][1],'现有证据不能证明'].map((x,i)=>'<button onclick="judge('+i+')">'+x+'</button>').join('')+'</div><p id="feedback" role="status"></p></div>';if(skip)judge(-1);$('practice').querySelector('button').focus()}
+function judge(i){const ans=lesson[7];$('practice').querySelectorAll('button').forEach((b,j)=>b.setAttribute('aria-pressed',j===i));$('feedback').textContent=(i<0?'':i===ans?'判断正确。':'再核对一下。')+lesson[8]}
+function inspect(i){$('path').textContent=lesson[i+3][0];$('json').textContent=JSON.stringify(lesson[i+3][3],null,2);$('source').showModal()}
+function choose(i){n=i;$('nav').querySelectorAll('button').forEach((b,j)=>b.setAttribute('aria-pressed',i===j));$('variant').replaceChildren(...cases[i][1].map(x=>new Option(x)));render()}
+$('theme').onclick=()=>{$('theme').textContent=document.body.classList.toggle('dark')?'切换浅色':'切换深色'}
+$('variant').onchange=render
+cases.forEach(([title],i)=>{const b=document.createElement('button');b.textContent=title;b.onclick=()=>choose(i);$('nav').append(b)})
+choose(0)
+</script></html>

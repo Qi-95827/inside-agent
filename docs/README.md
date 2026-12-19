@@ -1,9 +1,10 @@
 # InsideAgent 文档中心
 
-## 版本对照（2026-12-15）
+## 版本对照（2026-12-19）
 
 | 版本 | 状态与用途 | 基线与入口 |
 |---|---|---|
+| 2.2 · 教学对照与来源增强 | **工程实现、规则模块拆分、语义材料阅读与隔离实机验收已完成**（默认开关关闭，待外部云端/PG 复核、200% 缩放/读屏与真人试用） · [交接总览](交接/InsideAgent_2.2/README.md) · [概要](概要设计/InsideAgent_2.2_教学对照概要设计.md) · [详细设计](详细设计/InsideAgent_2.2/README.md) | [产品](产品文档/InsideAgent_2.2/README.md) · [交互](产品文档/InsideAgent_2.2/交互与视觉.md) · [选题与验收](产品文档/InsideAgent_2.2/自动选题与验收.md) · [原型](产品文档/InsideAgent_2.2/lab.html) |
 | 2.1.0-rc.1 · 发布候选 | [交付记录](交接/InsideAgent_2.1/发布候选说明.md) · [概要](概要设计/InsideAgent_2.1_教学投影概要设计.md) · [详细设计](详细设计/InsideAgent_2.1_教学投影详细设计.md) · 以真实变化组织讲解，支持缺证降级 | [产品与交互入口](产品文档/InsideAgent_2.1/README.md) · [自动讲解规则](产品文档/InsideAgent_2.1/自动讲解规则与验收.md) · [可改输入原型](产品文档/InsideAgent_2.1/lab.html) |
 | 1.x · M4 | 历史基线，`master @ d3120b9`。保留进阶工作台能力与历史真实运行兼容读取 | Flyway [H2 V1–V23](../backend/src/main/resources/db/migration/) · [PostgreSQL + pgvector V1–V13](../backend/src/main/resources/db/migration-pg/) · [M1–M4 技术设计](架构设计/InsideAgent_技术架构与详细设计文档_M1-M4.md) |
 | 2.0 · C 阶段封板 | **工程开发、默认入口切换、0-Key 下线与全量自动化门禁已完成**（待真人 10 人教学迁移验收与外部云端/Ollama 实跑补证）。新手教学优先，真实模型启动小任务，因果阅读器、全量证据阅读、单条件 Dry-Run 实验与九大机制索引，继承 1.0 双主题液态玻璃 | Flyway [H2 V1–V26](../backend/src/main/resources/db/migration/) · [PostgreSQL + pgvector V1–V16](../backend/src/main/resources/db/migration-pg/) · [产品需求文档](产品文档/InsideAgent_2.0_Harness交互式实验室_PRD.md) · [最终工程交付报告](交接/InsideAgent_2.0/InsideAgent_2.0_最终工程交付报告.md) |
