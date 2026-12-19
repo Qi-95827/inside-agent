@@ -16,12 +16,17 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import dev.workbench.domain.CaseStatus;
 
 /** 运行固定种子集；实际模型和工具仍由现有 AgentScope 链路调用。 */
 @Service
 public class EvaluationService {
+  private static final Logger log = LoggerFactory.getLogger(EvaluationService.class);
   private final EvaluationRepository evaluations;
   private final RunService runs;
   private final RunStateStore records;
@@ -112,7 +117,23 @@ public class EvaluationService {
       created = true;
       activeBatch = id;
       cancellationRequested = false;
-      executor.submit(() -> execute(id, suite, config));
+      Authentication capturedAuth =
+          SecurityContextHolder.getContext() == null
+              ? null
+              : SecurityContextHolder.getContext().getAuthentication();
+      executor.submit(
+          () -> {
+            var previousContext = SecurityContextHolder.getContext();
+            var asyncContext = SecurityContextHolder.createEmptyContext();
+            if (capturedAuth != null) asyncContext.setAuthentication(capturedAuth);
+            SecurityContextHolder.setContext(asyncContext);
+            try {
+              execute(id, suite, config);
+            } finally {
+              if (previousContext != null) SecurityContextHolder.setContext(previousContext);
+              else SecurityContextHolder.clearContext();
+            }
+          });
       audit.record(
           "EVALUATION_START",
           "EVALUATION_BATCH",
@@ -152,7 +173,7 @@ public class EvaluationService {
         synchronized (this) {
           if (cancellationRequested) break;
           evaluations.startCase(batchId, sample);
-          runId = runs.create(request(sample, batchId, config));
+          runId = runs.createForEvaluationSeed(request(sample, batchId, config));
           evaluations.attachRun(batchId, sample, runId);
           currentRun = runId;
         }
@@ -171,6 +192,7 @@ public class EvaluationService {
       Thread.currentThread().interrupt();
       finalStatus = EvaluationStatus.INTERRUPTED;
     } catch (Exception e) {
+      log.error("Evaluation batch {} failed", batchId, e);
       finalStatus = EvaluationStatus.FAILED;
     } finally {
       synchronized (this) {

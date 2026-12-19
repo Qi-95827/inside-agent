@@ -407,13 +407,6 @@ export function S03HandoffBanner({ card }: { card: TeachingCard }) {
   );
 }
 
-export interface S06ContextCacheModel {
-  localFacts: TeachingKeyed[];
-  vendorFacts: TeachingKeyed[];
-  billingSource: string | null;
-  hideKeys: string[];
-}
-
 const S06_LOCAL_KEYS = new Set([
   'teaching.s06.fact.inputTokens',
   'teaching.s06.fact.prefixBlocks',
@@ -422,6 +415,14 @@ const S06_LOCAL_KEYS = new Set([
   'teaching.s06.fact.prefixFullyMatched',
   'teaching.s06.fact.firstCallNotZero',
   'teaching.s06.fact.prefixNotRecorded'
+]);
+
+const S06_COMPACTION_KEYS = new Set([
+  'teaching.s06.fact.compactionTier',
+  'teaching.s06.fact.contextBudget',
+  'teaching.s06.fact.compactionStages',
+  'teaching.s06.fact.compactionActions',
+  'teaching.s06.fact.segmentBreakdown'
 ]);
 
 const S06_VENDOR_KEYS = new Set([
@@ -433,12 +434,23 @@ const S06_VENDOR_KEYS = new Set([
   'teaching.s06.fact.localVendorSeparate'
 ]);
 
-/** S06 分栏展示本地前缀诊断与供应商缓存上报（缺失保持未上报，不补 0）。 */
+export interface S06ContextCacheModel {
+  localFacts: TeachingKeyed[];
+  vendorFacts: TeachingKeyed[];
+  compactionFacts: TeachingKeyed[];
+  billingSource: string | null;
+  hideKeys: string[];
+}
+
+/** S06 分栏展示本地前缀诊断、供应商缓存上报及上下文预算与压缩轨迹（缺失保持未上报，不补 0）。 */
 export function s06ContextCacheView(card: TeachingCard): S06ContextCacheModel | null {
   if (card.ruleKey !== 'S06') return null;
   const localFacts = card.facts.filter(fact => S06_LOCAL_KEYS.has(fact.key));
   const vendorFacts = card.facts.filter(fact => S06_VENDOR_KEYS.has(fact.key));
-  if (localFacts.length === 0 && vendorFacts.length === 0) return null;
+  const compactionFacts = card.facts.filter(fact => S06_COMPACTION_KEYS.has(fact.key));
+  if (localFacts.length === 0 && vendorFacts.length === 0 && compactionFacts.length === 0) {
+    return null;
+  }
 
   const billingSource =
     findSlot(card, 'teaching.s06.fact.vendorCacheHit', 'source') ??
@@ -447,9 +459,13 @@ export function s06ContextCacheView(card: TeachingCard): S06ContextCacheModel | 
     findSlot(card, 'teaching.s06.fact.vendorCacheUnreported', 'source');
 
   const hideKeys = Array.from(
-    new Set([...localFacts.map(f => f.key), ...vendorFacts.map(f => f.key)])
+    new Set([
+      ...localFacts.map(f => f.key),
+      ...vendorFacts.map(f => f.key),
+      ...compactionFacts.map(f => f.key)
+    ])
   );
-  return { localFacts, vendorFacts, billingSource, hideKeys };
+  return { localFacts, vendorFacts, compactionFacts, billingSource, hideKeys };
 }
 
 export function S06ContextCacheView({
@@ -560,6 +576,35 @@ export function S06ContextCacheView({
           )}
         </Box>
       </Box>
+
+      {model.compactionFacts.length > 0 && (
+        <Box
+          data-testid="s06-compaction-section"
+          sx={{
+            mt: 1,
+            p: 1.15,
+            borderRadius: 1.5,
+            bgcolor: 'background.paper',
+            border: '1px solid',
+            borderColor: 'divider'
+          }}
+        >
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ fontWeight: 650, display: 'block', mb: 0.6 }}
+          >
+            {t('teaching.s06.group.compaction')}
+          </Typography>
+          <Stack spacing={0.55} component="ul" sx={{ m: 0, pl: 2.25 }}>
+            {model.compactionFacts.map((fact, idx) => (
+              <Typography component="li" variant="body2" key={`${fact.key}:${idx}`}>
+                <KeyedText keyed={fact} />
+              </Typography>
+            ))}
+          </Stack>
+        </Box>
+      )}
     </Box>
   );
 }
@@ -616,7 +661,8 @@ export function s07MemoryView(card: TeachingCard): GroupedMechanismModel | null 
       keys: new Set([
         'teaching.s07.fact.memoryId',
         'teaching.s07.fact.memoryTypeVersion',
-        'teaching.s07.fact.memoryInjectedFromAdapter'
+        'teaching.s07.fact.memoryInjectedFromAdapter',
+        'teaching.s07.fact.contentExcerpt'
       ])
     },
     {
@@ -628,6 +674,11 @@ export function s07MemoryView(card: TeachingCard): GroupedMechanismModel | null 
         'teaching.s07.fact.memoryReasonNotRecorded',
         'teaching.s07.fact.otherMemoryMatches'
       ])
+    },
+    {
+      id: 'candidates',
+      titleKey: 'teaching.s07.group.candidates',
+      keys: new Set(['teaching.s07.fact.candidateSummary', 'teaching.s07.fact.droppedCandidateRow'])
     }
   ]);
 }
@@ -643,7 +694,8 @@ export function s09SubagentView(card: TeachingCard): GroupedMechanismModel | nul
         'teaching.s09.fact.depth',
         'teaching.s09.fact.purpose',
         'teaching.s09.fact.purposeMissing',
-        'teaching.s09.fact.toolCalls'
+        'teaching.s09.fact.toolCalls',
+        'teaching.s09.fact.grantedTools'
       ])
     },
     {
@@ -654,6 +706,16 @@ export function s09SubagentView(card: TeachingCard): GroupedMechanismModel | nul
         'teaching.s09.fact.subagentTokens',
         'teaching.s09.fact.subagentCost',
         'teaching.s09.fact.reliabilityBoundary'
+      ])
+    },
+    {
+      id: 'boundary',
+      titleKey: 'teaching.s09.group.boundary',
+      keys: new Set([
+        'teaching.s09.fact.inputExcerpt',
+        'teaching.s09.fact.outputExcerpt',
+        'teaching.s09.fact.parentAdoptionObserved',
+        'teaching.s09.fact.parentAdoptionUnverified'
       ])
     }
   ]);

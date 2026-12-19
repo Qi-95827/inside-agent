@@ -8,6 +8,34 @@
 
 > **2026-12-19 按真实动作可达性续作（优先于上方旧计数）**：HANDOFF 不再是空对照：新采集运行用真实来源行生成 S03「已绑定派生」主卡（上游整理文本、接收尝试实际 USER 输入块、工具引用与真实执行边界）；无来源行的旧运行明确 `UNBOUND`，仅并列独立材料。动作局部优先级改为 HANDOFF→S03、TOOL_REQUEST→S04（含首轮无工具回执的请求事实卡）、TOOL_EXECUTION→S05、模型派发有观测时→S06（有界测试覆盖），终点全局排序不变。`TeachingPage.related` 保留首屏两项摘要之外的全部候选；前端折叠「全部相关项」按 cardId+snapshotToken 读取完整卡。旧真实 shipping 写入动作 `act_tc_5c2be306…` 的浏览器第一落点已是 S05 CAS 主卡（期望/实际 SHA-256 并排、检查记录、E01）；E01 返回会重新打开同一动作的 S05。专项回归：后端 `mvn -B clean test` **1452 tests / 0 failures / 0 errors / 22 skipped / BUILD SUCCESS**（新增手交单元 3、真实链路 IT 1）；前端五门禁全过 **141 files / 994 tests**。证据与未覆盖边界见 [实机验证第14节](<实机验证/README.md>)。**仍未完成**：D01–D14 最终总验收、PG/Docker/性能/原生200%/读屏/真人教学；旧真实运行没有历史 origin 行，不补猜；新双角色绑定证据来自测试启用的确定性 DemoModel，不冒充生产真实模型新运行。
 
+> **2026-12-19 续作二十三（最新：全面工程差距闭环 — 默认开关开启、S06–S09 深层内核审计与压缩来源传递、零 Key 真内核演示引擎、前端三栏同步/原位行级 Diff/跨步追踪、PG16+Docker 35/35 与开箱实机验收全绿）**：
+> - **后端默认开启与模块化收口**：`application.properties` 默认开启 `teaching.enabled=true` 与 `teaching.capture-origins=true`（保留 `teaching.blind-template-ids=activities-v1`）；将 1,027 行的 `TeachingModelOriginRules.java` 拆分为 `TeachingModelOriginRules.java`（460 行）与 `TeachingWorkflowOriginRules.java`（581 行），全模块规则类均控制在 ~770 行以内。
+> - **S06 / S07 / S08 / S09 深层机制采集与压缩来源传递**：
+>   - **S06**：新增 `ModelCallContextMetadata` 轻量三列投影（绝不加载 64KB 正文大列），在 `TeachingSnapshotLoader` 同一 `REPEATABLE_READ` 事务中加载，S06 正式展示真实压缩层级、上下文预算节省、L1/L2/L3 动作及本地估算分段 Token（诚实标注非供应商账单）；
+>   - **S07 & S09**：新增双库等价增量迁移 **H2 `V28__v22_mechanism_audit_facts.sql`** 与 **PG `V18__v22_mechanism_audit_facts.sql`**（`run_memory_audit_candidates` 与 `subagent_delegation_audits`，全有界 `VARCHAR`、零 `@Lob`、脱敏后 ≤240 码点），打通 `MemoryRetrievalService.retrieveWithAudit`（入选/低相关淘汰/Top-K 截断审计）与 `ReadOnlySubagentRunner`（真实授予只读工具名、脱敏输入/输出摘要与基于已验证证据链的父采纳状态观测）；
+>   - **S08 & 压缩传递 (`01 §2.2`)**：`ContextMessage`/`ContextCheckpointBuilder`/`ControlledModel` 实现 L2 摘要检查点 `AgentInput.Origin` 父并集传递（统一降级 `DERIVED_FROM`、`receiptKey=null`、去重 ≤64 条，与 `summaryDerivedMsgMetadata` 合并互不覆盖）；补充 S08 真实 `RunCheckpointStore` + 恢复事件 + `CostReservationEntity` 端到端集成测试；
+>   - **写前/写后密码学精确锚定**：`TeachingRuleSupport.attachWriteDiffMaterials` 通过 `ResourceVersion.decode` 校验 64 位 SHA-256 精确匹配 `READ RESULT` 与本次 `WRITE INPUT`，同步挂载至 `W01` 与 `S05` 放行卡。
+> - **零 Key 真内核演示引擎与严格模式 `LOCAL_AGENT_V2` 修复**：
+>   - 新增 `LessonLaunchService.BUILTIN_DEMO_CONNECTION_ID = "builtin-demo-harness"`（默认开关 `workbench.lesson.allow-builtin-demo=true`，不削弱外部 HTTP 的 `workbench.model.allow-mock-runs=false` M1 策略），增强 `DemoModel` 遵循真实 `ToolSchema` 驱动 `activities.json` 只读分析与 `shipping.js` 真实 CAS 修复写入；
+>   - 修复 `EvaluationService` 在严格模式下因后台线程被 `ModelPolicyService` 拦截且缺失 `SecurityContextHolder` 导致的 10ms `FAILED`/`INTERRUPTED` 缺陷，补充 `createForEvaluationSeed` 受控内部通道与异常堆栈日志。
+> - **前端体验跃升与窄屏修复**：
+>   - 首页 F01/F02 新增「免 Key 体验（本机确定性内核）」入口与诚实演示徽章；
+>   - `TeachingContrastPanel` ↔ `ReaderInspectorPane` 实现三栏实时同步（1440px 打开对照自动停靠并跟随切换卡片）；
+>   - 新增 `WriteInlineDiffSection` + `lineDiff.ts`（LCS 400 行硬上限、默认折叠零自动请求、`epoch` + `AbortController` 防竞态、无 `data.content` 工具信封诚实降级、去重防自比）；
+>   - 新增「跟着这份结果」`ResultTrailBar` 与 `ActionRail` 链路高亮/筛选（严格基于服务端 `relations.confirmed`，零文本相似猜边）；
+>   - 修复 `TopBar` 390px EN 语言按钮折行（`nowrap` + `flexShrink: 0`）与 `EvalLabPage` 390px `<Tabs>` 溢出；中英词典扩至 **3,956 键 1:1 完全对齐**（397 个后端 `teaching.*` 键与全部 16 项新增槽位 100% 匹配）。
+> - **全量多环境回归与干净打包（全部实跑 EXIT 0）**：
+>   - **前端五门禁**：`format:check`、`lint`、`typecheck`、`vitest --maxWorkers=4` **146 files / 1,024 tests passed**、`vite build` 24.65s；
+>   - **后端 H2 全量打包**：`mvn -B clean package` **1,471 tests / 0 failures / 0 errors / 23 skipped / BUILD SUCCESS**（`ArchitectureGuardTest` 8/8）；显式 `ReaderEvidenceChainIT` **1/1 passed**；
+>   - **隔离 PostgreSQL 16 + pgvector（V1–V18）与 Docker 门控全量实跑**：拉起临时隔离 `pgvector/pgvector:pg16` 容器（端口 `55432`，用后销毁）实跑全部 7 个专项测试类（`BugDockerIntegrationTest` 4、`BugDynamicWorkflowIntegrationTest` 21、`BugWorkflowIntegrationTest` 1、`LegacyBugReadOnlyCompatibilityIntegrationTest` 1、`PostgresPgVectorIntegrationTest` 5、`PostgresReaderInputOriginIntegrationTest` 1、`SchemaSegmentUpgradeTest` 2）→ **35 / 35 PASS，0 failures，0 errors，0 skipped，BUILD SUCCESS（02:20）**；
+>   - **最终干净 JAR**：`target/agent-workbench-2.1.0-rc.1.jar`（**99,283,743 bytes**，2026-12-19 20:17:53，SHA-256 `493d9e7a4e8e297cbdc22547216487772cad5d0fb326059264552541c927acfc`）。
+> - **最终 JAR 开箱实机浏览器端到端验收（`http://127.0.0.1:18099`，临时隔离 H2，零 `--teaching.enabled` 启动参数、零 API Key、零外部模型桩）**：
+>   - 免 Key 入口一键启动 `shipping-v1`（真实写入修复 `shipping.js`）与 `activities-v1`（只读 `INDEPENDENT` 盲测 + 3 行语义表格预览）；
+>   - 1440×900 亮/暗双主题验证三栏检视实时同步（`S05` → `V01` → `W01`）、`W01`/`S05` 展开原位行级 Diff 高亮 `+1 / -0` 新增修复行、「跟着这份结果」沿验证证据定位 `3 步` 与左侧 `ActionRail` 3 处 `链路` 徽标；
+>   - `/#/evaluations` 触发 `LOCAL_AGENT_V2` 于 `2.69s` 结算为 `COMPLETED`（**4/4 全部 `PASSED`**，4 条均具真实 `runId`）；
+>   - 390×844 英文（`EN`）下 `topbar-language-toggle` `58.11×30px` 不折行、右侧账号头像 `right=382px <= 390px`、`/#/evaluations` 零页面级横向溢出；`720×450` 等效 200% 缩放视口零横向溢出；全程 0 JS 控制台报错、0 意外 4xx/5xx；隔离进程与临时库已清理干净。
+> - **仅剩的人类专项未验收项（保持 100% 诚实不替代）**：10 名真实新手人类学习者的无引导探索性试用与读屏器（NVDA/VoiceOver）真机无障碍实测；工作区改动尚未执行 `git commit` / `git push`，`backend/cp.txt` 与未跟踪规划文档均未触碰。
+
 > **2026-12-19 续作二十二（最新：01–04 契约收口、Figma 第 06 页视觉主次对齐、全量回归与隔离实机浏览器闭环验收）**：
 > - **后端 01 §3 / D02 同键异载 A/B/A 冲突撤回与读侧透出**：修复 `EvidenceLedgerService.persistInputOrigins` 同批 `A→B→A` 抹掉冲突及跨批异载不撤回旧绑定的缺陷——引入 `conflictedKeys` 与 `conflictedOrigin(...)`，同批或跨批同键异载立即撤掉争议绑定并落库 `relation_kind="CONFLICT"`、`receipt_key=null`，已冲突键永久保持冲突不被后续写入覆盖；同步修复 `TeachingHandoffRules`（S03）与 `TeachingModelOriginRules`（S04）接受并显式输出 `relation="CONFLICT"`、无 `prompt` 的冲突卡（绝不静默丢回 `UNBOUND` 或干净 `DERIVED_FROM`）。
 > - **后端 D03 / D12 / D13 契约测试闭环**：新增 `TeachingContractVerificationTest`（3/3 通过）与扩充 `EvidenceLedgerServiceTest`（11/11）、`TeachingApiIntegrationTest`（5/5）：覆盖 `D02` 冲突透出、`D03` 伪造 `USER` 文本（假 `toolCallId`/`dependencies`/`approved`/`PASS`）零新增可信边与零伪验收、`D12` **2,000 动作 / 2,400 块**后端投影压测（`OUTCOME p50=53ms, p95=79ms | ACTION p50=59ms, p95=78ms`，`others.size()<=2`）、`D13` 真实 Spring/H2 下 7 张核心表与 `runs.status`/`max(events.run_seq)` 零副作用断言。

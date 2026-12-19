@@ -24,8 +24,8 @@ class FlywayMigrationCompatibilityTest {
   void emptyDatabaseAppliesBothMigrationsAndCreatesFullSchema() {
     var db = database("empty");
     migrate(db, flyway(db));
-    assertEquals("27", flyway(db).info().current().getVersion().getVersion());
-    assertEquals(116, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
+    assertEquals("28", flyway(db).info().current().getVersion().getVersion());
+    assertEquals(118, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.COLUMNS", "TABLE_NAME='COST_RESERVATIONS' AND COLUMN_NAME='PRICE_VERSION_ID'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.COLUMNS", "TABLE_NAME='TASKS' AND COLUMN_NAME='RUNTIME_RAG_ENABLED'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.COLUMNS", "TABLE_NAME='TASKS' AND COLUMN_NAME='LOCALE'"));
@@ -33,8 +33,10 @@ class FlywayMigrationCompatibilityTest {
     assertEquals(1, count(db, "INFORMATION_SCHEMA.COLUMNS", "TABLE_NAME='RUN_MEMORY_REFERENCES' AND COLUMN_NAME='SCORE'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='USER_MCP_SERVERS'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='USER_MCP_TOOLS'"));
-    assertEquals(116, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
+    assertEquals(118, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='READER_INPUT_ORIGINS'"));
+    assertEquals(1, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='RUN_MEMORY_AUDIT_CANDIDATES'"));
+    assertEquals(1, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='SUBAGENT_DELEGATION_AUDITS'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='MODEL_CALL_PAYLOADS'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='TOOL_CALL_TRACES'"));
     assertEquals(1, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND TABLE_NAME='RUN_FORKS'"));
@@ -192,7 +194,7 @@ class FlywayMigrationCompatibilityTest {
 
     migrate(db, flyway(db));
 
-    assertEquals("27", flyway(db).info().current().getVersion().getVersion());
+    assertEquals("28", flyway(db).info().current().getVersion().getVersion());
     assertEquals(
         1,
         count(
@@ -213,8 +215,8 @@ class FlywayMigrationCompatibilityTest {
     var db = database("double-startup");
     migrate(db, flyway(db));
     migrate(db, flyway(db));
-    assertEquals("27", flyway(db).info().current().getVersion().getVersion());
-    assertEquals(116, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
+    assertEquals("28", flyway(db).info().current().getVersion().getVersion());
+    assertEquals(118, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
   }
 
   @Test
@@ -232,8 +234,8 @@ class FlywayMigrationCompatibilityTest {
             + ";DB_CLOSE_ON_EXIT=FALSE";
     var db = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
     migrate(db, flyway(db));
-    assertEquals("27", flyway(db).info().current().getVersion().getVersion());
-    assertEquals(116, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
+    assertEquals("28", flyway(db).info().current().getVersion().getVersion());
+    assertEquals(118, count(db, "INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA='PUBLIC' AND lower(TABLE_NAME)<>'flyway_schema_history'"));
     assertTrue(db.queryForObject("SELECT COUNT(*) FROM tasks", Integer.class) >= 0);
     org.junit.jupiter.api.Assumptions.assumeTrue(
         db.queryForObject("SELECT COUNT(*) FROM tasks", Integer.class) >= 1,
@@ -286,7 +288,7 @@ class FlywayMigrationCompatibilityTest {
         "2026-01-01T00:00:01Z");
 
     migrate(db, flyway(db));
-    assertEquals("27", flyway(db).info().current().getVersion().getVersion());
+    assertEquals("28", flyway(db).info().current().getVersion().getVersion());
     assertEquals(
         1,
         db.queryForObject(
@@ -321,16 +323,23 @@ class FlywayMigrationCompatibilityTest {
         var in16 =
             getClass()
                 .getClassLoader()
-                .getResourceAsStream("db/migration-pg/V16__v20_lesson_launch.sql")) {
+                .getResourceAsStream("db/migration-pg/V16__v20_lesson_launch.sql");
+        var in18 =
+            getClass()
+                .getClassLoader()
+                .getResourceAsStream("db/migration-pg/V18__v22_mechanism_audit_facts.sql")) {
       assertNotNull(in14);
       assertNotNull(in15);
       assertNotNull(in16);
+      assertNotNull(in18);
       for (String rawStmt :
           (new String(in14.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
                   + "\n"
                   + new String(in15.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
                   + "\n"
-                  + new String(in16.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8))
+                  + new String(in16.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+                  + "\n"
+                  + new String(in18.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8))
               .split(";")) {
         String cleaned =
             java.util.Arrays.stream(rawStmt.split("\\R"))
@@ -344,6 +353,12 @@ class FlywayMigrationCompatibilityTest {
         1, count(pgSyntax, "INFORMATION_SCHEMA.TABLES", "TABLE_NAME='EVIDENCE_RECORDS'"));
     assertEquals(1, count(pgSyntax, "INFORMATION_SCHEMA.TABLES", "TABLE_NAME='READER_HEADS'"));
     assertEquals(1, count(pgSyntax, "INFORMATION_SCHEMA.TABLES", "TABLE_NAME='LESSON_LAUNCH'"));
+    assertEquals(
+        1,
+        count(pgSyntax, "INFORMATION_SCHEMA.TABLES", "TABLE_NAME='RUN_MEMORY_AUDIT_CANDIDATES'"));
+    assertEquals(
+        1,
+        count(pgSyntax, "INFORMATION_SCHEMA.TABLES", "TABLE_NAME='SUBAGENT_DELEGATION_AUDITS'"));
   }
 
   private static JdbcTemplate database(String name) {

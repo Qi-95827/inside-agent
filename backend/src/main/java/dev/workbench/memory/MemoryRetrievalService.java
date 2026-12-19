@@ -6,6 +6,7 @@ import dev.workbench.framework.memory.MemoryEmbeddingProvider;
 import dev.workbench.framework.memory.MemoryMatch;
 import dev.workbench.framework.memory.MemorySearchQuery;
 import dev.workbench.framework.memory.MemoryVectorIndex;
+import dev.workbench.framework.trace.SensitiveDataMasker;
 import dev.workbench.persistence.entity.MemoryRecordEntity;
 import dev.workbench.persistence.repository.MemoryRecordRepository;
 import java.time.Duration;
@@ -30,7 +31,22 @@ import org.springframework.stereotype.Service;
 public class MemoryRetrievalService {
   private static final double MIN_RELEVANCE = 0.12;
   private static final int VECTOR_CANDIDATES = 20;
+  private static final int MAX_AUDIT_CANDIDATES = 20;
+  private static final int MAX_EXCERPT_CODE_POINTS = 240;
   private static final ObjectMapper JSON = new ObjectMapper();
+
+  /** 单条记忆检索审计候选：包含入选与淘汰原因，正文摘要已脱敏且不超过 240 码点。 */
+  public record AuditCandidate(
+      String memoryId,
+      int memoryVersion,
+      String memoryType,
+      String disposition,
+      double totalScore,
+      String reasonCode,
+      String contentExcerpt) {}
+
+  /** 带完整候选/淘汰审计的混合召回结果。 */
+  public record RetrievalAudit(List<MemoryMatch> matches, List<AuditCandidate> candidates) {}
 
   private final MemoryRecordRepository records;
   private final List<MemoryEmbeddingProvider> embeddings;
@@ -59,8 +75,13 @@ public class MemoryRetrievalService {
    * Top-N ∪ 向量下推 Top-N，余弦只对这批有限 id 计算， 其余行向量分记为 0，由 BM25 与结构化权重决定排序。
    */
   public List<MemoryMatch> retrieve(String workspaceId, MemorySearchQuery query) {
+    return retrieveWithAudit(workspaceId, query).matches();
+  }
+
+  /** 带完整候选与淘汰审计的召回入口（S07）；按分数降序最多保留 20 条脱敏候选。 */
+  public RetrievalAudit retrieveWithAudit(String workspaceId, MemorySearchQuery query) {
     var summaries = records.summarizeByWorkspaceAndStatus(workspaceId, MemoryStatus.ACTIVE);
-    if (summaries.isEmpty()) return List.of();
+    if (summaries.isEmpty()) return new RetrievalAudit(List.of(), List.of());
     Instant now = Instant.now();
     var provider = provider();
     float[] queryVector = null;
@@ -88,10 +109,17 @@ public class MemoryRetrievalService {
     }
     var ranked = HybridRanker.rank(inputs, query.text());
     var matches = new ArrayList<MemoryMatch>();
+    var belowThreshold = new ArrayList<AuditCandidate>();
     boolean vectorActive = queryVector != null;
     for (var summary : summaries) {
       var score = ranked.get(summary.getId());
       if (score == null) continue;
+      double path = pathOverlap(summary.getPathPatternsJson(), query.pathPatterns());
+      double recency = recency(summary.getUpdatedAt(), now);
+      double confidence = Math.max(0, Math.min(1, summary.getConfidence()));
+      double semantic = vectorActive ? 0.40 * score.bm25() + 0.60 * score.vector() : score.bm25();
+      double total =
+          0.45 * score.rrf() + 0.30 * semantic + 0.10 * path + 0.10 * recency + 0.05 * confidence;
       // 冷启动硬门槛：词法或语义至少一侧真正相关，否则时间与置信度不得单独抬分。
       // 例外：用户显式确认且未限定路径的 SEMANTIC 项目约定属于“全局常驻背景”，始终允许注入；
       // 带路径限定的约定仍必须与当前授权文件相关。
@@ -99,13 +127,25 @@ public class MemoryRetrievalService {
           summary.getSource() == dev.workbench.domain.MemorySource.USER_CONFIRMED
               && summary.getMemoryType() == dev.workbench.framework.memory.MemoryType.SEMANTIC
               && !hasScopedPaths(summary.getPathPatternsJson());
-      if (!curated && Math.max(score.bm25(), score.vector()) < MIN_RELEVANCE) continue;
-      double path = pathOverlap(summary.getPathPatternsJson(), query.pathPatterns());
-      double recency = recency(summary.getUpdatedAt(), now);
-      double confidence = Math.max(0, Math.min(1, summary.getConfidence()));
-      double semantic = vectorActive ? 0.40 * score.bm25() + 0.60 * score.vector() : score.bm25();
-      double total =
-          0.45 * score.rrf() + 0.30 * semantic + 0.10 * path + 0.10 * recency + 0.05 * confidence;
+      String typeName = summary.getMemoryType() == null ? null : summary.getMemoryType().name();
+      String excerpt = maskedExcerpt(summary.getContent());
+      if (!curated && Math.max(score.bm25(), score.vector()) < MIN_RELEVANCE) {
+        belowThreshold.add(
+            new AuditCandidate(
+                summary.getId(),
+                summary.getVersion(),
+                typeName,
+                "BELOW_MIN_RELEVANCE",
+                total,
+                String.format(
+                    Locale.ROOT,
+                    "max(bm25=%.2f,vec=%.2f)<%.2f",
+                    score.bm25(),
+                    score.vector(),
+                    MIN_RELEVANCE),
+                excerpt));
+        continue;
+      }
       matches.add(
           new MemoryMatch(
               summary.getId(),
@@ -125,10 +165,45 @@ public class MemoryRetrievalService {
               summary.getContent(),
               summary.getVersion()));
     }
-    return matches.stream()
-        .sorted((left, right) -> Double.compare(right.totalScore(), left.totalScore()))
-        .limit(Math.min(query.limit(), 5))
-        .toList();
+    var sortedMatches =
+        matches.stream()
+            .sorted((left, right) -> Double.compare(right.totalScore(), left.totalScore()))
+            .toList();
+    int topK = Math.min(query.limit(), 5);
+    var selected = sortedMatches.stream().limit(topK).toList();
+    var audit = new ArrayList<AuditCandidate>();
+    for (int i = 0; i < sortedMatches.size(); i++) {
+      var m = sortedMatches.get(i);
+      String disposition = i < topK ? "INJECTED" : "TOP_K_TRUNCATED";
+      String reason = i < topK ? "SELECTED_TOP_K" : "RANK_" + (i + 1) + "_EXCEEDS_LIMIT_" + topK;
+      audit.add(
+          new AuditCandidate(
+              m.memoryId(),
+              m.memoryVersion(),
+              m.memoryType() == null ? null : m.memoryType().name(),
+              disposition,
+              m.totalScore(),
+              reason,
+              maskedExcerpt(m.content())));
+    }
+    audit.addAll(belowThreshold);
+    audit.sort(
+        (left, right) -> {
+          int byScore = Double.compare(right.totalScore(), left.totalScore());
+          if (byScore != 0) return byScore;
+          return left.memoryId().compareTo(right.memoryId());
+        });
+    var boundedAudit = audit.stream().limit(MAX_AUDIT_CANDIDATES).toList();
+    return new RetrievalAudit(selected, boundedAudit);
+  }
+
+  private static String maskedExcerpt(String raw) {
+    if (raw == null || raw.isBlank()) return "";
+    String masked = SensitiveDataMasker.mask(raw).strip();
+    int count = masked.codePointCount(0, masked.length());
+    if (count <= MAX_EXCERPT_CODE_POINTS) return masked;
+    int end = masked.offsetByCodePoints(0, MAX_EXCERPT_CODE_POINTS);
+    return masked.substring(0, end);
   }
 
   /** 候选集 = 词法 Top-N ∪ 向量下推命中；整体规模有上界，保证不会加载整库向量。 */

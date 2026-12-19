@@ -15,6 +15,7 @@ import {
 import { modelConnectionsApi } from '../../api/modelConnections';
 
 vi.mock('../../api/lessons', () => ({
+  BUILTIN_DEMO_CONNECTION_ID: 'builtin-demo-harness',
   lessonsApi: {
     list: vi.fn(),
     preview: vi.fn(),

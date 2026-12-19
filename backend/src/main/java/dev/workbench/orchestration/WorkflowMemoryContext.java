@@ -87,9 +87,14 @@ class WorkflowMemoryContext {
             + String.join("\n", task.constraints())
             + "\n"
             + String.join("\n", task.acceptanceCriteria());
+    var queryObj = new MemorySearchQuery(query, task.fileScopes(), 5);
+    var audit = retrieval.retrieveWithAudit(task.workspaceId(), queryObj);
+    // 兼容仅 stub 旧 retrieve(...) 方法的测试替身；真实 Spring Bean 始终返回完整审计对象。
     var matches =
-        retrieval.retrieve(task.workspaceId(), new MemorySearchQuery(query, task.fileScopes(), 5));
+        audit != null ? audit.matches() : retrieval.retrieve(task.workspaceId(), queryObj);
+    var candidates = audit != null ? audit.candidates() : List.<MemoryRetrievalService.AuditCandidate>of();
     memories.recordLoad(runId, task.workspaceId(), matches);
+    memories.recordAuditCandidates(runId, null, candidates);
     var context = toContext(matches);
     evidence.event(
         runId,

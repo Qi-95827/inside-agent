@@ -559,9 +559,45 @@ final class TeachingBudgetSubagentRules {
                     List.of(basisId))));
       }
       draft.facts.add(keyed("teaching.s09.fact.reliabilityBoundary"));
-      draft.limits.add(keyed("teaching.s09.limit.noInputOrReturn"));
-      draft.limits.add(keyed("teaching.s09.limit.noGrantInheritance"));
-      draft.limits.add(keyed("teaching.s09.limit.successNotAdoption"));
+      var audit = findSubagentAudit(index, entry);
+      boolean hasGrantAudit =
+          audit != null
+              && audit.grantedToolsJson() != null
+              && !audit.grantedToolsJson().isBlank();
+      boolean hasExcerptAudit =
+          audit != null
+              && ((audit.inputExcerpt() != null && !audit.inputExcerpt().isBlank())
+                  || (audit.outputExcerpt() != null && !audit.outputExcerpt().isBlank()));
+      if (hasGrantAudit) {
+        draft.facts.add(
+            keyed(
+                "teaching.s09.fact.grantedTools",
+                slot("tools", "TEXT", audit.grantedToolsJson(), List.of(basisId))));
+      }
+      if (audit != null && audit.inputExcerpt() != null && !audit.inputExcerpt().isBlank()) {
+        draft.facts.add(
+            keyed(
+                "teaching.s09.fact.inputExcerpt",
+                slot("excerpt", "TEXT", audit.inputExcerpt(), List.of(basisId))));
+      }
+      if (audit != null && audit.outputExcerpt() != null && !audit.outputExcerpt().isBlank()) {
+        draft.facts.add(
+            keyed(
+                "teaching.s09.fact.outputExcerpt",
+                slot("excerpt", "TEXT", audit.outputExcerpt(), List.of(basisId))));
+      }
+      String adoptionRef = verifiedSubagentAdoptionRef(index, entry.subagentCallId());
+      if (adoptionRef != null) {
+        draft.facts.add(
+            keyed(
+                "teaching.s09.fact.parentAdoptionObserved",
+                slot("ref", "TEXT", adoptionRef, List.of(basisId))));
+      } else {
+        draft.facts.add(keyed("teaching.s09.fact.parentAdoptionUnverified"));
+      }
+      if (!hasExcerptAudit) draft.limits.add(keyed("teaching.s09.limit.noInputOrReturn"));
+      if (!hasGrantAudit) draft.limits.add(keyed("teaching.s09.limit.noGrantInheritance"));
+      if (adoptionRef == null) draft.limits.add(keyed("teaching.s09.limit.successNotAdoption"));
       var options =
           List.of(
               new Option(
@@ -603,6 +639,56 @@ final class TeachingBudgetSubagentRules {
       draft.ready = true;
       out.add(draft.build());
     }
+  }
+
+  private static dev.workbench.store.TeachingSnapshot.SubagentDelegationAuditFact
+      findSubagentAudit(TeachingEvidenceIndex index, dev.workbench.store.SubagentLedgerStore.Entry entry) {
+    var audits = index.snapshot.subagentAudits();
+    if (audits == null || audits.isEmpty() || entry == null) return null;
+    for (var audit : audits) {
+      if (audit == null) continue;
+      if (entry.id() != null && entry.id().equals(audit.subagentLedgerId())) return audit;
+    }
+    for (var audit : audits) {
+      if (audit == null) continue;
+      if (entry.subagentCallId() != null
+          && !entry.subagentCallId().isBlank()
+          && entry.subagentCallId().equals(audit.subagentCallId())) {
+        return audit;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * 仅基于已验证的证据块与证据链接判断子任务回执是否真正流入父模型输入；绝不靠正文相似度猜测采纳。
+   */
+  private static String verifiedSubagentAdoptionRef(
+      TeachingEvidenceIndex index, String subagentCallId) {
+    if (subagentCallId == null || subagentCallId.isBlank()) return null;
+    for (var rec : index.recordsInTrustedOrder) {
+      if (!"MODEL_CALL".equals(rec.sourceKind()) || !"INPUT".equals(rec.direction())) continue;
+      for (var block : index.blocks(rec.recordId(), rec.revision())) {
+        if ("TOOL_RESULT".equals(block.blockKind())
+            && subagentCallId.equals(block.sourceToolCallId())) {
+          return rec.recordId() + "#" + block.blockId();
+        }
+      }
+    }
+    for (var link : index.validLinks) {
+      var src = index.record(link.fromRecordId(), link.fromRevision());
+      var dst = index.record(link.toRecordId(), link.toRevision());
+      if (src != null
+          && dst != null
+          && "TOOL_CALL".equals(src.sourceKind())
+          && subagentCallId.equals(src.sourceId())
+          && "MODEL_CALL".equals(dst.sourceKind())
+          && "INPUT".equals(dst.direction())
+          && link.toBlockId() != null) {
+        return dst.recordId() + "#" + link.toBlockId();
+      }
+    }
+    return null;
   }
 
   private static ActionRef s09ParentAnchor(TeachingEvidenceIndex index, String parentNodeId) {

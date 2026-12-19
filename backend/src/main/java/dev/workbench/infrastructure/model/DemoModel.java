@@ -173,11 +173,15 @@ public final class DemoModel implements Model {
         toolName = privateSearch;
         input = Map.of("query", fileScopes.isEmpty() ? "a" : "a");
       } else {
+        toolName = workspaceAvailable ? "read_authorized_file" : "inspect_simulated_issue";
+        boolean schemaHasPath =
+            tools == null || tools.isEmpty()
+                ? fileScopes.size() > 1
+                : toolSchemaHasProperty(tools, toolName, "path");
         input =
-            workspaceAvailable && fileScopes.size() > 1
+            workspaceAvailable && schemaHasPath && !fileScopes.isEmpty()
                 ? Map.of("path", fileScopes.getFirst())
                 : Map.of();
-        toolName = workspaceAvailable ? "read_authorized_file" : "inspect_simulated_issue";
       }
       String content;
       try {
@@ -204,6 +208,70 @@ public final class DemoModel implements Model {
             .toList();
     if (results.isEmpty() || !isSuccessfulToolResult(results.getLast()))
       return Flux.error(new IllegalStateException("模拟模型未收到成功的工具结果。"));
+    boolean canWriteFile =
+        tools.stream().anyMatch(schema -> "write_authorized_file".equals(schema.getName()));
+    boolean alreadyWrote =
+        results.stream().anyMatch(r -> "write_authorized_file".equals(r.getName()));
+    // 真实教学工作区内容分支：仅在读取到了真实的 activities.json 或 shipping.js 载荷时启用。
+    if (workspaceAvailable && canWriteFile && !alreadyWrote && role == AgentRole.CODER) {
+      var readData = extractFileReadData(results.getLast());
+      if (readData != null && isShippingFile(fileScopes, readData.content())) {
+        String fixed = fixShippingBug(readData.content());
+        if (fixed != null && readData.sha256() != null && !readData.sha256().isBlank()) {
+          var args = new java.util.LinkedHashMap<String, Object>();
+          if (toolSchemaHasProperty(tools, "write_authorized_file", "path")
+              && !fileScopes.isEmpty()) {
+            args.put("path", fileScopes.getFirst());
+          }
+          args.put("expectedSha256", readData.sha256());
+          args.put("content", fixed);
+          String writeArgsJson;
+          try {
+            writeArgsJson = JSON.writeValueAsString(args);
+          } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            return Flux.error(new IllegalStateException("无法构造 CAS 写入参数。", e));
+          }
+          return Flux.just(
+              ChatResponse.builder()
+                  .content(
+                      List.of(
+                          ToolUseBlock.builder()
+                              .id("mock-tool-" + (callIndex + 1))
+                              .name("write_authorized_file")
+                              .input(args)
+                              .content(writeArgsJson)
+                              .build()))
+                  .build());
+        }
+      }
+    }
+    if (workspaceAvailable && alreadyWrote) {
+      String newSha = extractWriteAfterSha(results.getLast());
+      String writeSummary =
+          english()
+              ? "Summary: updated shipping.js via CAS write so empty cart returns 0 and non-empty returns 8."
+                  + (newSha == null ? "" : " New sha256: " + newSha)
+                  + " Verification tests are still required."
+              : "已通过 CAS 写前校验修改 shipping.js：空购物车返回 0、非空返回 8。"
+                  + (newSha == null ? "" : " 写后摘要：" + newSha + "。")
+                  + " 仍需审查与测试验证。";
+      return Flux.just(
+          ChatResponse.builder()
+              .content(List.of(TextBlock.builder().text(writeSummary).build()))
+              .build());
+    }
+    if (workspaceAvailable && !canWriteFile && isActivitiesFile(fileScopes)) {
+      var readData = extractFileReadData(results.getLast());
+      if (readData != null) {
+        String activitiesSummary = summarizeActivities(readData.content(), english());
+        if (activitiesSummary != null) {
+          return Flux.just(
+              ChatResponse.builder()
+                  .content(List.of(TextBlock.builder().text(activitiesSummary).build()))
+                  .build());
+        }
+      }
+    }
     String allText = textOf(messages);
     boolean revision = allText.contains("REVISE_REQUIRED") && allText.contains("criticFeedback");
     return Flux.just(
@@ -270,5 +338,120 @@ public final class DemoModel implements Model {
       }
     }
     return false;
+  }
+
+  private record FileReadData(String content, String sha256) {}
+
+  private static boolean toolSchemaHasProperty(
+      List<ToolSchema> tools, String toolName, String propertyName) {
+    if (tools == null || toolName == null || propertyName == null) return false;
+    for (var schema : tools) {
+      if (schema == null || !toolName.equals(schema.getName())) continue;
+      Map<String, Object> params = schema.getParameters();
+      if (params == null) return false;
+      Object props = params.get("properties");
+      if (props instanceof Map<?, ?> propMap) return propMap.containsKey(propertyName);
+      return false;
+    }
+    return false;
+  }
+
+  private static FileReadData extractFileReadData(ToolResultBlock result) {
+    if (result == null || result.getOutput() == null) return null;
+    for (var block : result.getOutput()) {
+      if (!(block instanceof TextBlock text) || text.getText() == null) continue;
+      try {
+        var root = JSON.readTree(text.getText());
+        if (root != null && root.isTextual()) root = JSON.readTree(root.asText());
+        if (root == null || !"SUCCEEDED".equals(root.path("status").asText())) continue;
+        var data = root.path("data");
+        if (data.isObject() && data.has("content") && data.get("content").isTextual()) {
+          String sha =
+              data.has("sha256") && data.get("sha256").isTextual()
+                  ? data.get("sha256").asText()
+                  : null;
+          return new FileReadData(data.get("content").asText(), sha);
+        }
+      } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+        // 忽略非 JSON 回执。
+      }
+    }
+    return null;
+  }
+
+  private static String extractWriteAfterSha(ToolResultBlock result) {
+    if (result == null || result.getOutput() == null) return null;
+    for (var block : result.getOutput()) {
+      if (!(block instanceof TextBlock text) || text.getText() == null) continue;
+      try {
+        var root = JSON.readTree(text.getText());
+        if (root != null && root.isTextual()) root = JSON.readTree(root.asText());
+        if (root == null || !"SUCCEEDED".equals(root.path("status").asText())) continue;
+        var data = root.path("data");
+        if (data.has("afterSha256") && data.get("afterSha256").isTextual())
+          return data.get("afterSha256").asText();
+        if (data.has("sha256") && data.get("sha256").isTextual())
+          return data.get("sha256").asText();
+      } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+        // 忽略非 JSON 回执。
+      }
+    }
+    return null;
+  }
+
+  private static boolean isActivitiesFile(List<String> scopes) {
+    return scopes != null && scopes.stream().anyMatch(p -> p != null && p.endsWith("activities.json"));
+  }
+
+  private static boolean isShippingFile(List<String> scopes, String content) {
+    if (scopes != null && scopes.stream().anyMatch(p -> p != null && p.endsWith("shipping.js")))
+      return true;
+    return content != null && content.contains("function shipping(");
+  }
+
+  private static String fixShippingBug(String content) {
+    if (content == null || content.isBlank()) return null;
+    if (content.contains("function shipping(items)")
+        && content.contains("return 8;")
+        && !content.contains("items.length === 0")) {
+      return content.replace(
+          "return 8;", "if (!Array.isArray(items) || items.length === 0) return 0;\n  return 8;");
+    }
+    if (content.contains("amount > 100")) {
+      return content.replace("amount > 100", "amount >= 100");
+    }
+    return null;
+  }
+
+  private static String summarizeActivities(String content, boolean english) {
+    if (content == null || content.isBlank()) return null;
+    try {
+      var array = JSON.readTree(content);
+      if (array == null || !array.isArray()) return null;
+      var enabled = new java.util.ArrayList<String>();
+      var disabled = new java.util.ArrayList<String>();
+      for (var item : array) {
+        String name = item.path("name").asText("");
+        if (name.isBlank()) continue;
+        if (item.path("enabled").asBoolean(false)) enabled.add(name);
+        else disabled.add(name);
+      }
+      if (english) {
+        return "Read-only inspection of activities.json complete (no file modified). "
+            + "Enabled: "
+            + String.join(", ", enabled)
+            + ". Disabled: "
+            + String.join(", ", disabled)
+            + ".";
+      }
+      return "已完成只读读取 activities.json（未修改任何文件）。"
+          + "已启用（enabled=true）："
+          + String.join("、", enabled)
+          + "；未启用（enabled=false）："
+          + String.join("、", disabled)
+          + "。";
+    } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+      return null;
+    }
   }
 }

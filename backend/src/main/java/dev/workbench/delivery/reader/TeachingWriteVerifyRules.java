@@ -222,6 +222,10 @@ final class TeachingWriteVerifyRules {
                 "ACTION");
         draft.addMaterial(material);
       }
+      if (latest.comparable() && !latest.conflict()) {
+        attachWriteDiffMaterials(
+            draft, index, latest.tool(), latest.action(), latest.before(), latest.resource());
+      }
       var allBasis = new ArrayList<String>();
       for (var probe : active) allBasis.add(writeBasisByExecution.get(probe.tool().id()));
       List<String> proofBasis = List.copyOf(allBasis);

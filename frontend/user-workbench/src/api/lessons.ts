@@ -8,6 +8,8 @@ const post = clientPost as <T>(
   options?: RequestOptions
 ) => Promise<T>;
 
+export const BUILTIN_DEMO_CONNECTION_ID = 'builtin-demo-harness';
+
 export interface StarterFileView {
   path: string;
   content: string;
@@ -79,7 +81,7 @@ export interface LessonPreviewResponse {
   providerType: string;
   providerLabel: string;
   modelName: string;
-  endpointCategory: 'CLOUD_BYOK' | 'LOCAL_OLLAMA' | string;
+  endpointCategory: 'CLOUD_BYOK' | 'LOCAL_OLLAMA' | 'BUILTIN_DEMO_HARNESS' | string;
   stages: PreviewStageView[];
   multiTurnPossible: boolean;
   outboundContentCategories: string[];

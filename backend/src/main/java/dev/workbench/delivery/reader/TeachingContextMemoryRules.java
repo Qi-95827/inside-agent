@@ -1,19 +1,24 @@
 package dev.workbench.delivery.reader;
 
 import static dev.workbench.delivery.reader.TeachingRuleSupport.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.workbench.delivery.reader.TeachingDtos.BasisDto;
 import dev.workbench.delivery.reader.TeachingDtos.KeyedDto;
 import dev.workbench.delivery.reader.TeachingDtos.MaterialDto;
 import dev.workbench.delivery.reader.TeachingPromptSupport.Option;
+import dev.workbench.framework.context.ContextBreakdown;
 import dev.workbench.framework.context.PromptPrefixAnalyzer;
+import dev.workbench.persistence.repository.view.ModelCallContextMetadata;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.TreeMap;
 
 /** 本地前缀与供应商缓存（S06）及记忆注入（S07）教学规则。 */
 final class TeachingContextMemoryRules {
+  private static final ObjectMapper JSON = new ObjectMapper();
   private TeachingContextMemoryRules() {}
 
   // ---------------------------------------------------------------------------------------------
@@ -30,36 +35,50 @@ final class TeachingContextMemoryRules {
     // 每个实际留有前缀/供应商缓存观测的模型派发都应有自己的 S06 入口；不能只让全运行“最完整的一条”可见。
     // 仍只读取真实字段：没有观测的派发不生成候选、不借用其它模型的数据，也不因此改变全局排序。
     var observed = new ArrayList<dev.workbench.persistence.repository.view.ModelData>();
+    var ctxMetaByModel = index.snapshot.contextMetadataByModelCall();
     for (var model : index.models) {
       if (model == null || model.id() == null || model.id().isBlank()) continue;
-      if (!hasS06Observation(model)) continue;
+      var ctxMeta = ctxMetaByModel.get(model.id());
+      if (!hasS06Observation(model, ctxMeta)) continue;
       observed.add(model);
     }
     observed.sort(
-        Comparator.comparingInt(TeachingContextMemoryRules::s06Score)
+        Comparator.comparingInt(
+                (dev.workbench.persistence.repository.view.ModelData m) ->
+                    s06Score(m, ctxMetaByModel.get(m.id())))
             .reversed()
             .thenComparing(dev.workbench.persistence.repository.view.ModelData::id));
     for (var chosen : observed) addS06One(index, out, chosen);
   }
 
-  private static int s06Score(dev.workbench.persistence.repository.view.ModelData model) {
+  private static int s06Score(
+      dev.workbench.persistence.repository.view.ModelData model, ModelCallContextMetadata ctxMeta) {
     int score = 0;
     if (model.localPrefixHitRatio() != null) score += 2;
     if (model.vendorCacheHitTokens() != null) score += 2;
     if (model.vendorCacheMissTokens() != null) score += 1;
     if (model.vendorCacheWriteTokens() != null) score += 1;
     if (model.prefixBreakBlockIndex() != null) score += 1;
+    if (hasContextMeta(ctxMeta)) score += 2;
     return score;
   }
 
+  private static boolean hasContextMeta(ModelCallContextMetadata ctxMeta) {
+    return ctxMeta != null
+        && ((ctxMeta.compactionTier() != null && !ctxMeta.compactionTier().isBlank())
+            || (ctxMeta.contextBreakdownJson() != null
+                && !ctxMeta.contextBreakdownJson().isBlank()));
+  }
+
   private static boolean hasS06Observation(
-      dev.workbench.persistence.repository.view.ModelData model) {
+      dev.workbench.persistence.repository.view.ModelData model, ModelCallContextMetadata ctxMeta) {
     return model.localPrefixHitRatio() != null
         || model.vendorCacheHitTokens() != null
         || model.vendorCacheMissTokens() != null
         || model.vendorCacheWriteTokens() != null
         || model.prefixBreakBlockIndex() != null
-        || (model.prefixSha256() != null && !model.prefixSha256().isBlank());
+        || (model.prefixSha256() != null && !model.prefixSha256().isBlank())
+        || hasContextMeta(ctxMeta);
   }
 
   private static void addS06One(
@@ -256,10 +275,83 @@ final class TeachingContextMemoryRules {
     if (ratio != null || vendorHit != null) {
       draft.facts.add(keyed("teaching.s06.fact.localVendorSeparate"));
     }
+    var ctxMeta = index.snapshot.contextMetadataByModelCall().get(chosen.id());
+    ContextBreakdown breakdown = parseContextBreakdown(ctxMeta);
+    String tierText =
+        ctxMeta != null && ctxMeta.compactionTier() != null && !ctxMeta.compactionTier().isBlank()
+            ? ctxMeta.compactionTier().strip()
+            : (breakdown != null ? breakdown.appliedTier().name() : null);
+    if (tierText != null) {
+      draft.facts.add(
+          keyed(
+              "teaching.s06.fact.compactionTier",
+              slot("tier", "ENUM", tierText, List.of(basisId))));
+    }
+    if (breakdown != null) {
+      draft.facts.add(
+          keyed(
+              "teaching.s06.fact.contextBudget",
+              slot("beforeTokens", "COUNT", Integer.toString(breakdown.beforeTokens()), List.of(basisId)),
+              slot("afterTokens", "COUNT", Integer.toString(breakdown.totalEstimatedTokens()), List.of(basisId)),
+              slot("limit", "COUNT", Integer.toString(breakdown.modelContextLimit()), List.of(basisId)),
+              slot("savedTokens", "COUNT", Integer.toString(breakdown.savedTokens()), List.of(basisId)),
+              slot("savedPercent", "COUNT", Integer.toString(breakdown.savedPercent()), List.of(basisId))));
+      var detail = breakdown.detail();
+      if (detail.tokensAfterL1() != null || detail.tokensAfterL2() != null) {
+        draft.facts.add(
+            keyed(
+                "teaching.s06.fact.compactionStages",
+                slot("before", "COUNT", Integer.toString(breakdown.beforeTokens()), List.of(basisId)),
+                slot(
+                    "afterL1",
+                    "TEXT",
+                    detail.tokensAfterL1() == null ? "-" : Integer.toString(detail.tokensAfterL1()),
+                    List.of(basisId)),
+                slot(
+                    "afterL2",
+                    "TEXT",
+                    detail.tokensAfterL2() == null ? "-" : Integer.toString(detail.tokensAfterL2()),
+                    List.of(basisId)),
+                slot(
+                    "final",
+                    "COUNT",
+                    Integer.toString(breakdown.totalEstimatedTokens()),
+                    List.of(basisId))));
+      }
+      if (!detail.offloads().isEmpty()
+          || detail.mergedMessageCount() > 0
+          || !detail.protectedToolCallIds().isEmpty()) {
+        draft.facts.add(
+            keyed(
+                "teaching.s06.fact.compactionActions",
+                slot("offloads", "COUNT", Integer.toString(detail.offloads().size()), List.of(basisId)),
+                slot("merged", "COUNT", Integer.toString(detail.mergedMessageCount()), List.of(basisId)),
+                slot(
+                    "protectedPairs",
+                    "COUNT",
+                    Integer.toString(detail.protectedToolCallIds().size()),
+                    List.of(basisId))));
+      }
+      if (!breakdown.segmentTokens().isEmpty()) {
+        var sortedSegments = new TreeMap<>(breakdown.segmentTokens());
+        var parts = new ArrayList<String>(sortedSegments.size());
+        for (var entry : sortedSegments.entrySet()) {
+          parts.add(entry.getKey() + "=" + entry.getValue());
+        }
+        draft.facts.add(
+            keyed(
+                "teaching.s06.fact.segmentBreakdown",
+                slot("segments", "TEXT", String.join(", ", parts), List.of(basisId))));
+      }
+    }
     draft.limits.add(keyed("teaching.s06.limit.localBlockOnly"));
     draft.limits.add(keyed("teaching.s06.limit.cacheNotSavings"));
-    draft.limits.add(keyed("teaching.s06.limit.contextCompositionMissing"));
-    draft.limits.add(keyed("teaching.s06.limit.noCompactionInference"));
+    if (breakdown != null) {
+      draft.limits.add(keyed("teaching.s06.limit.estimatedTokensNotVendor"));
+    } else {
+      draft.limits.add(keyed("teaching.s06.limit.contextCompositionMissing"));
+      draft.limits.add(keyed("teaching.s06.limit.noCompactionInference"));
+    }
     if (ratio != null && vendorHit != null) {
       var options =
           List.of(
@@ -309,6 +401,20 @@ final class TeachingContextMemoryRules {
     }
     draft.ready = true;
     out.add(draft.build());
+  }
+
+  private static ContextBreakdown parseContextBreakdown(ModelCallContextMetadata ctxMeta) {
+    if (ctxMeta == null
+        || ctxMeta.contextBreakdownJson() == null
+        || ctxMeta.contextBreakdownJson().isBlank()) {
+      return null;
+    }
+    try {
+      return JSON.readValue(ctxMeta.contextBreakdownJson(), ContextBreakdown.class);
+    } catch (Exception ignored) {
+      // 损坏或旧版本不兼容 JSON 静默降级为无分段明细，绝不阻断教学卡片渲染。
+      return null;
+    }
   }
 
   private static String s06Ratio(Double ratio) {
@@ -432,9 +538,75 @@ final class TeachingContextMemoryRules {
                   "teaching.s07.fact.otherMemoryMatches",
                   slot("count", "COUNT", Integer.toString(matches.size() - 1), List.of(basisId))));
         }
-        draft.limits.add(keyed("teaching.s07.limit.noCandidates"));
-        draft.limits.add(keyed("teaching.s07.limit.noContent"));
-        draft.limits.add(keyed("teaching.s07.limit.scoreNotImpact"));
+        var auditRows = index.snapshot.memoryAuditCandidates();
+        boolean hasAudit = auditRows != null && !auditRows.isEmpty();
+        if (hasAudit) {
+          var matchedAudit =
+              auditRows.stream()
+                  .filter(
+                      c ->
+                          memoryId.equals(c.memoryId())
+                              && c.memoryVersion() == match.version())
+                  .findFirst()
+                  .orElse(null);
+          if (matchedAudit != null
+              && matchedAudit.contentExcerpt() != null
+              && !matchedAudit.contentExcerpt().isBlank()) {
+            draft.facts.add(
+                keyed(
+                    "teaching.s07.fact.contentExcerpt",
+                    slot("excerpt", "TEXT", matchedAudit.contentExcerpt(), List.of(basisId))));
+          }
+          long injectedCount =
+              auditRows.stream().filter(c -> "INJECTED".equals(c.disposition())).count();
+          var dropped =
+              auditRows.stream()
+                  .filter(c -> !"INJECTED".equals(c.disposition()))
+                  .sorted(
+                      Comparator.comparingDouble(
+                              dev.workbench.store.TeachingSnapshot.MemoryAuditCandidateFact
+                                  ::totalScore)
+                          .reversed()
+                          .thenComparing(
+                              dev.workbench.store.TeachingSnapshot.MemoryAuditCandidateFact::id))
+                  .toList();
+          draft.facts.add(
+              keyed(
+                  "teaching.s07.fact.candidateSummary",
+                  slot("total", "COUNT", Integer.toString(auditRows.size()), List.of(basisId)),
+                  slot("injected", "COUNT", Long.toString(injectedCount), List.of(basisId)),
+                  slot("dropped", "COUNT", Integer.toString(dropped.size()), List.of(basisId))));
+          for (int di = 0; di < Math.min(3, dropped.size()); di++) {
+            var row = dropped.get(di);
+            String dScore = String.format(Locale.ROOT, "%.4f", row.totalScore());
+            draft.facts.add(
+                keyed(
+                    "teaching.s07.fact.droppedCandidateRow",
+                    slot("rank", "COUNT", Integer.toString(di + 1), List.of(basisId)),
+                    slot("memory", "TEXT", row.memoryId(), List.of(basisId)),
+                    slot("score", "TEXT", dScore, List.of(basisId)),
+                    slot("disposition", "ENUM", row.disposition(), List.of(basisId)),
+                    slot(
+                        "reason",
+                        "TEXT",
+                        row.reasonCode() == null || row.reasonCode().isBlank()
+                            ? "UNKNOWN"
+                            : row.reasonCode(),
+                        List.of(basisId)),
+                    slot(
+                        "excerpt",
+                        "TEXT",
+                        row.contentExcerpt() == null || row.contentExcerpt().isBlank()
+                            ? "-"
+                            : row.contentExcerpt(),
+                        List.of(basisId))));
+          }
+          draft.limits.add(keyed("teaching.s07.limit.scoreNotImpact"));
+        } else {
+          draft.limits.add(keyed("teaching.s07.limit.noCandidates"));
+          draft.limits.add(keyed("teaching.s07.limit.noContent"));
+          draft.limits.add(keyed("teaching.s07.limit.scoreNotImpact"));
+        }
         var options =
             List.of(
                 new Option(

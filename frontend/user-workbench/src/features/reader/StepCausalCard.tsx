@@ -1,5 +1,5 @@
 import { Alert, Box, Button, ButtonBase, CircularProgress, Stack, Typography } from '@mui/material';
-import { ArrowLeft, ArrowRight, ArrowUpRight, Eye, GitCompare } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Eye, GitCompare, GitFork } from 'lucide-react';
 import type {
   ReaderActionDetail,
   ReaderActionSummary,
@@ -40,6 +40,8 @@ interface Props {
   onSelectStep: (action: ReaderActionSummary) => void;
 
   onOpenCompare: () => void;
+  onFollowResultTrail?: () => void;
+  resultTrailLoading?: boolean;
 }
 
 /** 先读真实变化，再沿本次实例查原始依据。 */
@@ -65,7 +67,9 @@ export default function StepCausalCard({
   template,
   context,
   onExperiment,
-  onOpenCompare
+  onOpenCompare,
+  onFollowResultTrail,
+  resultTrailLoading = false
 }: Props) {
   const { t } = useI18n();
 
@@ -328,6 +332,18 @@ export default function StepCausalCard({
           >
             {t('learn.traceDown')}
           </Button>
+          {onFollowResultTrail && (
+            <Button
+              size="small"
+              variant="text"
+              startIcon={<GitFork size={13} />}
+              onClick={onFollowResultTrail}
+              disabled={resultTrailLoading}
+              data-testid="follow-result-trail-btn"
+            >
+              {t('reader.trail.followBtn')}
+            </Button>
+          )}
         </Stack>
       )}
       <Box

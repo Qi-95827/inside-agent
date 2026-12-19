@@ -19,6 +19,7 @@ import {
   type ReaderRecordSummary,
   type ReaderRelationEdge,
   type ReaderRelationsResponse,
+  type TeachingCard,
   type TeachingFocus,
   type RunMechanismIndex
 } from '../../api/reader';
@@ -34,6 +35,7 @@ import MechanismIndexView from './MechanismIndexView';
 import PayloadReaderModal, { type PayloadReaderViewMode } from './PayloadReaderModal';
 import PendingCommandBar from './PendingCommandBar';
 import ExperimentLabView from './ExperimentLabView';
+import ResultTrailBar from './ResultTrailBar';
 import TeachingContrastPanel, { type TeachingMaterialOpenRequest } from './TeachingContrastPanel';
 
 interface Props {
@@ -145,10 +147,53 @@ export default function ReaderPageShell({
   const [contrastOpen, setContrastOpen] = useState(false);
   const [contrastFocus, setContrastFocus] = useState<TeachingFocus>({ kind: 'OUTCOME' });
   const [contrastSession, setContrastSession] = useState(0);
+  const [activeTeachingCard, setActiveTeachingCard] = useState<TeachingCard | null>(null);
   const [teachingAssisted, setTeachingAssisted] = useState<Set<string>>(() => new Set());
   const contrastLauncherRef = useRef<HTMLButtonElement | null>(null);
   // 只有从对照卡上的实验入口离开时才记录返回目标；返回时恢复同一动作的 S05，而不是旧的总览焦点。
   const contrastReturnFocusRef = useRef<TeachingFocus | null>(null);
+  const inspectorDismissedRef = useRef(false);
+
+  // 「跟着这份结果」跨轮真实数据追踪状态与独立生命周期守卫
+  const [resultTrail, setResultTrail] = useState<{
+    active: boolean;
+    loading: boolean;
+    error: string;
+    anchorActionId: string | null;
+    actionIds: string[];
+    onlyTrail: boolean;
+  }>({
+    active: false,
+    loading: false,
+    error: '',
+    anchorActionId: null,
+    actionIds: [],
+    onlyTrail: false
+  });
+  const trailEpochRef = useRef(0);
+  const trailAbortRef = useRef<AbortController | null>(null);
+
+  const clearResultTrail = useCallback(() => {
+    trailEpochRef.current += 1;
+    trailAbortRef.current?.abort();
+    trailAbortRef.current = null;
+    setResultTrail({
+      active: false,
+      loading: false,
+      error: '',
+      anchorActionId: null,
+      actionIds: [],
+      onlyTrail: false
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      trailEpochRef.current += 1;
+      trailAbortRef.current?.abort();
+      trailAbortRef.current = null;
+    };
+  }, []);
 
   const [accessLost, setAccessLost] = useState(false);
   useEffect(() => {
@@ -158,12 +203,15 @@ export default function ReaderPageShell({
       setAccessLost(true);
       requestEpochRef.current += 1;
       detailAbortRef.current?.abort();
+      clearResultTrail();
       setSelectedDetail(null);
       setRelations(null);
       setPayloadModal({ open: false, record: null, initialTab: 'payload' });
       setExperimentPreset('E01');
       setContrastOpen(false);
+      setActiveTeachingCard(null);
       contrastReturnFocusRef.current = null;
+      inspectorDismissedRef.current = false;
       setTeachingAssisted(new Set());
       dispatch({ type: 'RESET_FOR_RUN', runId, accountEpoch });
       queryClient.removeQueries({
@@ -173,13 +221,14 @@ export default function ReaderPageShell({
     };
     window.addEventListener('reader-access-lost', revoke);
     return () => window.removeEventListener('reader-access-lost', revoke);
-  }, [identity, accountEpoch, runId, queryClient]);
+  }, [identity, accountEpoch, runId, queryClient, clearResultTrail]);
 
   // 切换运行或账号变化时清理所有状态与在途请求
   useEffect(() => {
     requestEpochRef.current += 1;
     detailAbortRef.current?.abort();
     detailAbortRef.current = null;
+    clearResultTrail();
     dispatch({ type: 'RESET_FOR_RUN', runId, accountEpoch });
     setNavTab('run');
     setMechFocusTopic(null);
@@ -193,10 +242,12 @@ export default function ReaderPageShell({
     setPayloadModal({ open: false, record: null, initialTab: 'payload' });
     setExperimentPreset('E01');
     setContrastOpen(false);
+    setActiveTeachingCard(null);
     contrastReturnFocusRef.current = null;
+    inspectorDismissedRef.current = false;
     setContrastFocus({ kind: 'OUTCOME' });
     setTeachingAssisted(new Set());
-  }, [runId, accountEpoch, identity]);
+  }, [runId, accountEpoch, identity, clearResultTrail]);
 
   const overviewQuery = useQuery<ReaderOverview>({
     queryKey: ['reader', 'overview', identity, accountEpoch, runId],
@@ -515,13 +566,123 @@ export default function ReaderPageShell({
     setContrastFocus(focus);
     setContrastSession(value => value + 1);
     setContrastOpen(true);
+    if (isWideThreeCol && !inspectorDismissedRef.current) {
+      setDrawerInspectorOpen(true);
+    }
   };
 
   const closeContrast = useCallback(() => {
     contrastReturnFocusRef.current = null;
     setContrastOpen(false);
+    setActiveTeachingCard(null);
     window.requestAnimationFrame(() => contrastLauncherRef.current?.focus());
   }, []);
+
+  const handleActiveCardChange = useCallback((card: TeachingCard | null) => {
+    setActiveTeachingCard(card);
+  }, []);
+
+  // 「跟着这份结果」：并发查询上下游已验证边（仅使用 confirmed），绝不按文本相似猜边。
+  const handleFollowResultTrail = useCallback(async () => {
+    pin();
+    const records = selectedDetail?.records ?? [];
+    const primaryRecord =
+      records.find(r => r.direction === 'RESULT' || r.direction === 'OUTPUT') ?? records[0];
+    if (!primaryRecord || !selectedAction) return;
+
+    trailAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    trailAbortRef.current = ctrl;
+    const epoch = ++trailEpochRef.current;
+
+    const anchorActionId = selectedAction.actionId;
+    const blockId =
+      primaryRecord.blocks?.find(b => b.sourceToolCallId)?.blockId ??
+      primaryRecord.blocks?.[0]?.blockId ??
+      null;
+
+    setResultTrail({
+      active: true,
+      loading: true,
+      error: '',
+      anchorActionId,
+      actionIds: [anchorActionId],
+      onlyTrail: false
+    });
+
+    try {
+      const anchor = {
+        recordId: primaryRecord.recordId,
+        revision: primaryRecord.revision,
+        blockId
+      };
+      const [upRes, downRes] = await Promise.all([
+        readerApi.relations(runId, { anchor, direction: 'UPSTREAM' }, { signal: ctrl.signal }),
+        readerApi.relations(runId, { anchor, direction: 'DOWNSTREAM' }, { signal: ctrl.signal })
+      ]);
+      if (epoch !== trailEpochRef.current || ctrl.signal.aborted) return;
+
+      const hitIds = new Set<string>([anchorActionId]);
+      const matchAction = (endpoint: ReaderRelationEdge['from']) =>
+        actions.find(
+          act =>
+            act.actionId === endpoint.sourceId ||
+            (endpoint.sourceKind === 'MODEL_CALL' &&
+              act.kind === 'MODEL_CALL' &&
+              act.args.modelCallId === endpoint.sourceId &&
+              act.args.dispatchOrdinal === endpoint.dispatchOrdinal) ||
+            (endpoint.sourceKind === 'TOOL_CALL' &&
+              act.kind === 'TOOL_EXECUTION' &&
+              act.args.toolCallId === endpoint.sourceId)
+        );
+      for (const edge of [...(upRes.confirmed ?? []), ...(downRes.confirmed ?? [])]) {
+        const fromAct = matchAction(edge.from);
+        const toAct = matchAction(edge.to);
+        if (fromAct) hitIds.add(fromAct.actionId);
+        if (toAct) hitIds.add(toAct.actionId);
+      }
+      const ordered = actions.map(a => a.actionId).filter(id => hitIds.has(id));
+      setResultTrail({
+        active: true,
+        loading: false,
+        error: '',
+        anchorActionId,
+        actionIds: ordered.length > 0 ? ordered : [anchorActionId],
+        onlyTrail: false
+      });
+    } catch {
+      if (epoch !== trailEpochRef.current || ctrl.signal.aborted) return;
+      setResultTrail({
+        active: true,
+        loading: false,
+        error: t('reader.trail.error'),
+        anchorActionId,
+        actionIds: [anchorActionId],
+        onlyTrail: false
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runId, selectedDetail, selectedAction, actions, t]);
+
+  const trailIdSet = useMemo(
+    () =>
+      resultTrail.active && resultTrail.actionIds.length > 1
+        ? new Set(resultTrail.actionIds)
+        : undefined,
+    [resultTrail.active, resultTrail.actionIds]
+  );
+
+  const navigateTrailStep = useCallback(
+    (delta: -1 | 1) => {
+      if (resultTrail.actionIds.length <= 1) return;
+      const curIdx = selectedAction ? resultTrail.actionIds.indexOf(selectedAction.actionId) : -1;
+      const nextIdx = curIdx + delta;
+      if (nextIdx >= 0 && nextIdx < resultTrail.actionIds.length) {
+        handleJumpToActionId(resultTrail.actionIds[nextIdx]);
+      }
+    },
+    [resultTrail.actionIds, selectedAction, handleJumpToActionId]
+  );
 
   const handleOpenTeachingMaterial = (request: TeachingMaterialOpenRequest) => {
     pin();
@@ -622,6 +783,7 @@ export default function ReaderPageShell({
       detail={selectedDetail}
       selectedOccurrence={selectedOccurrence}
       mechanismDef={activeMechanismDef}
+      teachingCard={contrastOpen ? activeTeachingCard : null}
       onOpenMechanisms={topicKey => {
         setMechFocusTopic(topicKey ?? null);
         setNavTab('mechanisms');
@@ -658,6 +820,7 @@ export default function ReaderPageShell({
         onChangeTab={tab => {
           contrastReturnFocusRef.current = null;
           setContrastOpen(false);
+          setActiveTeachingCard(null);
           if (tab !== 'run') pin();
           setNavTab(tab);
         }}
@@ -750,17 +913,22 @@ export default function ReaderPageShell({
               selectedActionId={selectedAction?.actionId}
               branches={branches}
               activeBranch={state.activeBranch}
+              trailActionIds={trailIdSet}
+              trailFilterOnly={resultTrail.active && resultTrail.onlyTrail}
               onSelectBranch={branch => {
                 setContrastOpen(false);
+                setActiveTeachingCard(null);
                 dispatch({ type: 'SET_BRANCH', branch });
               }}
               onSelectAction={act => {
                 setContrastOpen(false);
+                setActiveTeachingCard(null);
                 handleSelectAction(act, true);
               }}
               onOpenMechanisms={() => {
                 pin();
                 setContrastOpen(false);
+                setActiveTeachingCard(null);
                 setMechFocusTopic(null);
                 setNavTab('mechanisms');
               }}
@@ -768,6 +936,21 @@ export default function ReaderPageShell({
 
             {/* 中栏：单步因果阅读主卡 / 2.2 可选教学对照 */}
             <Box sx={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+              {resultTrail.active && (
+                <ResultTrailBar
+                  loading={resultTrail.loading}
+                  error={resultTrail.error}
+                  actionIds={resultTrail.actionIds}
+                  selectedActionId={selectedAction?.actionId}
+                  onlyTrail={resultTrail.onlyTrail}
+                  onPrev={() => navigateTrailStep(-1)}
+                  onNext={() => navigateTrailStep(1)}
+                  onToggleFilter={() =>
+                    setResultTrail(prev => ({ ...prev, onlyTrail: !prev.onlyTrail }))
+                  }
+                  onClear={clearResultTrail}
+                />
+              )}
               {overview?.capabilities?.teachingContrastV1 && (
                 <Stack
                   direction="row"
@@ -832,10 +1015,12 @@ export default function ReaderPageShell({
                   onOpenMaterial={handleOpenTeachingMaterial}
                   onOpenAction={handleContrastAction}
                   onReauthorize={handleTeachingReauthorize}
+                  onActiveCardChange={handleActiveCardChange}
                   onExperiment={(experiment, actionId) => {
                     contrastReturnFocusRef.current = { kind: 'ACTION', actionId };
                     setExperimentPreset(experiment === 'E02' ? 'E02' : 'E01');
                     setContrastOpen(false);
+                    setActiveTeachingCard(null);
                     handleJumpToActionId(actionId);
                     setNavTab('experiments');
                   }}
@@ -891,6 +1076,8 @@ export default function ReaderPageShell({
                       setPayloadModal({ open: true, record: rec, initialTab: 'compare' });
                     }
                   }}
+                  onFollowResultTrail={() => void handleFollowResultTrail()}
+                  resultTrailLoading={resultTrail.loading}
                 />
               )}
             </Box>
@@ -898,7 +1085,14 @@ export default function ReaderPageShell({
             {/* 右栏：桌面端固定浮空玻璃检视片 */}
             {isWideThreeCol && drawerInspectorOpen && (
               <Box sx={{ minWidth: 0 }}>
-                <Button onClick={() => setDrawerInspectorOpen(false)}>{t('common.close')}</Button>
+                <Button
+                  onClick={() => {
+                    inspectorDismissedRef.current = true;
+                    setDrawerInspectorOpen(false);
+                  }}
+                >
+                  {t('common.close')}
+                </Button>
                 {inspectorNode}
               </Box>
             )}

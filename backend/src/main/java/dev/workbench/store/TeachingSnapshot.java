@@ -3,6 +3,7 @@ package dev.workbench.store;
 import dev.workbench.domain.RunSnapshot;
 import dev.workbench.domain.TaskDefinition;
 import dev.workbench.framework.trace.GlassboxModels.GatewayCheck;
+import dev.workbench.persistence.repository.view.ModelCallContextMetadata;
 import dev.workbench.persistence.repository.view.ModelData;
 import dev.workbench.persistence.repository.view.ToolData;
 import dev.workbench.store.ReaderProjectionStore.AssemblyFact;
@@ -44,7 +45,10 @@ public record TeachingSnapshot(
     List<CostReservationFact> costReservations,
     CostLimitFact costLimit,
     List<CheckpointFact> checkpoints,
-    List<RecoveryEventFact> recoveryEvents) {
+    List<RecoveryEventFact> recoveryEvents,
+    Map<String, ModelCallContextMetadata> contextMetadataByModelCall,
+    List<MemoryAuditCandidateFact> memoryAuditCandidates,
+    List<SubagentDelegationAuditFact> subagentAudits) {
 
   public TeachingSnapshot {
     models = models == null ? List.of() : List.copyOf(models);
@@ -66,6 +70,68 @@ public record TeachingSnapshot(
     costReservations = costReservations == null ? List.of() : List.copyOf(costReservations);
     checkpoints = checkpoints == null ? List.of() : List.copyOf(checkpoints);
     recoveryEvents = recoveryEvents == null ? List.of() : List.copyOf(recoveryEvents);
+    contextMetadataByModelCall =
+        contextMetadataByModelCall == null
+            ? Map.of()
+            : java.util.Collections.unmodifiableMap(
+                new java.util.LinkedHashMap<>(contextMetadataByModelCall));
+    memoryAuditCandidates =
+        memoryAuditCandidates == null ? List.of() : List.copyOf(memoryAuditCandidates);
+    subagentAudits = subagentAudits == null ? List.of() : List.copyOf(subagentAudits);
+  }
+
+  /** 兼容尚未加载 2.2 机制审计与上下文元数据投影的调用方。 */
+  public TeachingSnapshot(
+      RunSnapshot run,
+      TaskDefinition task,
+      String stopCause,
+      long lastRunSeq,
+      long evidenceVersion,
+      List<ModelData> models,
+      List<ToolData> tools,
+      Map<String, List<GatewayCheck>> gatewayChecksByToolCall,
+      List<RecordView> records,
+      List<BlockView> blocks,
+      List<LinkView> links,
+      List<PlanNodeFact> planNodes,
+      List<HandoffFact> handoffs,
+      List<AssemblyFact> assemblies,
+      List<PendingApprovalFact> pendingApprovals,
+      String lessonTemplateId,
+      String lessonLaunchId,
+      List<InputOriginFact> inputOrigins,
+      List<SubagentLedgerStore.Entry> subagentLedger,
+      List<CostReservationFact> costReservations,
+      CostLimitFact costLimit,
+      List<CheckpointFact> checkpoints,
+      List<RecoveryEventFact> recoveryEvents) {
+    this(
+        run,
+        task,
+        stopCause,
+        lastRunSeq,
+        evidenceVersion,
+        models,
+        tools,
+        gatewayChecksByToolCall,
+        records,
+        blocks,
+        links,
+        planNodes,
+        handoffs,
+        assemblies,
+        pendingApprovals,
+        lessonTemplateId,
+        lessonLaunchId,
+        inputOrigins,
+        subagentLedger,
+        costReservations,
+        costLimit,
+        checkpoints,
+        recoveryEvents,
+        Map.of(),
+        List.of(),
+        List.of());
   }
 
   /** 兼容不读取 S09 子任务账本的旧调用方：缺失即空列表，不生成子任务卡。 */
@@ -292,6 +358,32 @@ public record TeachingSnapshot(
   /** 已记录恢复相关事件的受控元数据；刻意不带 message/错误正文，事件名称不证明恢复成功。 */
   public record RecoveryEventFact(
       String eventType, Long runSeq, String reasonCode, String createdAt, String nodeId) {}
+
+  /** S07 记忆检索候选/淘汰只读审计事实；摘要已脱敏且 ≤240 码点。 */
+  public record MemoryAuditCandidateFact(
+      String id,
+      String agentId,
+      String memoryId,
+      int memoryVersion,
+      String memoryType,
+      String disposition,
+      double totalScore,
+      String reasonCode,
+      String contentExcerpt,
+      String recordedAt) {}
+
+  /** S09 子任务授权、脱敏输入输出摘要与父采纳状态审计事实。 */
+  public record SubagentDelegationAuditFact(
+      String id,
+      String subagentLedgerId,
+      String subagentCallId,
+      String parentNodeId,
+      String grantedToolsJson,
+      String inputExcerpt,
+      String outputExcerpt,
+      String parentAdoptionStatus,
+      String parentAdoptionRef,
+      String recordedAt) {}
 
   /** B 批补采的受信输入来源映射；字段与 {@code reader_input_origins} 对应，不携带正文。 */
   public record InputOriginFact(

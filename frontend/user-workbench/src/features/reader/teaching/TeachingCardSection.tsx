@@ -1,9 +1,10 @@
 import { useMemo, type ReactNode } from 'react';
 import { Box, Button, CircularProgress, Stack, Typography } from '@mui/material';
-import type { TeachingBasis, TeachingCard } from '../../../api/reader';
+import type { TeachingBasis, TeachingCard, TeachingMaterial } from '../../../api/reader';
 import { useI18n } from '../../../i18n/I18nProvider';
 import { KeyedText } from './KeyedText';
 import { MaterialPreviewCard, type TeachingMaterialOpenRequest } from './MaterialPreviewCard';
+import { WriteInlineDiffSection } from './WriteInlineDiffSection';
 import {
   S01ScheduleView,
   S02AssemblyFlow,
@@ -23,6 +24,7 @@ import {
 } from './MechanismViews';
 
 interface TeachingCardSectionProps {
+  runId?: string;
   card: TeachingCard;
   revealGuidance: boolean;
   cardLoading: boolean;
@@ -43,6 +45,7 @@ interface TeachingCardSectionProps {
 
 /** 教学主卡展示区：标题、引导标签、材料对照网格、机制专项视图、问题/反馈插槽、其余事实与边界。 */
 export function TeachingCardSection({
+  runId,
   card,
   revealGuidance,
   cardLoading,
@@ -81,6 +84,56 @@ export function TeachingCardSection({
 
   // 未被任何专项视图渲染的 fact 一律留在 visibleFacts 中，绝不吞掉任何服务端事实。
   const visibleFacts = card.facts.filter(fact => !hiddenFactKeys.has(fact.key));
+
+  // W01 / V01 / S05 且存在至少两条不同 recordId@revision 的材料时，提供默认折叠的原位 Before/After 行级 Diff
+  const inlineDiffRefs = useMemo(() => {
+    if (!runId) return null;
+    if (card.ruleKey !== 'W01' && card.ruleKey !== 'V01' && card.ruleKey !== 'S05') return null;
+
+    const extractRef = (mat: TeachingMaterial) => {
+      const anchor = mat.basisIds
+        .map(id => basesById.get(id))
+        .find(b => b?.anchor?.recordId)?.anchor;
+      return anchor?.recordId
+        ? {
+            recordId: anchor.recordId,
+            revision: anchor.revision,
+            blockId: anchor.blockId ?? null
+          }
+        : null;
+    };
+
+    const beforeMat = card.materials.find(
+      m => m.caption.key === 'teaching.material.writeBeforeFile'
+    );
+    const afterMat = card.materials.find(
+      m => m.caption.key === 'teaching.material.writeAfterSubmit'
+    );
+    if (beforeMat && afterMat) {
+      const bRef = extractRef(beforeMat);
+      const aRef = extractRef(afterMat);
+      if (
+        bRef &&
+        aRef &&
+        `${bRef.recordId}@${bRef.revision}` !== `${aRef.recordId}@${aRef.revision}`
+      ) {
+        return { beforeRef: bRef, afterRef: aRef };
+      }
+    }
+
+    const seen = new Set<string>();
+    const refs: { recordId: string; revision: number; blockId?: string | null }[] = [];
+    for (const mat of card.materials) {
+      const ref = extractRef(mat);
+      if (!ref) continue;
+      const key = `${ref.recordId}@${ref.revision}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      refs.push(ref);
+      if (refs.length >= 2) break;
+    }
+    return refs.length >= 2 ? { beforeRef: refs[0], afterRef: refs[1] } : null;
+  }, [runId, card.ruleKey, card.materials, basesById]);
 
   return (
     <Box data-testid="teaching-card" data-card-id={card.cardId}>
@@ -183,6 +236,14 @@ export function TeachingCardSection({
       </Box>
 
       {s05Compare && <S05OperandCompare compare={s05Compare} />}
+      {inlineDiffRefs && runId && (
+        <WriteInlineDiffSection
+          runId={runId}
+          cardKey={card.cardId}
+          beforeRef={inlineDiffRefs.beforeRef}
+          afterRef={inlineDiffRefs.afterRef}
+        />
+      )}
       {s02Flow && <S02AssemblyFlow flow={s02Flow} />}
       {s08Snapshot && <S08BudgetSnapshot snapshot={s08Snapshot} />}
       {s06Cache && (

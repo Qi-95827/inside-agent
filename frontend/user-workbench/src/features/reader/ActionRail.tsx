@@ -33,6 +33,8 @@ interface Props {
   branches: string[];
   activeBranch: string;
   attemptLabel?: string;
+  trailActionIds?: ReadonlySet<string>;
+  trailFilterOnly?: boolean;
   onSelectBranch: (branch: string) => void;
   onSelectAction: (action: ReaderActionSummary) => void;
   onOpenMechanisms: () => void;
@@ -49,6 +51,8 @@ export default function ActionRail({
   branches,
   activeBranch,
   attemptLabel,
+  trailActionIds,
+  trailFilterOnly = false,
   onSelectBranch,
   onSelectAction,
   onOpenMechanisms
@@ -57,18 +61,25 @@ export default function ActionRail({
   const listRef = useRef<VirtualListHandle | null>(null);
   const [all, setAll] = useState(false);
   const [expanded, setExpanded] = useState('');
-  const groups = useMemo(() => moments(actions), [actions]);
+  const filteredActions = useMemo(
+    () =>
+      trailFilterOnly && trailActionIds
+        ? actions.filter(a => trailActionIds.has(a.actionId))
+        : actions,
+    [actions, trailFilterOnly, trailActionIds]
+  );
+  const groups = useMemo(() => moments(filteredActions), [filteredActions]);
   const visible = useMemo(
     () =>
-      all
-        ? actions
+      all || trailFilterOnly
+        ? filteredActions
         : groups.flatMap(g =>
             g.main.actionId === expanded ||
             g.items.some(a => a.actionId === selectedActionId && a !== g.main)
               ? g.items
               : [g.main]
           ),
-    [groups, all, actions, expanded, selectedActionId]
+    [groups, all, trailFilterOnly, filteredActions, expanded, selectedActionId]
   );
   const groupMap = useMemo(
     () => new Map(groups.map(g => [g.main.actionId, g.items.length])),
@@ -129,6 +140,7 @@ export default function ActionRail({
                     ? FileSearch
                     : Wrench;
     const hasGaps = (action.gapCodes?.length ?? 0) > 0;
+    const inTrail = Boolean(trailActionIds?.has(action.actionId));
 
     return (
       <ButtonBase
@@ -151,6 +163,7 @@ export default function ActionRail({
           bgcolor: selected ? 'var(--wb-primary-soft)' : 'transparent',
           border: '1px solid',
           borderColor: selected ? 'var(--wb-primary-border-soft)' : 'transparent',
+          borderLeft: inTrail ? '3px solid var(--ia-accent-main)' : undefined,
           boxShadow: 'none',
           '&:hover': { bgcolor: selected ? 'var(--wb-primary-soft)' : 'var(--wb-hover)' }
         }}
@@ -205,6 +218,16 @@ export default function ActionRail({
             <Typography variant="caption" color="text.secondary" noWrap sx={{ fontSize: 11.5 }}>
               {subtitle}
             </Typography>
+            {inTrail && (
+              <Chip
+                size="small"
+                color="primary"
+                variant="outlined"
+                data-testid="action-rail-trail-badge"
+                label={t('reader.trail.stepBadge')}
+                sx={{ height: 16, fontSize: 10, flexShrink: 0 }}
+              />
+            )}
             {hasGaps && (
               <Chip size="small" label={t('reader.gapBadge')} sx={{ height: 16, fontSize: 10 }} />
             )}
@@ -306,6 +329,10 @@ export default function ActionRail({
       {actions.length === 0 ? (
         <Typography variant="body2" color="text.secondary" sx={{ px: 0.5, py: 2 }}>
           {t('reader.noActionsYet')}
+        </Typography>
+      ) : filteredActions.length === 0 ? (
+        <Typography variant="body2" color="text.secondary" sx={{ px: 0.5, py: 2 }}>
+          {t('reader.trail.filterEmpty')}
         </Typography>
       ) : useVirtual ? (
         <Box sx={{ flex: 1, minHeight: 160 }}>

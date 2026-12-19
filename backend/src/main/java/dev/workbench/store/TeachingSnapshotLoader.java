@@ -12,12 +12,18 @@ import dev.workbench.persistence.repository.EvidenceLinkRepository;
 import dev.workbench.persistence.repository.EvidenceRecordRepository;
 import dev.workbench.persistence.repository.InvocationRepository;
 import dev.workbench.persistence.repository.LessonLaunchRepository;
+import dev.workbench.persistence.repository.ModelCallPayloadRepository;
 import dev.workbench.persistence.repository.ReaderHeadRepository;
 import dev.workbench.persistence.repository.ReaderInputOriginRepository;
 import dev.workbench.persistence.repository.RunCheckpointRepository;
 import dev.workbench.persistence.repository.RunCostLimitRepository;
+import dev.workbench.persistence.repository.RunMemoryAuditCandidateRepository;
+import dev.workbench.persistence.repository.SubagentDelegationAuditRepository;
 import dev.workbench.persistence.repository.ToolApprovalRequestRepository;
 import dev.workbench.persistence.repository.WorkflowExecutionRepository;
+import dev.workbench.persistence.repository.view.ModelCallContextMetadata;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import dev.workbench.store.ReaderProjectionStore.AssemblyFact;
 import dev.workbench.store.ReaderProjectionStore.BlockView;
 import dev.workbench.store.ReaderProjectionStore.HandoffFact;
@@ -76,6 +82,15 @@ public class TeachingSnapshotLoader {
 
   @Autowired(required = false)
   private RunCheckpointRepository checkpoints;
+
+  @Autowired(required = false)
+  private ModelCallPayloadRepository modelCallPayloads;
+
+  @Autowired(required = false)
+  private RunMemoryAuditCandidateRepository memoryAuditCandidates;
+
+  @Autowired(required = false)
+  private SubagentDelegationAuditRepository subagentAudits;
 
   public TeachingSnapshotLoader(
       RunStateStore runStateStore,
@@ -235,6 +250,55 @@ public class TeachingSnapshotLoader {
                         event.getCreatedAt(),
                         event.getNodeId()))
             .toList();
+    Map<String, ModelCallContextMetadata> contextMetadataByModelCall = Map.of();
+    if (modelCallPayloads != null) {
+      var rows = modelCallPayloads.findContextMetadataByRunId(runId);
+      if (rows != null && !rows.isEmpty()) {
+        var map = new LinkedHashMap<String, ModelCallContextMetadata>();
+        for (var meta : rows) {
+          if (meta != null && meta.modelCallId() != null && !meta.modelCallId().isBlank()) {
+            map.putIfAbsent(meta.modelCallId(), meta);
+          }
+        }
+        contextMetadataByModelCall = Map.copyOf(map);
+      }
+    }
+    List<TeachingSnapshot.MemoryAuditCandidateFact> memoryAuditFacts =
+        memoryAuditCandidates == null
+            ? List.of()
+            : memoryAuditCandidates.findByRunIdOrderByTotalScoreDescIdAsc(runId).stream()
+                .map(
+                    c ->
+                        new TeachingSnapshot.MemoryAuditCandidateFact(
+                            c.getId(),
+                            c.getAgentId(),
+                            c.getMemoryId(),
+                            c.getMemoryVersion(),
+                            c.getMemoryType(),
+                            c.getDisposition(),
+                            c.getTotalScore(),
+                            c.getReasonCode(),
+                            c.getContentExcerpt(),
+                            c.getRecordedAt()))
+                .toList();
+    List<TeachingSnapshot.SubagentDelegationAuditFact> subagentAuditFacts =
+        subagentAudits == null
+            ? List.of()
+            : subagentAudits.findByRunIdOrderByRecordedAtAscIdAsc(runId).stream()
+                .map(
+                    a ->
+                        new TeachingSnapshot.SubagentDelegationAuditFact(
+                            a.getId(),
+                            a.getSubagentLedgerId(),
+                            a.getSubagentCallId(),
+                            a.getParentNodeId(),
+                            a.getGrantedToolsJson(),
+                            a.getInputExcerpt(),
+                            a.getOutputExcerpt(),
+                            a.getParentAdoptionStatus(),
+                            a.getParentAdoptionRef(),
+                            a.getRecordedAt()))
+                .toList();
     return new TeachingSnapshot(
         run,
         task,
@@ -277,7 +341,10 @@ public class TeachingSnapshotLoader {
         costReservationFacts,
         costLimitFact,
         checkpointFacts,
-        recoveryEvents);
+        recoveryEvents,
+        contextMetadataByModelCall,
+        memoryAuditFacts,
+        subagentAuditFacts);
   }
 
   private long evidenceVersion(String runId) {

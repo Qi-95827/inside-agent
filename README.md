@@ -1,8 +1,8 @@
 <div align="center">
 
-# InsideAgent 2.1.0-rc.1
+# InsideAgent 2.2
 
-### Learn how an agent harness works by tracing a real run
+### Learn how an agent harness works by tracing a real run — now with interactive contrast & zero-key local harness demo
 
 **English** | [简体中文](./README.zh-CN.md)
 
@@ -23,15 +23,15 @@
 
 ## What to explore first
 
-InsideAgent is an interactive lab for developers learning how a harness coordinates models, tools, permissions and context. Connect a cloud model with your own key or use local Ollama. Each lesson runs in an isolated Git workspace.
+InsideAgent is an interactive lab for developers learning how a harness coordinates models, tools, permissions and context. Try it **immediately with zero API key** via the built-in local deterministic harness demo (`builtin-demo-harness`), or connect your own cloud model (BYOK) / local Ollama. Every lesson runs in a real isolated Git workspace with real tool gateway CAS checks and a verifiable evidence ledger.
 
-1. **Check the outcome.** Compare successful writes, content changes and readbacks. A matching readback alone cannot establish that the code works. Behavioral verification stays unknown without evidence for that version.
-2. **Trace a handoff.** Follow a tool receipt into a later model input and open the exact message block. Expand grouped actions or pin a step while the run continues.
-3. **Inspect a decision.** Explore the context breakdown, compare local prefix continuity with provider cache usage, then try changing the expected file version or removing write access in memory.
+1. **Check the outcome & inline diff.** Compare successful writes, content changes, and readbacks, and expand the in-place Before/After line diff on write cards (`W01`/`S05`). Behavioral verification stays honestly marked unknown without evidence for that version.
+2. **Trace data across rounds.** Click **Follow this result** to highlight verified upstream/downstream steps along confirmed evidence links — never guessed by text similarity — and inspect semantic table previews & raw retained slices side by side.
+3. **Inspect all 9 harness mechanisms.** Open the **2.2 Interactive Teaching Contrast** (enabled by default, synced live with the right-hand inspector) to compare S01–S09 decisions — including context compaction stages/segment budgets, memory retrieval candidates/drops, cost/checkpoint ledgers, and read-only subagent delegation audits — or run zero-side-effect local counterfactual experiments (`E01`/`E02`).
 
-The 2.1 reader builds explanations from recorded actions and explicit links without another model call. It separates model responses from execution evidence and preserves uncertainty when a tool or link is missing.
+The 2.2 reader builds contrast cards, blind transfer checks (`activities-v1`), and mechanism facts deterministically from recorded actions and verified links without another model call. It separates model responses from execution evidence and preserves uncertainty when a tool or link is missing.
 
-[RC1 scope and limitations](docs/交接/InsideAgent_2.1/发布候选说明.md) · [Product and interaction design](docs/产品文档/InsideAgent_2.1/README.md) · [Projection rules](docs/产品文档/InsideAgent_2.1/自动讲解规则与验收.md) (Chinese)
+[2.2 Handover & Verification Matrix](docs/交接/InsideAgent_2.2/README.md) · [2.2 Detailed Design](docs/详细设计/InsideAgent_2.2/README.md) · [2.1 Product & Rules](docs/产品文档/InsideAgent_2.1/README.md) (Chinese)
 
 ## Quick Start
 
@@ -75,7 +75,7 @@ docker run --rm -p 127.0.0.1:8088:8088 -v inside-agent-data:/app/data inside-age
 
 ### Optional: PostgreSQL 16 + `pgvector`
 
-H2 (`Flyway V1–V26`) works out of the box with zero setup. To use PostgreSQL 16 + `pgvector` (`Flyway V1–V16`), start the bundled database container and follow [PGVector Deployment Guide](docs/开发记录/PGVector切换与部署指南.md):
+H2 (`Flyway V1–V28`) works out of the box with zero setup. To use PostgreSQL 16 + `pgvector` (`Flyway V1–V18`), start the bundled database container and follow [PGVector Deployment Guide](docs/开发记录/PGVector切换与部署指南.md):
 
 ```bash
 docker compose up -d postgres
@@ -85,10 +85,11 @@ docker compose up -d postgres
 
 ## Connect a Real Model & Run Your First Lesson
 
-InsideAgent supports two explicit connection paths on the home screen:
+InsideAgent supports three explicit launch paths on the home screen:
 
-1. **Cloud API Key (BYOK)**: Choose an OpenAI-compatible provider (e.g., DeepSeek, OpenAI, Qwen), enter your own API key (encrypted locally with AES-256-GCM), and select a **tool-calling capable** model.
-2. **Local Ollama (Loopback)**: Point to your local Ollama server (e.g., `http://127.0.0.1:11434/v1`) with an installed model that supports function/tool calling (e.g., `qwen2.5-coder:7b`). No cloud key or cloud API fees — runs on your local hardware.
+1. **Try without API Key (Built-in Local Deterministic Harness)**: One click on the home screen (`builtin-demo-harness`) launches `shipping-v1` or `activities-v1` with **zero outbound calls and zero API cost**, while still executing the real isolated Git workspace, `WorkflowScheduler`, `ToolGateway` CAS checks, and 2.2 evidence ledger. Clearly labeled as a local deterministic demo model — never disguised as a cloud LLM.
+2. **Cloud API Key (BYOK)**: Choose an OpenAI-compatible provider (e.g., DeepSeek, OpenAI, Qwen), enter your own API key (encrypted locally with AES-256-GCM), and select a **tool-calling capable** model.
+3. **Local Ollama (Loopback)**: Point to your local Ollama server (e.g., `http://127.0.0.1:11434/v1`) with an installed model that supports function/tool calling (e.g., `qwen2.5-coder:7b`). No cloud key or cloud API fees — runs on your local hardware.
 
 > **Zero Hidden Calls**: Saving a connection **never** probes the network automatically. Connectivity is tested only when you explicitly click **Test Connection**. Without a connected model, you can still explore architecture principles and inspect your own past runs.
 
@@ -147,8 +148,8 @@ Full light and dark theme parity with solid high-contrast surfaces for code, JSO
 
 ### Tech Stack & Core Packages
 - **Frontend**: React 19, TypeScript, Vite 6, MUI, CodeMirror 6, `@xyflow/react`, Apache ECharts, Vitest
-- **Backend**: Java 21, Spring Boot 3.5, Spring Data JPA, Flyway (**H2 `V1–V26`** / **PostgreSQL 16 + `pgvector` `V1–V16`**), AgentScope Java 2.0, ArchUnit (8 architecture rules)
-- **Key backend modules**: `dev.workbench.lesson` (sandbox templates & idempotent launch), `dev.workbench.store.EvidenceLedgerService` (UTF-8 chunked evidence ledger & provenance links), `dev.workbench.delivery.reader` (deterministic projector, mechanism catalog, zero-side-effect experiment engine, SSE & optimistic-lock command API), `dev.workbench.sample` (HTTP 410 compatibility controller)
+- **Backend**: Java 21, Spring Boot 3.5, Spring Data JPA, Flyway (**H2 `V1–V28`** / **PostgreSQL 16 + `pgvector` `V1–V18`**), AgentScope Java 2.0, ArchUnit (8 architecture rules)
+- **Key backend modules**: `dev.workbench.lesson` (sandbox templates, idempotent launch & `builtin-demo-harness`), `dev.workbench.store.EvidenceLedgerService` (UTF-8 chunked evidence ledger, provenance links & conflict revocation), `dev.workbench.delivery.reader` (modular S01–S09 teaching contrast engine, semantic preview reader, mechanism catalog, zero-side-effect experiment engine, SSE & optimistic-lock command API), `dev.workbench.sample` (HTTP 410 compatibility controller)
 
 ### Run Local Quality Gates
 ```bash
@@ -161,6 +162,7 @@ npm run format:check && npm run lint && npm run typecheck && npm test && npm run
 ```
 
 ### Documentation Hub
+- **[InsideAgent 2.2 Handover & Verification Matrix](docs/交接/InsideAgent_2.2/README.md)** · **[2.2 Detailed Design](docs/详细设计/InsideAgent_2.2/README.md)**
 - [2.1 overview](docs/概要设计/InsideAgent_2.1_教学投影概要设计.md) · [Implementation details](docs/详细设计/InsideAgent_2.1_教学投影详细设计.md)
 - **[Documentation Center (Chinese)](docs/README.md)**
 - **[InsideAgent 2.0 Final Delivery Report](docs/交接/InsideAgent_2.0/InsideAgent_2.0_最终工程交付报告.md)**

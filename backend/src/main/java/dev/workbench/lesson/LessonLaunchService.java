@@ -29,7 +29,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 
 /**
@@ -47,6 +50,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class LessonLaunchService {
 
+  public static final String BUILTIN_DEMO_CONNECTION_ID = "builtin-demo-harness";
+
   private static final Logger log = LoggerFactory.getLogger(LessonLaunchService.class);
   private static final int LEASE_SECONDS = 30;
   private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;
@@ -62,6 +67,7 @@ public class LessonLaunchService {
   private final ExecutionScopeResolver scopes;
   private final Clock clock;
   private final ExecutorService worker;
+  private final boolean allowBuiltinDemo;
 
   /** 测试注入点：仅用于验证“唯一占位竞争 / 建仓后中断 / 成本绑定失败 / 丢 202”边界。 */
   volatile boolean autoStartWorker = true;
@@ -83,7 +89,8 @@ public class LessonLaunchService {
       WorkspaceService workspaces,
       RunService runs,
       RunStateStore runStates,
-      ExecutionScopeResolver scopes) {
+      ExecutionScopeResolver scopes,
+      @Value("${workbench.lesson.allow-builtin-demo:true}") boolean allowBuiltinDemo) {
     this(
         catalog,
         tokens,
@@ -101,7 +108,21 @@ public class LessonLaunchService {
               Thread t = new Thread(r, "lesson-launch-worker");
               t.setDaemon(true);
               return t;
-            }));
+            }),
+        allowBuiltinDemo);
+  }
+
+  public LessonLaunchService(
+      LessonTemplateCatalog catalog,
+      LessonPreviewTokenService tokens,
+      LessonLaunchStore launches,
+      ModelConnectionService connections,
+      ModelPolicyService policies,
+      WorkspaceService workspaces,
+      RunService runs,
+      RunStateStore runStates,
+      ExecutionScopeResolver scopes) {
+    this(catalog, tokens, launches, connections, policies, workspaces, runs, runStates, scopes, true);
   }
 
   LessonLaunchService(
@@ -116,6 +137,34 @@ public class LessonLaunchService {
       ExecutionScopeResolver scopes,
       Clock clock,
       ExecutorService worker) {
+    this(
+        catalog,
+        tokens,
+        launches,
+        connections,
+        policies,
+        workspaces,
+        runs,
+        runStates,
+        scopes,
+        clock,
+        worker,
+        true);
+  }
+
+  LessonLaunchService(
+      LessonTemplateCatalog catalog,
+      LessonPreviewTokenService tokens,
+      LessonLaunchStore launches,
+      ModelConnectionService connections,
+      ModelPolicyService policies,
+      WorkspaceService workspaces,
+      RunService runs,
+      RunStateStore runStates,
+      ExecutionScopeResolver scopes,
+      Clock clock,
+      ExecutorService worker,
+      boolean allowBuiltinDemo) {
     this.catalog = catalog;
     this.tokens = tokens;
     this.launches = launches;
@@ -127,6 +176,7 @@ public class LessonLaunchService {
     this.scopes = scopes;
     this.clock = clock == null ? Clock.systemUTC() : clock;
     this.worker = worker;
+    this.allowBuiltinDemo = allowBuiltinDemo;
   }
 
   @PreDestroy
@@ -180,14 +230,20 @@ public class LessonLaunchService {
       throw new LessonDtos.LessonException(
           422, "CONNECTION_UNAVAILABLE", "必须显式选择已启用的自有模型连接（BYOK / Ollama）。");
     }
-    var conn = resolveUsableConnection(req.connectionId().strip());
     String locale = PromptResourceLoader.normalizeLocale(req.locale());
+    boolean english = PromptResourceLoader.isEnglish(locale);
+    String rawConnId = req.connectionId().strip();
+    boolean builtinDemo = BUILTIN_DEMO_CONNECTION_ID.equals(rawConnId);
+    var conn = resolveUsableConnection(rawConnId, english);
     var limits =
         catalog.resolveNarrowedLimits(
             spec, req.maxRounds(), req.maxTools(), req.maxSeconds(), req.maxCostMicros());
 
     ExecutionScope scope = scopes.current();
-    String connOwner = connections.currentOwnerId();
+    String connOwner =
+        builtinDemo
+            ? deriveConnectionOwnerFromScope(scope.ownerScopeKey())
+            : connections.currentOwnerId();
     String policyDigest = computePolicyDigest(spec, conn, limits, locale);
     var signed =
         tokens.issue(
@@ -201,11 +257,19 @@ public class LessonLaunchService {
             locale);
 
     boolean isOllama = "OLLAMA".equalsIgnoreCase(conn.providerType());
-    String endpointCategory = isOllama ? "LOCAL_OLLAMA" : "CLOUD_BYOK";
-    boolean english = PromptResourceLoader.isEnglish(locale);
+    String endpointCategory =
+        builtinDemo ? "BUILTIN_DEMO_HARNESS" : (isOllama ? "LOCAL_OLLAMA" : "CLOUD_BYOK");
     List<LessonDtos.PreviewStageView> stages = buildPreviewStages(spec, english);
     List<String> outboundCategories =
-        isOllama
+        builtinDemo
+            ? List.of(
+                english
+                    ? "Zero outbound network calls and zero API cost: executes real local Git workspace, tool gateway CAS, and evidence ledger."
+                    : "零外网调用、零 API 费用：通过本机确定性演示引擎驱动真实隔离 Git 小仓、工具网关 CAS 与证据账本。",
+                english
+                    ? "Personal memory, runtime RAG, and external tools remain disabled"
+                    : "默认关闭个人记忆、运行期向量检索与外部网络工具")
+            : isOllama
             ? List.of(
                 english
                     ? "Local inference only (" + conn.baseUrl() + "): goal & starter file " + spec.fileNameOnly()
@@ -307,7 +371,8 @@ public class LessonLaunchService {
                 () ->
                     new LessonDtos.LessonException(
                         409, "PREVIEW_STALE", "教学模板已更新，请重新预览后再启动。"));
-    var conn = resolveUsableConnection(claims.connectionId());
+    var conn =
+        resolveUsableConnection(claims.connectionId(), PromptResourceLoader.isEnglish(claims.locale()));
     var limits =
         new LessonTemplateCatalog.LimitsSnapshot(
             claims.maxRounds(), claims.maxTools(), claims.maxSeconds(), claims.maxCostMicros());
@@ -354,12 +419,23 @@ public class LessonLaunchService {
     if (autoStartWorker) {
       String launchId = reserved.getLaunchId();
       String connOwner = claims.connectionOwnerId();
+      Authentication capturedAuth =
+          SecurityContextHolder.getContext() == null
+              ? null
+              : SecurityContextHolder.getContext().getAuthentication();
       worker.submit(
           () -> {
+            var previousContext = SecurityContextHolder.getContext();
+            var asyncContext = SecurityContextHolder.createEmptyContext();
+            if (capturedAuth != null) asyncContext.setAuthentication(capturedAuth);
+            SecurityContextHolder.setContext(asyncContext);
             try {
               initializeAndBind(launchId, connOwner);
             } catch (Throwable ex) {
               log.error("Lesson launch worker failed for launchId={}", launchId, ex);
+            } finally {
+              if (previousContext != null) SecurityContextHolder.setContext(previousContext);
+              else SecurityContextHolder.clearContext();
             }
           });
     }
@@ -469,12 +545,16 @@ public class LessonLaunchService {
             explicitConnectionOwnerId != null
                 ? explicitConnectionOwnerId
                 : deriveConnectionOwnerFromScope(row.getOwnerId());
+        boolean builtinDemo = BUILTIN_DEMO_CONNECTION_ID.equals(row.getConnectionId());
+        if (builtinDemo && !allowBuiltinDemo) {
+          throw new IllegalStateException("本机内置演示引擎已关闭。");
+        }
         var createReq =
             CreateTaskRequest.builder()
                 .goal(spec.goal(row.getLocale()))
                 .scenario("normal")
                 .limits(row.getMaxRounds(), row.getMaxTools(), row.getMaxSeconds())
-                .modelMode(ModelMode.USER.code())
+                .modelMode(builtinDemo ? ModelMode.MOCK.code() : ModelMode.USER.code())
                 .workspace(row.getWorkspaceId(), null)
                 .writeEnabled(spec.writeEnabled())
                 .memoryEnabled(false)
@@ -483,14 +563,14 @@ public class LessonLaunchService {
                 .workflowTemplate(spec.workflowTemplateId())
                 .reviewPlan(false)
                 .maxCostMicros(row.getMaxCostMicros())
-                .modelConnectionId(row.getConnectionId())
+                .modelConnectionId(builtinDemo ? null : row.getConnectionId())
                 .locale(row.getLocale())
                 .runtimeRagEnabled(false)
                 .build();
         runs.createWithLaunchBinding(
             createReq,
             new LessonLaunchStore.LaunchBinding(
-                row.getLaunchId(), row.getVersion(), row.getOwnerId(), connOwner));
+                row.getLaunchId(), row.getVersion(), row.getOwnerId(), connOwner, builtinDemo));
       } catch (LessonLaunchStore.StaleLaunchLeaseException stale) {
         // 租约已过期且其他工作者已接手：当前工作者停止发布
       } catch (Exception fail) {
@@ -632,7 +712,35 @@ public class LessonLaunchService {
     return handled;
   }
 
-  private ModelConnectionService.ConnectionView resolveUsableConnection(String connectionId) {
+  private ModelConnectionService.ConnectionView resolveUsableConnection(
+      String connectionId, boolean english) {
+    if (BUILTIN_DEMO_CONNECTION_ID.equals(connectionId)) {
+      if (!allowBuiltinDemo) {
+        throw new LessonDtos.LessonException(
+            422, "CONNECTION_UNAVAILABLE", "本机内置演示引擎已关闭，请选择自有模型连接。");
+      }
+      return new ModelConnectionService.ConnectionView(
+          BUILTIN_DEMO_CONNECTION_ID,
+          english ? "Built-in Deterministic Lesson Demo (No Key)" : "本机确定性教学演示模型（免 Key）",
+          "BUILTIN_DEMO",
+          english ? "Built-in Local Demo" : "本机内置演示引擎",
+          null,
+          "insideagent-demo-v2",
+          null,
+          true,
+          false,
+          0.0,
+          0.0,
+          "LOCAL",
+          "READY",
+          null,
+          null,
+          null,
+          null,
+          true,
+          true,
+          english ? "Zero outbound calls, zero API cost." : "零外网调用、零 API 费用。");
+    }
     ModelConnectionService.ConnectionView conn;
     try {
       conn = connections.ownedView(connectionId);
@@ -717,6 +825,18 @@ public class LessonLaunchService {
       ModelConnectionService.ConnectionView conn,
       LessonTemplateCatalog.LimitsSnapshot limits,
       boolean english) {
+    boolean isBuiltinDemo = "BUILTIN_DEMO".equalsIgnoreCase(conn.providerType());
+    if (isBuiltinDemo) {
+      return new LessonDtos.CostEstimateView(
+          true,
+          "LOCAL",
+          0L,
+          0.0,
+          0.0,
+          english
+              ? "Built-in deterministic local demo engine (zero API cost, zero outbound calls)."
+              : "本机内置确定性演示引擎（零 API 费用、零外网调用）。");
+    }
     boolean isOllama = "OLLAMA".equalsIgnoreCase(conn.providerType());
     if (isOllama) {
       return new LessonDtos.CostEstimateView(

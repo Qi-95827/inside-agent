@@ -41,12 +41,35 @@ export default function EvalLabPage() {
   };
 
   return (
-    <Box sx={{ overflowY: 'auto', height: '100%' }}>
-      <Box sx={{ maxWidth: 1240, mx: 'auto', px: { xs: 2, sm: 3 }, py: { xs: 3, md: 4 } }}>
+    <Box
+      sx={{
+        overflowY: 'auto',
+        overflowX: 'hidden',
+        height: '100%',
+        minWidth: 0,
+        maxWidth: '100%'
+      }}
+    >
+      <Box
+        sx={{
+          maxWidth: 'min(1240px, 100%)',
+          mx: 'auto',
+          px: { xs: 2, sm: 3 },
+          py: { xs: 3, md: 4 },
+          minWidth: 0,
+          overflow: 'hidden'
+        }}
+      >
         <Stack
           direction={{ xs: 'column', sm: 'row' }}
           spacing={1.5}
-          sx={{ mb: 2, justifyContent: 'space-between', alignItems: { sm: 'flex-start' } }}
+          sx={{
+            mb: 2,
+            justifyContent: 'space-between',
+            alignItems: { sm: 'flex-start' },
+            minWidth: 0,
+            maxWidth: '100%'
+          }}
         >
           <Box>
             <Typography component="h1" sx={{ fontSize: 22, fontWeight: 500 }}>
@@ -65,7 +88,13 @@ export default function EvalLabPage() {
           scrollButtons="auto"
           allowScrollButtonsMobile
           onChange={(_, value) => setTab(value)}
-          sx={{ borderBottom: `1px solid ${googleTokens.outline}`, mb: 2.5 }}
+          sx={{
+            borderBottom: `1px solid ${googleTokens.outline}`,
+            mb: 2.5,
+            minWidth: 0,
+            maxWidth: '100%',
+            overflow: 'hidden'
+          }}
         >
           <Tab value="runs" label={t('evalLab.tab.runs')} />
           <Tab value="hub" label={t('evalLab.tab.hub')} />

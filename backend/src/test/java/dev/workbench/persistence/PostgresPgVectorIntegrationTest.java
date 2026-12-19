@@ -505,17 +505,18 @@ class PostgresPgVectorIntegrationTest {
                 .baselineVersion("0")
                 .load();
         flyway.migrate();
-        assertEquals("17", flyway.info().current().getVersion().getVersion());
+        assertEquals("18", flyway.info().current().getVersion().getVersion());
         assertEquals(
-            7,
+            9,
             scalar(
                 connection,
                 "SELECT count(*) FROM information_schema.tables WHERE table_schema = '"
                     + freshSchema
                     + "' AND table_name IN"
                     + " ('evidence_records','evidence_blocks','evidence_chunks',"
-                    + "'evidence_links','reader_heads','lesson_launch','reader_input_origins')"),
-            "全新 PostgreSQL Schema 从 V1 迁移至 V17 必须建齐所有 A1/A2/B 表");
+                    + "'evidence_links','reader_heads','lesson_launch','reader_input_origins',"
+                    + "'run_memory_audit_candidates','subagent_delegation_audits')"),
+            "全新 PostgreSQL Schema 从 V1 迁移至 V18 必须建齐所有 A1/A2/B/2.2 机制审计表");
       } finally {
         try (var stmt = connection.createStatement()) {
           stmt.execute("DROP SCHEMA IF EXISTS " + freshSchema + " CASCADE");

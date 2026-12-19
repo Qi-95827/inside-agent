@@ -253,6 +253,10 @@ final class TeachingGatewayRules {
     draft.facts.add(keyed("teaching.s05.fact.casOperandSources"));
     int atomic = indexOfGate(live, "ATOMIC_WRITE_COMMIT");
     String after = atomic >= 0 ? evidenceText(live.get(atomic), "afterSha256") : null;
+    String targetPath = atomic >= 0 ? evidenceText(live.get(atomic), "targetPath") : null;
+    if (actual != null && !actual.isBlank()) {
+      attachWriteDiffMaterials(draft, index, tool, action, actual, targetPath);
+    }
     if (atomic >= 0 && "PASS".equalsIgnoreCase(live.get(atomic).status())) {
       draft.facts.add(keyed("teaching.s05.fact.atomicCommitted"));
       if (after != null && !after.equals(actual)) {

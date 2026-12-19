@@ -21,8 +21,8 @@ final class TeachingRuleBook {
     TeachingHandoffRules.addS03Handoffs(index, out);
     TeachingModelOriginRules.addS04(index, out);
     TeachingModelOriginRules.addS04ToolRequests(index, out);
-    TeachingModelOriginRules.addS04WorkflowOrigins(index, out);
-    TeachingModelOriginRules.addS04WorkflowCarriedReferences(index, out);
+    TeachingWorkflowOriginRules.addS04WorkflowOrigins(index, out);
+    TeachingWorkflowOriginRules.addS04WorkflowCarriedReferences(index, out);
     TeachingGatewayRules.addS05(index, out);
     TeachingContextMemoryRules.addS06(index, out);
     TeachingContextMemoryRules.addS07(index, out);

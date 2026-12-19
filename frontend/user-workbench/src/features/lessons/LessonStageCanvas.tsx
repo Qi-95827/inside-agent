@@ -33,6 +33,7 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
+  BUILTIN_DEMO_CONNECTION_ID,
   lessonsApi,
   type LessonLaunchView,
   type LessonPreviewResponse,
@@ -192,9 +193,19 @@ export default function LessonStageCanvas({
     [presetsQuery.data]
   );
 
-  // 初始化默认连接与阶段
+  // 卸载时作废所有会话与预览异步回调
+  useEffect(() => {
+    return () => {
+      sessionEpochRef.current += 1;
+      previewEpochRef.current += 1;
+      previewAbortRef.current?.abort();
+    };
+  }, []);
+
+  // 初始化默认连接与阶段（绝不覆盖用户主动选择的免 Key 演示内核）
   useEffect(() => {
     if (connectionsQuery.isLoading) return;
+    if (connectionId === BUILTIN_DEMO_CONNECTION_ID) return;
     if (connections.length === 0) {
       setStageMode('connect');
       setConnectionId('');
@@ -205,6 +216,14 @@ export default function LessonStageCanvas({
       setConnectionId(def.id);
     }
   }, [connections, connectionId, connectionsQuery.isLoading]);
+
+  const handleTryBuiltinDemo = () => {
+    setSaveError('');
+    setTestNotice(null);
+    setLaunchError('');
+    setConnectionId(BUILTIN_DEMO_CONNECTION_ID);
+    setStageMode('preview');
+  };
 
   // 切换云端 / Ollama 时同步默认表单
   const handleConnectKindChange = (nextKind: 'cloud' | 'ollama') => {
@@ -400,6 +419,9 @@ export default function LessonStageCanvas({
     [connections, connectionId]
   );
 
+  const isBuiltinDemo =
+    connectionId === BUILTIN_DEMO_CONNECTION_ID ||
+    preview?.endpointCategory === 'BUILTIN_DEMO_HARNESS';
   const isLocalEndpoint = preview?.endpointCategory === 'LOCAL_OLLAMA';
 
   return (
@@ -693,6 +715,43 @@ export default function LessonStageCanvas({
                 {t('lesson.saveAndPreview')}
               </Button>
             </Stack>
+
+            {/* 次级一键免 Key 体验入口：仍走真实隔离小仓、CAS 与 2.2 教学对照 */}
+            <Box
+              sx={{
+                p: 2,
+                borderRadius: '12px',
+                bgcolor: 'var(--wb-surface-subtle)',
+                border: `1px solid ${googleTokens.outline}`,
+                display: 'flex',
+                flexDirection: { xs: 'column', sm: 'row' },
+                alignItems: { xs: 'stretch', sm: 'center' },
+                justifyContent: 'space-between',
+                gap: 1.5
+              }}
+            >
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={{ fontSize: 13.5, fontWeight: 600 }}>
+                  {t('lesson.builtinDemoTitle')}
+                </Typography>
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{ display: 'block', mt: 0.35 }}
+                >
+                  {t('lesson.builtinDemoDesc')}
+                </Typography>
+              </Box>
+              <Button
+                variant="outlined"
+                onClick={handleTryBuiltinDemo}
+                startIcon={<Sparkles size={15} />}
+                data-testid="lesson-try-builtin-demo"
+                sx={{ borderRadius: '10px', flexShrink: 0, whiteSpace: 'nowrap' }}
+              >
+                {t('lesson.builtinDemoBtn')}
+              </Button>
+            </Box>
           </Stack>
         ) : (
           /* ===================== F02：首课预览与一键启动 ===================== */
@@ -789,48 +848,63 @@ export default function LessonStageCanvas({
                     {t('lesson.usageLabel')}
                   </Typography>
                   <Box sx={{ minWidth: 0 }}>
-                    {connections.length > 1 ? (
-                      <TextField
-                        select
-                        size="small"
-                        value={connectionId}
-                        onChange={e => setConnectionId(e.target.value)}
-                        fullWidth
-                        slotProps={{ htmlInput: { 'data-testid': 'lesson-connection-select' } }}
-                      >
-                        {connections.map(conn => (
-                          <MenuItem key={conn.id} value={conn.id}>
-                            {conn.displayName ||
-                              `${conn.providerLabel || conn.providerType} / ${conn.modelName}`}
-                          </MenuItem>
-                        ))}
-                      </TextField>
-                    ) : (
-                      <Typography sx={{ fontSize: 14, fontWeight: 600 }}>
-                        {preview.providerLabel} / {preview.modelName}
-                      </Typography>
-                    )}
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                      sx={{ display: 'block', mt: 0.4 }}
+                    <TextField
+                      select
+                      size="small"
+                      value={connectionId}
+                      onChange={e => {
+                        setTestNotice(null);
+                        setConnectionId(e.target.value);
+                      }}
+                      fullWidth
+                      slotProps={{ htmlInput: { 'data-testid': 'lesson-connection-select' } }}
                     >
-                      {isLocalEndpoint
-                        ? t('lesson.endpointLocalNote')
-                        : t('lesson.endpointCloudNote')}
-                    </Typography>
+                      <MenuItem value={BUILTIN_DEMO_CONNECTION_ID}>
+                        {t('lesson.builtinDemoOption')}
+                      </MenuItem>
+                      {connections.map(conn => (
+                        <MenuItem key={conn.id} value={conn.id}>
+                          {conn.displayName ||
+                            `${conn.providerLabel || conn.providerType} / ${conn.modelName}`}
+                        </MenuItem>
+                      ))}
+                    </TextField>
+                    <Stack
+                      direction="row"
+                      spacing={0.75}
+                      sx={{ alignItems: 'center', flexWrap: 'wrap', mt: 0.6 }}
+                    >
+                      {isBuiltinDemo ? (
+                        <Chip
+                          size="small"
+                          color="info"
+                          variant="outlined"
+                          data-testid="lesson-builtin-demo-badge"
+                          label={t('lesson.builtinDemoBadge')}
+                          sx={{ height: 22, fontSize: 11.5 }}
+                        />
+                      ) : (
+                        <Typography variant="caption" color="text.secondary">
+                          {isLocalEndpoint
+                            ? t('lesson.endpointLocalNote')
+                            : t('lesson.endpointCloudNote')}
+                        </Typography>
+                      )}
+                    </Stack>
                   </Box>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    disabled={testBusy}
-                    onClick={handleTestConnection}
-                    startIcon={testBusy ? <CircularProgress size={13} /> : <Wifi size={14} />}
-                    data-testid="lesson-test-connection"
-                    sx={{ borderRadius: '10px', flexShrink: 0 }}
-                  >
-                    {t('lesson.testConnectionBtn')}
-                  </Button>
+                  {!isBuiltinDemo && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      disabled={testBusy}
+                      onClick={handleTestConnection}
+                      startIcon={testBusy ? <CircularProgress size={13} /> : <Wifi size={14} />}
+                      data-testid="lesson-test-connection"
+                      sx={{ borderRadius: '10px', flexShrink: 0 }}
+                    >
+                      {t('lesson.testConnectionBtn')}
+                    </Button>
+                  )}
                 </Box>
 
                 {testNotice && (

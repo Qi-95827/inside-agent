@@ -224,6 +224,14 @@ public class RunService
     return creations.create(request, binding);
   }
 
+  /** 内部固定种子评测入口：仅限 {@code EvaluationService} 运行内置 {@code LOCAL_AGENT_V2}，禁止开放给 HTTP。 */
+  public String createForEvaluationSeed(CreateTaskRequest request) {
+    if (request == null || !"mock".equalsIgnoreCase(request.modelMode())) {
+      throw new IllegalArgumentException("固定种子评测入口仅支持内置 mock 模型。");
+    }
+    return creations.create(request, null, true);
+  }
+
   /** 证明该 runId 尚未在本调度实例投递且仍为 PENDING 时，按 runId 幂等补投一次。 */
   public boolean tryIdempotentDispatchPendingRun(String runId) {
     if (runId == null || runId.isBlank() || dispatcher.wasDispatched(runId)) return false;

@@ -15,7 +15,10 @@ import dev.workbench.framework.tool.ReadOnlySubagentPort;
 import dev.workbench.framework.tool.ToolApprovalDecision;
 import dev.workbench.framework.tool.ToolRiskAssessment;
 import dev.workbench.framework.trace.GlassboxModels;
+import dev.workbench.framework.trace.SensitiveDataMasker;
+import dev.workbench.persistence.entity.SubagentDelegationAuditEntity;
 import dev.workbench.persistence.repository.InvocationRepository;
+import dev.workbench.persistence.repository.SubagentDelegationAuditRepository;
 import dev.workbench.planning.PlanService;
 import dev.workbench.store.SubagentLedgerStore;
 import dev.workbench.task.CostService;
@@ -52,6 +55,9 @@ public class ReadOnlySubagentRunner implements ReadOnlySubagentPort {
   private final SubagentLedgerStore ledger;
   private final SubagentReadonlyPolicy policy;
   private final dev.workbench.store.AgentAssemblyRecordService assemblyRecords;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private SubagentDelegationAuditRepository delegationAudits;
   /** 包私有测试观测点：默认空操作；在真实结算提交后、内存观测累加前提供可控暂停。 */
   private volatile Runnable beforeObserve = () -> {};
 
@@ -173,6 +179,17 @@ public class ReadOnlySubagentRunner implements ReadOnlySubagentPort {
                 : SubagentLedgerStore.FAILED,
             createdAt,
             ledgerId);
+        recordDelegationAudit(
+            request,
+            parentNodeId,
+            childAgentId,
+            ledgerId,
+            stoppedStatus == InvocationStatus.CANCELLED
+                ? SubagentLedgerStore.CANCELLED
+                : SubagentLedgerStore.FAILED,
+            "",
+            safe(stop.getMessage()),
+            createdAt);
         finishChild(childAgentId, stoppedStatus, safe(stop.getMessage()));
         throw stop;
       }
@@ -190,6 +207,15 @@ public class ReadOnlySubagentRunner implements ReadOnlySubagentPort {
           SubagentLedgerStore.CANCELLED,
           createdAt,
           ledgerId);
+      recordDelegationAudit(
+          request,
+          parentNodeId,
+          childAgentId,
+          ledgerId,
+          SubagentLedgerStore.CANCELLED,
+          "",
+          "父线程中断，子分队已取消。",
+          createdAt);
       finishChild(childAgentId, InvocationStatus.INTERRUPTED, "父线程中断，子分队已取消。");
       Thread.currentThread().interrupt();
       // 端口契约不允许抛出受检异常：按受控停止上抛，父节点得到与真实取消一致的 StopCause。
@@ -201,9 +227,11 @@ public class ReadOnlySubagentRunner implements ReadOnlySubagentPort {
       message = "子分队执行失败：" + safe(failure.getMessage());
     }
 
-    var usageSnapshot = recordLedger(
-        request, parentNodeId, childAgentId, usage, status, createdAt, ledgerId);
-    Integer inputTokens = usageSnapshot.subagentInputTokens();
+      var usageSnapshot = recordLedger(
+          request, parentNodeId, childAgentId, usage, status, createdAt, ledgerId);
+      recordDelegationAudit(
+          request, parentNodeId, childAgentId, ledgerId, status, summary, message, createdAt);
+      Integer inputTokens = usageSnapshot.subagentInputTokens();
     Integer outputTokens = usageSnapshot.subagentOutputTokens();
     Long costMicros = usageSnapshot.subagentCostMicros();
     Integer saved = usageSnapshot.parentSavedTokensEst();
@@ -316,6 +344,74 @@ public class ReadOnlySubagentRunner implements ReadOnlySubagentPort {
       usage.markLedgerWrittenLocked();
       return snapshot;
     }
+  }
+
+  /** 记录只读子分队授权工具、脱敏有界输入输出摘要与初始采纳状态（S09）。 */
+  private void recordDelegationAudit(
+      Request request,
+      String parentNodeId,
+      String childAgentId,
+      String ledgerId,
+      String status,
+      String summary,
+      String message,
+      String recordedAt) {
+    if (delegationAudits == null) return;
+    try {
+      List<String> grantedTools = List.of();
+      if (assemblyRecords != null) {
+        for (var assembly : assemblyRecords.agentAssemblies(request.runId())) {
+          if (assembly != null
+              && assembly.agentId() != null
+              && childAgentId.equals(assembly.agentId().toString())
+              && assembly.snapshot() != null
+              && assembly.snapshot().components() != null
+              && assembly.snapshot().components().tools() != null) {
+            grantedTools =
+                assembly.snapshot().components().tools().keySet().stream()
+                    .filter(java.util.Objects::nonNull)
+                    .map(Enum::name)
+                    .sorted()
+                    .toList();
+            break;
+          }
+        }
+      }
+      String grantedJson =
+          new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(grantedTools);
+      if (grantedJson.length() > 1024) grantedJson = grantedJson.substring(0, 1024);
+      String outputRaw =
+          SubagentLedgerStore.SUCCEEDED.equals(status)
+              ? (summary == null ? "" : summary)
+              : (message == null ? "" : message);
+      String adoptionStatus =
+          SubagentLedgerStore.SUCCEEDED.equals(status) && !outputRaw.isBlank()
+              ? "RETURNED_UNVERIFIED_ADOPTION"
+              : "FAILED_OR_EMPTY";
+      delegationAudits.save(
+          new SubagentDelegationAuditEntity(
+              WorkbenchIds.newId(),
+              request.runId(),
+              ledgerId,
+              childAgentId,
+              parentNodeId,
+              grantedJson,
+              maskedBoundedExcerpt(request.question()),
+              maskedBoundedExcerpt(outputRaw),
+              adoptionStatus,
+              null,
+              recordedAt));
+    } catch (Exception ignored) {
+      // 审计旁路失败不改变真实子分队执行结论。
+    }
+  }
+
+  private static String maskedBoundedExcerpt(String raw) {
+    if (raw == null || raw.isBlank()) return "";
+    String masked = SensitiveDataMasker.mask(raw).strip();
+    int count = masked.codePointCount(0, masked.length());
+    if (count <= 240) return masked;
+    return masked.substring(0, masked.offsetByCodePoints(0, 240));
   }
 
   /** 父节点没有计划节点行时（历史运行）退化为父实例标识，仍可被节点详情按实例归并。 */

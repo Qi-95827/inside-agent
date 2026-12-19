@@ -1,8 +1,8 @@
 <div align="center">
 
-# InsideAgent 2.1.0-rc.1
+# InsideAgent 2.2
 
-### 用一次真实运行看懂 Agent Harness
+### 用一次真实运行看懂 Agent Harness — 现已默认开启 2.2 教学对照与免 Key 本机真内核体验
 
 [English](./README.md) | **简体中文**
 
@@ -23,15 +23,15 @@
 
 ## 从哪里开始读
 
-InsideAgent 是面向初学者的交互式实验室。Harness 负责组织模型周围的工作，包括装配上下文、授权工具、校验写入和传递结果。连接自己的云端模型或本机 Ollama，即可在隔离的 Git 小仓里观察这些步骤。
+InsideAgent 是面向初学者的交互式实验室。Harness 负责组织模型周围的工作，包括装配上下文、授权工具、校验写入和传递结果。无需先准备 API Key，你可以直接在首页一键启动**免 Key 本机确定性真内核演示（`builtin-demo-harness`）**，或随时接入自己的云端模型（BYOK）与本机 Ollama，在真实的隔离 Git 小仓里观察每一步。
 
-1. **先看变化。** 在「交付与核实」里区分写入成功、内容变化、回读匹配和行为验证。没有对应版本的测试证据时，验证状态保持未知。
-2. **沿着数据往回找。** 从工具回执进入后续模型输入，打开具体消息块。可切换「关键变化」和「全部动作」，固定阅读时任务仍可继续运行。
-3. **看 Harness 如何决策。** 展开六段上下文、前缀对照和供应商缓存统计，或在内存中试验文件版本改变、写权限移除会怎样影响决策。
+1. **先看变化与原位行级 Diff。** 在「交付与核实」里区分写入成功、内容变化、回读匹配和行为验证，并在写文件对照卡（`W01`/`S05`）一键展开 Before/After 逐行代码差异；没有对应版本的测试证据时，验证状态保持未知。
+2. **跟着这份结果跨轮追踪。** 点击「跟着这份结果」沿服务端已验证证据边高亮所有关联步骤（绝不按文本相似猜测），并在语义表格预览与完整留存分片之间自由切换。
+3. **直观看懂九大 Harness 机制。** 默认开启 **2.2 交互式教学对照**（桌面三栏与右侧检视栏实时同步），完整覆盖 S01–S09（含上下文压缩阶段与分段估算、记忆检索候选/淘汰与摘要、费用与检查点恢复账本、只读子任务授权与回流审计），并支持零副作用局部条件实验（`E01`/`E02`）。
 
-2.1 根据真实记录和明确的调用关系生成讲解，无需额外调用模型。陌生工具和证据缺失的步骤保留可查看的原始记录，无法确认的原因会标明未知。模型答复和执行证据分开展示。
+2.2 根据真实记录与明确来源链确定性地生成对照卡、盲测迁移练习（`activities-v1`）与机制事实，无需额外调用模型。模型答复与执行证据严格分离，缺失证据与未知边界始终如实呈现。
 
-[2.1 RC1 交付范围与限制](docs/交接/InsideAgent_2.1/发布候选说明.md) · [产品与交互](docs/产品文档/InsideAgent_2.1/README.md) · [自动讲解规则](docs/产品文档/InsideAgent_2.1/自动讲解规则与验收.md)
+[2.2 交付与验收总览](docs/交接/InsideAgent_2.2/README.md) · [2.2 详细设计](docs/详细设计/InsideAgent_2.2/README.md) · [2.1 产品与自动讲解规则](docs/产品文档/InsideAgent_2.1/README.md)
 
 ## 快速启动
 
@@ -75,7 +75,7 @@ docker run --rm -p 127.0.0.1:8088:8088 -v inside-agent-data:/app/data inside-age
 
 ### 可选：PostgreSQL 16 + `pgvector`
 
-默认 H2（`Flyway V1–V26`）开箱即用。如需切换至 PostgreSQL 16 + `pgvector`（`Flyway V1–V16`），可启动仓库自带的 Compose 服务并参阅 [PGVector 切换与部署指南](docs/开发记录/PGVector切换与部署指南.md)：
+默认 H2（`Flyway V1–V28`）开箱即用。如需切换至 PostgreSQL 16 + `pgvector`（`Flyway V1–V18`），可启动仓库自带的 Compose 服务并参阅 [PGVector 切换与部署指南](docs/开发记录/PGVector切换与部署指南.md)：
 
 ```bash
 docker compose up -d postgres
@@ -85,10 +85,11 @@ docker compose up -d postgres
 
 ## 接入真实模型与启动第一课
 
-首页提供两条清晰的模型连接入口：
+首页提供三条清晰的模型与体验入口：
 
-1. **云端 API Key（BYOK）**：选择 OpenAI 兼容服务商（如 DeepSeek、OpenAI、Qwen 等），填入你自己的 API Key（本地 AES-256-GCM 密文存储），选择**支持工具调用（Function Calling）**的模型。
-2. **本机 Ollama（回环免密）**：连接本机 Ollama（如 `http://127.0.0.1:11434/v1`）并选择已安装且支持工具调用的本地模型（如 `qwen2.5-coder:7b`），无需云端密钥与云端费用，使用本机算力推理。
+1. **免 Key 体验（本机确定性真内核 `builtin-demo-harness`）**：无需 API Key、零外网请求、零费用，点击首页一键入口即可真实运行 `shipping-v1` 与 `activities-v1`，完整走通隔离 Git 小仓、`WorkflowScheduler`、`ToolGateway` CAS 版本校验与 2.2 证据账本（诚实标注为本机确定性演示引擎，绝不冒充云端大模型）。
+2. **云端 API Key（BYOK）**：选择 OpenAI 兼容服务商（如 DeepSeek、OpenAI、Qwen 等），填入你自己的 API Key（本地 AES-256-GCM 密文存储），选择**支持工具调用（Function Calling）**的模型。
+3. **本机 Ollama（回环免密）**：连接本机 Ollama（如 `http://127.0.0.1:11434/v1`）并选择已安装且支持工具调用的本地模型（如 `qwen2.5-coder:7b`），无需云端密钥与云端费用，使用本机算力推理。
 
 > **零隐式外呼**：保存连接**不会**自动探测网络；仅当你显式点击「手动测试当前连接」时才发探测请求。暂未连接模型时，仍可浏览架构原理与回看本人历史运行。
 
@@ -149,8 +150,8 @@ docker compose up -d postgres
 
 ### 技术栈与核心包
 - **前端**：React 19、TypeScript、Vite 6、MUI、CodeMirror 6、`@xyflow/react`、Apache ECharts、Vitest
-- **后端**：Java 21、Spring Boot 3.5、Spring Data JPA、Flyway（**H2 `V1–V26`** / **PostgreSQL 16 + `pgvector` `V1–V16`**）、AgentScope Java 2.0、ArchUnit（8 条架构铁律）
-- **后端核心模块**：`dev.workbench.lesson`（教学模板与幂等隔离启动）、`dev.workbench.store.EvidenceLedgerService`（UTF-8 分片证据台账与因果边）、`dev.workbench.delivery.reader`（确定性投影、九大机制目录、零副作用推演引擎、SSE 与乐观锁命令端点）、`dev.workbench.sample`（HTTP 410 下线兼容控制器）
+- **后端**：Java 21、Spring Boot 3.5、Spring Data JPA、Flyway（**H2 `V1–V28`** / **PostgreSQL 16 + `pgvector` `V1–V18`**）、AgentScope Java 2.0、ArchUnit（8 条架构铁律）
+- **后端核心模块**：`dev.workbench.lesson`（教学模板、幂等隔离启动与 `builtin-demo-harness` 免 Key 演示引擎）、`dev.workbench.store.EvidenceLedgerService`（UTF-8 分片证据台账、因果边与同键异载冲突撤回）、`dev.workbench.delivery.reader`（模块化 S01–S09 教学对照引擎、受控语义预览、九大机制目录、零副作用推演引擎、SSE 与乐观锁命令端点）、`dev.workbench.sample`（HTTP 410 下线兼容控制器）
 
 ### 本地质量门禁命令
 ```powershell
@@ -167,6 +168,7 @@ npm run build
 ```
 
 ### 文档导航
+- **[InsideAgent 2.2 开发交接与验收总览](docs/交接/InsideAgent_2.2/README.md)** · **[2.2 详细设计](docs/详细设计/InsideAgent_2.2/README.md)**
 - [2.1 概要设计](docs/概要设计/InsideAgent_2.1_教学投影概要设计.md) · [详细设计](docs/详细设计/InsideAgent_2.1_教学投影详细设计.md)
 - **[完整文档中心](docs/README.md)**
 - **[InsideAgent 2.0 最终工程交付报告](docs/交接/InsideAgent_2.0/InsideAgent_2.0_最终工程交付报告.md)**

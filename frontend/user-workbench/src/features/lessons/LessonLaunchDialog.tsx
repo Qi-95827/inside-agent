@@ -20,6 +20,7 @@ import { ArrowRight, KeyRound, ShieldCheck, Terminal, Wifi } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
+  BUILTIN_DEMO_CONNECTION_ID,
   lessonsApi,
   type LessonLaunchView,
   type LessonPreviewResponse,
@@ -137,6 +138,7 @@ export default function LessonLaunchDialog({
 
   useEffect(() => {
     if (!open) return;
+    if (connectionId === BUILTIN_DEMO_CONNECTION_ID) return;
     if (enabledConnections.length === 0) {
       setConnectionId('');
       return;
@@ -146,6 +148,10 @@ export default function LessonLaunchDialog({
       setConnectionId(def.id);
     }
   }, [open, enabledConnections, connectionId]);
+
+  const isBuiltinDemo =
+    connectionId === BUILTIN_DEMO_CONNECTION_ID ||
+    preview?.endpointCategory === 'BUILTIN_DEMO_HARNESS';
 
   const activeTemplate = useMemo(
     () =>
@@ -366,10 +372,24 @@ export default function LessonLaunchDialog({
                 </Button>
               </Stack>
 
-              {enabledConnections.length === 0 ? (
-                <Alert severity="info" sx={{ mt: 1.5 }} data-testid="lesson-no-connection-alert">
-                  {t('lesson.noConnectionHint')}
-                </Alert>
+              {enabledConnections.length === 0 && connectionId !== BUILTIN_DEMO_CONNECTION_ID ? (
+                <Stack spacing={1} sx={{ mt: 1.5 }}>
+                  <Alert severity="info" data-testid="lesson-no-connection-alert">
+                    {t('lesson.noConnectionHint')}
+                  </Alert>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => {
+                      setTestNotice('');
+                      setConnectionId(BUILTIN_DEMO_CONNECTION_ID);
+                    }}
+                    data-testid="lesson-dialog-try-builtin-demo"
+                    sx={{ alignSelf: 'flex-start', borderRadius: '10px' }}
+                  >
+                    {t('lesson.builtinDemoBtn')}
+                  </Button>
+                </Stack>
               ) : (
                 <Stack spacing={1} sx={{ mt: 1.5 }}>
                   <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
@@ -378,10 +398,16 @@ export default function LessonLaunchDialog({
                       size="small"
                       fullWidth
                       value={connectionId}
-                      onChange={e => setConnectionId(e.target.value)}
+                      onChange={e => {
+                        setTestNotice('');
+                        setConnectionId(e.target.value);
+                      }}
                       disabled={launching}
                       data-testid="lesson-connection-select"
                     >
+                      <MenuItem value={BUILTIN_DEMO_CONNECTION_ID}>
+                        {t('lesson.builtinDemoOption')}
+                      </MenuItem>
                       {enabledConnections.map(c => (
                         <MenuItem key={c.id} value={c.id}>
                           {(c.displayName || c.modelName) +
@@ -389,20 +415,33 @@ export default function LessonLaunchDialog({
                         </MenuItem>
                       ))}
                     </TextField>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      onClick={handleManualTest}
-                      disabled={!connectionId || testBusy || launching}
-                      startIcon={<Wifi size={14} />}
-                      sx={{ whiteSpace: 'nowrap' }}
-                    >
-                      {t('lesson.testConnectionBtn')}
-                    </Button>
+                    {!isBuiltinDemo && (
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        onClick={handleManualTest}
+                        disabled={!connectionId || testBusy || launching}
+                        startIcon={<Wifi size={14} />}
+                        sx={{ whiteSpace: 'nowrap' }}
+                      >
+                        {t('lesson.testConnectionBtn')}
+                      </Button>
+                    )}
                   </Stack>
-                  <Typography variant="caption" color="text.secondary">
-                    {t('lesson.testBillingNotice')}
-                  </Typography>
+                  {isBuiltinDemo ? (
+                    <Chip
+                      size="small"
+                      color="info"
+                      variant="outlined"
+                      data-testid="lesson-dialog-builtin-demo-badge"
+                      label={t('lesson.builtinDemoBadge')}
+                      sx={{ alignSelf: 'flex-start', height: 22, fontSize: 11.5 }}
+                    />
+                  ) : (
+                    <Typography variant="caption" color="text.secondary">
+                      {t('lesson.testBillingNotice')}
+                    </Typography>
+                  )}
                   {testNotice && (
                     <Alert severity="info" sx={{ py: 0.25 }}>
                       {testNotice}
@@ -475,9 +514,11 @@ export default function LessonLaunchDialog({
                     <Chip
                       size="small"
                       label={
-                        preview.endpointCategory === 'LOCAL_OLLAMA'
-                          ? t('lesson.endpointLocal')
-                          : t('lesson.endpointCloud')
+                        preview.endpointCategory === 'BUILTIN_DEMO_HARNESS'
+                          ? t('lesson.builtinDemoBadge')
+                          : preview.endpointCategory === 'LOCAL_OLLAMA'
+                            ? t('lesson.endpointLocal')
+                            : t('lesson.endpointCloud')
                       }
                       sx={{
                         bgcolor: 'var(--ia-accent-soft)',
@@ -667,7 +708,12 @@ export default function LessonLaunchDialog({
           <Button
             variant="contained"
             data-testid="lesson-confirm-launch-btn"
-            disabled={!preview || previewLoading || launching || enabledConnections.length === 0}
+            disabled={
+              !preview ||
+              previewLoading ||
+              launching ||
+              (enabledConnections.length === 0 && connectionId !== BUILTIN_DEMO_CONNECTION_ID)
+            }
             endIcon={<ArrowRight size={16} />}
             onClick={handleConfirmLaunch}
             sx={{

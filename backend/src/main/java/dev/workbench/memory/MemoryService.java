@@ -8,10 +8,12 @@ import dev.workbench.framework.memory.MemoryMatch;
 import dev.workbench.framework.memory.MemoryType;
 import dev.workbench.persistence.entity.MemoryHistoryEntity;
 import dev.workbench.persistence.entity.MemoryRecordEntity;
+import dev.workbench.persistence.entity.RunMemoryAuditCandidateEntity;
 import dev.workbench.persistence.entity.RunMemoryLoadEntity;
 import dev.workbench.persistence.entity.RunMemoryReferenceEntity;
 import dev.workbench.persistence.repository.MemoryHistoryRepository;
 import dev.workbench.persistence.repository.MemoryRecordRepository;
+import dev.workbench.persistence.repository.RunMemoryAuditCandidateRepository;
 import dev.workbench.persistence.repository.RunMemoryLoadRepository;
 import dev.workbench.persistence.repository.RunMemoryReferenceRepository;
 import dev.workbench.workspace.WorkspaceService;
@@ -36,6 +38,9 @@ public class MemoryService {
   private final WorkspaceService workspaces;
   private final ObjectMapper json;
   private final dev.workbench.framework.memory.MemoryVectorIndex vectorIndex;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private RunMemoryAuditCandidateRepository auditCandidates;
 
   public MemoryService(
       MemoryRecordRepository records,
@@ -97,6 +102,44 @@ public class MemoryService {
                     runId, index + 1, record.id().toString(), record.version(), record.category()));
           }
           return selected;
+        });
+  }
+
+  /** 幂等记录本运行首次混合召回的完整候选/淘汰审计（S07）；多节点复用时绝不重复写入。 */
+  public void recordAuditCandidates(
+      String runId, String agentId, List<MemoryRetrievalService.AuditCandidate> candidates) {
+    if (auditCandidates == null
+        || runId == null
+        || runId.isBlank()
+        || candidates == null
+        || candidates.isEmpty()) {
+      return;
+    }
+    tx.executeWithoutResult(
+        status -> {
+          if (auditCandidates.existsByRunId(runId)) return;
+          String now = dev.workbench.domain.WorkbenchTime.now();
+          var rows = new java.util.ArrayList<RunMemoryAuditCandidateEntity>(candidates.size());
+          for (var c : candidates) {
+            if (c == null || c.memoryId() == null || c.memoryId().isBlank()) continue;
+            String id = dev.workbench.domain.WorkbenchIds.newId();
+            rows.add(
+                new RunMemoryAuditCandidateEntity(
+                    id,
+                    runId,
+                    agentId,
+                    c.memoryId(),
+                    c.memoryVersion(),
+                    c.memoryType(),
+                    c.disposition(),
+                    c.totalScore(),
+                    c.reasonCode() == null || c.reasonCode().length() <= 128
+                        ? c.reasonCode()
+                        : c.reasonCode().substring(0, 128),
+                    c.contentExcerpt(),
+                    now));
+          }
+          if (!rows.isEmpty()) auditCandidates.saveAll(rows);
         });
   }
 

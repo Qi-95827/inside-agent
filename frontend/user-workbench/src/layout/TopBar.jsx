@@ -224,10 +224,12 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
         flexShrink: 0,
         display: 'flex',
         alignItems: 'center',
-        gap: 1.5,
-        px: { xs: 1.5, sm: 2.5 },
+        gap: { xs: 0.75, sm: 1.5 },
+        px: { xs: 1, sm: 2.5 },
         bgcolor: 'var(--wb-surface)',
-        borderBottom: `1px solid ${googleTokens.outline}`
+        borderBottom: `1px solid ${googleTokens.outline}`,
+        minWidth: 0,
+        maxWidth: '100%'
       }}
     >
       <IconButton
@@ -494,10 +496,14 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
         <ButtonBase
           onClick={toggleLocale}
           aria-label={t('topbar.language')}
+          data-testid="topbar-language-toggle"
           lang={locale}
           sx={{
             height: 30,
-            px: 1,
+            px: { xs: 0.85, sm: 1 },
+            minWidth: 'auto',
+            flexShrink: 0,
+            whiteSpace: 'nowrap',
             borderRadius: 8,
             border: `1px solid ${googleTokens.outlineStrong}`,
             color: 'var(--wb-text-secondary)',
@@ -506,7 +512,7 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
             gap: 0.4
           }}
         >
-          <TranslateRounded sx={{ fontSize: 16 }} />
+          <TranslateRounded sx={{ fontSize: 16, flexShrink: 0 }} />
           {isEnglish ? '中文' : 'EN'}
         </ButtonBase>
       </Tooltip>
@@ -514,7 +520,7 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
       <ButtonBase
         onClick={event => setUserAnchor(event.currentTarget)}
         aria-label={t('topbar.accountMenu')}
-        sx={{ borderRadius: '50%' }}
+        sx={{ borderRadius: '50%', flexShrink: 0 }}
       >
         <Avatar
           sx={{

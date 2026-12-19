@@ -53,15 +53,24 @@ final class RunCreationService {
 
   /** 创建一个个人示例任务并排队；不触发真实代码工具。 */
   String create(CreateTaskRequest request) {
-    return create(request, null);
+    return create(request, null, false);
   }
 
   /** 内部启动绑定入口：允许教学启动在同一创建事务中原子绑定 {@code lesson_launch}。 */
   String create(
       CreateTaskRequest request,
       dev.workbench.store.LessonLaunchStore.LaunchBinding launchBinding) {
+    return create(request, launchBinding, false);
+  }
+
+  /** 内部受信任入口：仅允许教学演示绑定或系统固定种子评测套件放行内置 MOCK 模型。 */
+  String create(
+      CreateTaskRequest request,
+      dev.workbench.store.LessonLaunchStore.LaunchBinding launchBinding,
+      boolean internalEvaluationSeed) {
     Draft draft = new Draft();
     draft.launchBinding = launchBinding;
+    draft.internalEvaluationSeed = internalEvaluationSeed;
     readGoal(request, draft);
     resolveWorkspace(request, draft);
     readLimits(request, draft);
@@ -137,15 +146,25 @@ final class RunCreationService {
         }
       } else {
         // 显式 MOCK/DEEPSEEK 优先于任何连接：不得被 modelConnectionId 静默改写成 USER。
+        boolean allowInternalMock =
+            requestedMode == ModelMode.MOCK
+                && ((draft.launchBinding != null && draft.launchBinding.builtinDemo())
+                    || draft.internalEvaluationSeed);
         if (modelPolicies != null) {
-          if (requestedMode == ModelMode.MOCK) modelPolicies.requireMockAllowed("创建运行");
+          if (requestedMode == ModelMode.MOCK && !allowInternalMock)
+            modelPolicies.requireMockAllowed("创建运行");
           if (requestedMode == ModelMode.DEEPSEEK) modelPolicies.requireHostLegacyAllowed("创建运行");
         }
       }
     }
     // 所有分支的统一收口：MOCK 与宿主机旧密钥必须在策略层显式放行（严格模式已在上面先行拒绝）。
+    boolean allowInternalMock =
+        draft.mode == ModelMode.MOCK
+            && ((draft.launchBinding != null && draft.launchBinding.builtinDemo())
+                || draft.internalEvaluationSeed);
     if (modelPolicies != null) {
-      if (draft.mode == ModelMode.MOCK) modelPolicies.requireMockAllowed("创建运行");
+      if (draft.mode == ModelMode.MOCK && !allowInternalMock)
+        modelPolicies.requireMockAllowed("创建运行");
       if (draft.mode == ModelMode.DEEPSEEK) modelPolicies.requireHostLegacyAllowed("创建运行");
       if (draft.mode == ModelMode.USER)
         modelPolicies.requireUserConnection(draft.modelConnectionId, "创建运行");
@@ -471,5 +490,6 @@ final class RunCreationService {
     WorkflowTemplate template;
     String createdMessage;
     dev.workbench.store.LessonLaunchStore.LaunchBinding launchBinding;
+    boolean internalEvaluationSeed;
   }
 }

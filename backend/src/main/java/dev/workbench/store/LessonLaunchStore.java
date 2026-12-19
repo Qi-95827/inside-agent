@@ -37,9 +37,18 @@ public class LessonLaunchStore {
 
   /** 内部启动绑定契约：绝不暴露给通用 {@code /api/tasks} 创建请求。 */
   public record LaunchBinding(
-      String launchId, int expectedVersion, String ownerScopeKey, String connectionOwnerId) {
+      String launchId,
+      int expectedVersion,
+      String ownerScopeKey,
+      String connectionOwnerId,
+      boolean builtinDemo) {
+    public LaunchBinding(
+        String launchId, int expectedVersion, String ownerScopeKey, String connectionOwnerId) {
+      this(launchId, expectedVersion, ownerScopeKey, connectionOwnerId, false);
+    }
+
     public LaunchBinding(String launchId, int expectedVersion) {
-      this(launchId, expectedVersion, null, null);
+      this(launchId, expectedVersion, null, null, false);
     }
   }
 

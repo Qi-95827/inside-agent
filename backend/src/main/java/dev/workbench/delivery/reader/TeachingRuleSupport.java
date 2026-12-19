@@ -9,6 +9,8 @@ import dev.workbench.delivery.reader.TeachingDtos.PromptDto;
 import dev.workbench.delivery.reader.TeachingDtos.SlotDto;
 import dev.workbench.delivery.reader.TeachingDtos.TeachingCardDto;
 import dev.workbench.delivery.reader.TeachingEvidenceIndex.ActionRef;
+import dev.workbench.framework.tool.ResourceVersion;
+import dev.workbench.persistence.repository.view.ToolData;
 import dev.workbench.store.ReaderProjectionStore.BlockView;
 import dev.workbench.store.ReaderProjectionStore.RecordView;
 import java.util.ArrayList;
@@ -221,6 +223,149 @@ final class TeachingRuleSupport {
         "ACTION",
         "GATEWAY_CHECK",
         COVERAGE_COMPLETE);
+  }
+
+  static BasisDto recordBasis(RecordView rec, ActionRef action, String representation) {
+    String id =
+        "b_rec_"
+            + TeachingCodec.shortHash(
+                24,
+                "teaching.basis.record.v1",
+                rec.recordId(),
+                Integer.toString(rec.revision()),
+                representation);
+    String coverage =
+        rec.captureState() == null || rec.captureState().isBlank() ? "UNKNOWN" : rec.captureState();
+    var anchor =
+        new FieldAnchorDto(
+            rec.recordId() + "@" + rec.revision(),
+            rec.recordId(),
+            rec.revision(),
+            rec.direction(),
+            null,
+            coverage,
+            true,
+            null,
+            List.of(),
+            "0",
+            Long.toString(rec.storedBytes()),
+            null);
+    return new BasisDto(
+        id,
+        action.actionId(),
+        action.revision(),
+        new ScopeDto(
+            rec.planVersionId(),
+            rec.nodeId(),
+            rec.attemptId(),
+            rec.agentId(),
+            TeachingEvidenceIndex.branch(rec)),
+        "RECORD",
+        null,
+        anchor,
+        null,
+        "RECORD",
+        representation,
+        coverage);
+  }
+
+  /**
+   * 仅当密码学 SHA-256 精确匹配到同一运行内完整可读的写前 {@code READ RESULT} 与本次 {@code WRITE INPUT} 两条记录时，
+   * 才挂载写前/写后材料（供前端 {@code WriteInlineDiffSection} 拉取原文做行级 Diff）。绝不靠文件名或时间顺序猜测。
+   */
+  static void attachWriteDiffMaterials(
+      Draft draft,
+      TeachingEvidenceIndex index,
+      ToolData writeTool,
+      ActionRef writeAction,
+      String beforeSha256,
+      String targetPath) {
+    if (writeTool == null
+        || writeTool.id() == null
+        || beforeSha256 == null
+        || beforeSha256.isBlank()) {
+      return;
+    }
+    String needle = beforeSha256.strip().toLowerCase(Locale.ROOT);
+    if (!needle.matches("[0-9a-f]{64}")) return;
+
+    RecordView writeInputRec = findCompleteToolRecord(index, writeTool.id(), "INPUT");
+    if (writeInputRec == null) return;
+
+    ToolData matchingReadTool = null;
+    RecordView readResultRec = null;
+    for (var tool : index.tools.values()) {
+      if (tool == null || tool.id() == null || index.ambiguousToolIds.contains(tool.id())) continue;
+      if (!"READ".equals(TeachingProjection.effect(tool.toolName()))) continue;
+      if (tool.resourceVersion() == null || tool.resourceVersion().isBlank()) continue;
+      Map<String, String> versions;
+      try {
+        versions = ResourceVersion.decode(tool.resourceVersion());
+      } catch (IllegalArgumentException ignored) {
+        continue;
+      }
+      boolean matched =
+          targetPath != null && !targetPath.isBlank()
+              ? needle.equalsIgnoreCase(versions.get(targetPath))
+              : versions.values().stream().anyMatch(needle::equalsIgnoreCase);
+      if (!matched) continue;
+      RecordView candidateRec = findCompleteToolRecord(index, tool.id(), "RESULT");
+      if (candidateRec != null) {
+        matchingReadTool = tool;
+        readResultRec = candidateRec;
+        break;
+      }
+    }
+    if (matchingReadTool == null || readResultRec == null) return;
+
+    var readAction = index.toolAction(matchingReadTool.id());
+    var beforeBasis = recordBasis(readResultRec, readAction, "TOOL_RESULT");
+    var afterBasis = recordBasis(writeInputRec, writeAction, "TOOL_INPUT");
+    draft.addBase(beforeBasis);
+    draft.addBase(afterBasis);
+    draft.relatedActionIds.add(readAction.actionId());
+    draft.addMaterial(
+        new MaterialDto(
+            draft.materialId("writeBeforeFile:" + writeTool.id()),
+            "TOOL",
+            keyed("teaching.material.writeBeforeFile"),
+            keyed(
+                "teaching.preview.excerpt",
+                slot(
+                    "text",
+                    "TEXT",
+                    "sha256:" + TeachingCodec.digestPrefix(needle, 12),
+                    List.of(beforeBasis.id()))),
+            List.of(beforeBasis.id()),
+            "CODE"));
+    draft.addMaterial(
+        new MaterialDto(
+            draft.materialId("writeAfterSubmit:" + writeTool.id()),
+            "TOOL",
+            keyed("teaching.material.writeAfterSubmit"),
+            null,
+            List.of(afterBasis.id()),
+            "CODE"));
+  }
+
+  private static RecordView findCompleteToolRecord(
+      TeachingEvidenceIndex index, String toolCallId, String direction) {
+    RecordView best = null;
+    for (var rec : index.recordsInTrustedOrder) {
+      if (!"TOOL_CALL".equals(rec.sourceKind())
+          || !toolCallId.equals(rec.sourceId())
+          || !direction.equals(rec.direction())
+          || !"COMPLETE".equals(rec.captureState())) {
+        continue;
+      }
+      if (best == null
+          || rec.revision() > best.revision()
+          || (rec.revision() == best.revision()
+              && TeachingRules.compareUtf8(rec.recordId(), best.recordId()) < 0)) {
+        best = rec;
+      }
+    }
+    return best;
   }
 
   static MaterialDto blockMaterial(

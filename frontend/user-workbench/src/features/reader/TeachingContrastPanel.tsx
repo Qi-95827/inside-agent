@@ -68,6 +68,7 @@ interface Props {
   onOpenAction: (actionId: string) => void;
   onReauthorize: () => void;
   onExperiment?: (experiment: 'E01' | 'E02', actionId: string) => void;
+  onActiveCardChange?: (card: TeachingCard | null, page: TeachingPage | null) => void;
 }
 
 function problemStatus(error: unknown): number | null {
@@ -115,7 +116,8 @@ export default function TeachingContrastPanel({
   onOpenMaterial,
   onOpenAction,
   onReauthorize,
-  onExperiment
+  onExperiment,
+  onActiveCardChange
 }: Props) {
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const headingId = useId();
@@ -143,6 +145,8 @@ export default function TeachingContrastPanel({
   const evalAbortRef = useRef<AbortController | null>(null);
   const onReauthorizeRef = useRef(onReauthorize);
   onReauthorizeRef.current = onReauthorize;
+  const onActiveCardChangeRef = useRef(onActiveCardChange);
+  onActiveCardChangeRef.current = onActiveCardChange;
 
   const lastMaterialTriggerRef = useRef<{
     element: HTMLButtonElement | null;
@@ -248,6 +252,25 @@ export default function TeachingContrastPanel({
   const displayedCard: TeachingCard | null =
     feedback?.revealedCard ?? cardDetail ?? page?.primary ?? null;
   const revealGuidance = effectiveMode === 'GUIDED' || Boolean(feedback?.revealedCard);
+
+  // 稳定通知父壳层右侧检视栏同步当前展示卡片；仅在卡片 ID / 证据水位 / 揭示态变化时触发
+  const activeCardKey = displayedCard?.cardId ?? '';
+  const activePageVersion = page?.watermark?.evidenceVersion ?? '';
+  const activeRevealedFlag = Boolean(feedback?.revealedCard);
+  const displayedCardRef = useRef(displayedCard);
+  displayedCardRef.current = displayedCard;
+  const pageRef = useRef(page);
+  pageRef.current = page;
+
+  useEffect(() => {
+    onActiveCardChangeRef.current?.(displayedCardRef.current, pageRef.current);
+  }, [activeCardKey, activePageVersion, activeRevealedFlag]);
+
+  useEffect(() => {
+    return () => {
+      onActiveCardChangeRef.current?.(null, null);
+    };
+  }, []);
   const locked =
     feedback?.verdict === 'CORRECT' || feedback?.verdict === 'REVEALED' || Boolean(stale);
   const currentPrompt: TeachingPrompt | undefined = displayedCard?.prompt;
@@ -494,6 +517,7 @@ export default function TeachingContrastPanel({
 
       {displayedCard && (
         <TeachingCardSection
+          runId={runId}
           card={displayedCard}
           revealGuidance={revealGuidance}
           cardLoading={cardLoading}

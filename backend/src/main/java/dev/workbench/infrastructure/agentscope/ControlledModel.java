@@ -515,6 +515,8 @@ public record ControlledModel(
       var message = messages.get(index);
       ToolOrigin origin = AgentScopeTraceMetadata.extractSingleToolOrigin(message);
       List<ToolOrigin> derived = AgentScopeTraceMetadata.inspectSummaryDerivedOrigins(message);
+      List<dev.workbench.framework.context.AgentInput.Origin> verifiedInputs =
+          verifiedInputOrigins(message);
       result.add(
           new ContextMessage(
               message.getRole() == null ? "USER" : message.getRole().name(),
@@ -523,9 +525,30 @@ public record ControlledModel(
               toolCallIdOf(message),
               index,
               origin,
-              derived));
+              derived,
+              verifiedInputs));
     }
     return result;
+  }
+
+  /** 读取并校验正文 SHA-256 的 {@code inputOrigins}；校验失败立即丢弃，防止旧来源串位。 */
+  private static List<dev.workbench.framework.context.AgentInput.Origin> verifiedInputOrigins(
+      Msg message) {
+    var origins = AgentScopeTraceMetadata.readInputOrigins(message);
+    if (origins.isEmpty()) return List.of();
+    String expectedSha = AgentScopeTraceMetadata.inputOriginTextSha256(message);
+    if (expectedSha == null) return List.copyOf(origins);
+    String candidateText = null;
+    if (message.getContent() != null && !message.getContent().isEmpty()) {
+      candidateText = expandSingleBlock(message.getContent().getFirst());
+    } else if (message.getTextContent() != null) {
+      candidateText = message.getTextContent();
+    }
+    if (candidateText == null) return List.of();
+    String actualSha = Utf8CodepointChunker.sha256Utf8(candidateText);
+    if (expectedSha.equals(actualSha)) return List.copyOf(origins);
+    String expandedSha = Utf8CodepointChunker.sha256Utf8(expandBlocks(message));
+    return expectedSha.equals(expandedSha) ? List.copyOf(origins) : List.of();
   }
 
   /**
@@ -622,9 +645,18 @@ public record ControlledModel(
                 .build());
       } else {
         builder.textContent(message.content());
+        var mergedMetadata = new LinkedHashMap<String, Object>();
         if (!message.derivedOrigins().isEmpty()) {
-          builder.metadata(
+          mergedMetadata.putAll(
               AgentScopeTraceMetadata.summaryDerivedMsgMetadata(message.derivedOrigins()));
+        }
+        if (!message.inputOrigins().isEmpty()) {
+          mergedMetadata.putAll(
+              AgentScopeTraceMetadata.inputOriginMetadata(
+                  message.inputOrigins(), message.content()));
+        }
+        if (!mergedMetadata.isEmpty()) {
+          builder.metadata(mergedMetadata);
         }
       }
       result.add(builder.build());

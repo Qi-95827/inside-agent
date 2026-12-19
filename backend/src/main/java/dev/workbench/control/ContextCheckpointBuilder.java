@@ -66,9 +66,12 @@ final class ContextCheckpointBuilder {
     }
     int insertAt = Math.min(ContextWindowBoundaries.leadingSystemEnd(messages), head.size());
     var derivedOrigins = collectDerivedOrigins(previousIndex < 0 ? null : messages.get(previousIndex), middle);
+    var derivedInputOrigins =
+        collectDerivedInputOrigins(previousIndex < 0 ? null : messages.get(previousIndex), middle);
     head.add(
         insertAt,
-        new ContextMessage("SYSTEM", null, summary, null, null, null, derivedOrigins));
+        new ContextMessage(
+            "SYSTEM", null, summary, null, null, null, derivedOrigins, derivedInputOrigins));
     var updated = new ArrayList<ContextMessage>(head);
     updated.addAll(messages.subList(recencyStart, messages.size()));
     return new Result(updated, summary, summary, true);
@@ -248,6 +251,46 @@ final class ContextCheckpointBuilder {
       }
     }
     return List.copyOf(collected);
+  }
+
+  private static List<dev.workbench.framework.context.AgentInput.Origin> collectDerivedInputOrigins(
+      ContextMessage previousCheckpoint, List<ContextMessage> middle) {
+    var collected = new LinkedHashSet<dev.workbench.framework.context.AgentInput.Origin>();
+    if (previousCheckpoint != null && previousCheckpoint.inputOrigins() != null) {
+      addNormalizedInputOrigins(collected, previousCheckpoint.inputOrigins());
+    }
+    if (middle != null) {
+      for (var message : middle) {
+        if (message == null || message.inputOrigins() == null) continue;
+        addNormalizedInputOrigins(collected, message.inputOrigins());
+      }
+    }
+    return collected.isEmpty() ? List.of() : List.copyOf(collected);
+  }
+
+  private static void addNormalizedInputOrigins(
+      LinkedHashSet<dev.workbench.framework.context.AgentInput.Origin> target,
+      List<dev.workbench.framework.context.AgentInput.Origin> items) {
+    for (var origin : items) {
+      if (target.size() >= 64) return;
+      if (origin == null) continue;
+      try {
+        target.add(
+            new dev.workbench.framework.context.AgentInput.Origin(
+                origin.receiverAttemptId(),
+                origin.dependencyNodeId(),
+                origin.sourceKind(),
+                origin.sourceNodeId(),
+                origin.sourceExecutionId(),
+                origin.inputOrdinal(),
+                origin.fieldKind(),
+                null,
+                "DERIVED_FROM",
+                origin.schemaVersion()));
+      } catch (RuntimeException ignored) {
+        // 归属不明或参数非法的来源直接跳过，绝不补造。
+      }
+    }
   }
 
   private static void addLimited(List<String> lines, String line) {
