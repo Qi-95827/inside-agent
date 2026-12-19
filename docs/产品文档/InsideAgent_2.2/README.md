@@ -1,6 +1,6 @@
 # InsideAgent 2.2 产品设计｜让学习者自己找到证据
 
-v2.2.0 设计稿 · 2026-12-17 · 对照 master c6e48ba / 2.1.0-rc.1。未实施。  
+v2.2.0 产品基线 · 2026-12-17 定稿，已于 2026-12-19 完成全面工程落地与实机验收（详见 [InsideAgent 2.2 交接总览](../../交接/InsideAgent_2.2/README.md)）。  
 [交互与视觉](交互与视觉.md) · [自动选题与验收](自动选题与验收.md) · [可操作原型](lab.html)（浏览器本地打开） · [2.1 实现边界](../../交接/InsideAgent_2.1/发布候选说明.md)
 
 [Figma 可点击流程](https://www.figma.com/proto/Rm8typSbnLyaWTIF0BnJBq/InsideAgent?node-id=65-3&starting-point-node-id=65%3A3&scaling=scale-down) · [交互走查与概要设计](../../概要设计/InsideAgent_2.2_教学对照概要设计.md)
