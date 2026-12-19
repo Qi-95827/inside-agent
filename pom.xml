@@ -1,7 +1,7 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
   <parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId><version>3.5.7</version><relativePath/></parent>
-  <groupId>dev.workbench</groupId><artifactId>agent-workbench</artifactId><version>2.1.0-rc.1</version>
+  <groupId>dev.workbench</groupId><artifactId>agent-workbench</artifactId><version>2.2.0</version>
   <properties><java.version>21</java.version></properties>
   <dependencies>
     <dependency><groupId>io.agentscope</groupId><artifactId>agentscope-core</artifactId><version>2.0.4</version></dependency>
@@ -18,8 +18,6 @@
     <dependency><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId><scope>runtime</scope></dependency>
     <dependency><groupId>org.flywaydb</groupId><artifactId>flyway-core</artifactId></dependency>
     <dependency><groupId>org.flywaydb</groupId><artifactId>flyway-database-postgresql</artifactId></dependency>
-    <!-- 预留 MySQL 迁移适配；当前运行库为 H2，由 flyway-core 内置支持。 -->
-    <dependency><groupId>org.flywaydb</groupId><artifactId>flyway-mysql</artifactId></dependency>
     <dependency><groupId>org.junit.platform</groupId><artifactId>junit-platform-launcher</artifactId><scope>test</scope></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-test</artifactId><scope>test</scope></dependency>
     <dependency><groupId>com.tngtech.archunit</groupId><artifactId>archunit-junit5</artifactId><version>1.4.1</version><scope>test</scope></dependency>
@@ -37,6 +35,18 @@
     </resources>
     <plugins>
       <plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <!-- 单 fork 稳态：部分集成测试共享 data/ 或本机文件锁，避免多 fork 并行触发 H2/文件冲突。 -->
+          <reuseForks>true</reuseForks>
+          <forkCount>1</forkCount>
+          <systemPropertyVariables>
+            <spring.test.context.cache.maxSize>8</spring.test.context.cache.maxSize>
+          </systemPropertyVariables>
+        </configuration>
+      </plugin>
     </plugins>
   </build>
 </project>

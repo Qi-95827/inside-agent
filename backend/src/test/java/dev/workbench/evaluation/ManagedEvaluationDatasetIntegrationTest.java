@@ -58,13 +58,7 @@ class ManagedEvaluationDatasetIntegrationTest {
   void failedRunRequiresConfirmationAndIsRedactedBeforeDraft() {
     String source =
         runs.create(
-            new CreateTaskRequest(
-                "失败录入 C:\\secret folder\\secret file.py 联系 alice@example.com 或 /tmp/secret folder/secret file.py",
-                "fail",
-                2,
-                1,
-                30,
-                "mock"));
+            CreateTaskRequest.builder().goal("失败录入 C:\\secret folder\\secret file.py 联系 alice@example.com 或 /tmp/secret folder/secret file.py").scenario("fail").limits(2, 1, 30).modelMode("mock").build());
     waitRun(source);
     assertThrows(
         IllegalArgumentException.class,

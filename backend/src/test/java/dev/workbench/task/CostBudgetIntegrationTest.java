@@ -111,35 +111,7 @@ class CostBudgetIntegrationTest {
     costs.publish("default", "mock", "CNY", 1_000_000, 1_000_000, 4096, 4096, "test");
     String run =
         runs.create(
-            new CreateTaskRequest(
-                "费用硬预算验证",
-                "normal",
-                2,
-                1,
-                30,
-                "mock",
-                null,
-                null,
-                false,
-                null,
-                false,
-                null,
-                java.util.List.of(),
-                java.util.List.of(),
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                false,
-                null,
-                null,
-                null,
-                100L));
+            CreateTaskRequest.builder().goal("费用硬预算验证").scenario("normal").limits(2, 1, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).constraints(java.util.List.of()).acceptanceCriteria(java.util.List.of()).reviewPlan(false).maxCostMicros(100L).build());
     waitTerminal(run);
     assertEquals("LIMITED", records.runSnapshot(run).status().name());
     assertEquals(StopCause.COST_LIMIT.name(), records.run(run).get("STOP_CAUSE"));

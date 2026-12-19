@@ -38,35 +38,7 @@ class Task8CostRecoveryIntegrationTest {
     costs.publish("default", "mock", "CNY", 1_000_000, 1_000_000, 100, 100, "test");
     String parent =
         runs.create(
-            new CreateTaskRequest(
-                "恢复费用预算验证",
-                "normal",
-                4,
-                2,
-                30,
-                "mock",
-                null,
-                null,
-                false,
-                null,
-                false,
-                null,
-                List.of(),
-                List.of(),
-                null,
-                null,
-                TaskEntryKind.REQUIREMENT,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                true,
-                null,
-                null,
-                null,
-                100L));
+            CreateTaskRequest.builder().goal("恢复费用预算验证").scenario("normal").limits(4, 2, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).constraints(List.of()).acceptanceCriteria(List.of()).entryKind(TaskEntryKind.REQUIREMENT).reviewPlan(true).maxCostMicros(100L).build());
     var plan = plans.workflowPlan(parent);
     workflowRuns.approveWorkflow(parent, plan.id());
     records.update(parent, RunStatus.RUNNING, null, null, 0, 0, 0);

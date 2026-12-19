@@ -52,7 +52,7 @@ function AtlasNavigateButton({ topicId, onClose, label }) {
 /**
  * 分散式就地架构入口按钮：放在具体功能面板角落，“用哪看哪”。
  */
-export default function ArchitectureLensButton({ topic, label, size = 'small' }) {
+export default function ArchitectureLensButton({ topic, label = undefined, size = 'small' }) {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState(false);
   const [currentTopic, setCurrentTopic] = useState(topic);

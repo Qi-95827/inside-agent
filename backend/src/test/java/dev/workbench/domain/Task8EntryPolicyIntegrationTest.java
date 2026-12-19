@@ -115,32 +115,7 @@ class Task8EntryPolicyIntegrationTest {
       String template,
       boolean reviewPlan) {
     return runs.create(
-        new CreateTaskRequest(
-            goal,
-            "normal",
-            4,
-            2,
-            30,
-            "mock",
-            workspaceId,
-            null,
-            write,
-            null,
-            false,
-            null,
-            List.of(),
-            List.of(),
-            null,
-            null,
-            kind,
-            null,
-            null,
-            files.isEmpty() ? null : files,
-            null,
-            null,
-            template,
-            reviewPlan,
-            null));
+        CreateTaskRequest.builder().goal(goal).scenario("normal").limits(4, 2, 30).modelMode("mock").workspace(workspaceId, null).writeEnabled(write).memoryEnabled(false).constraints(List.of()).acceptanceCriteria(List.of()).entryKind(kind).fileScopes(files.isEmpty() ? null : files).workflowTemplate(template).reviewPlan(reviewPlan).build());
   }
 
   private WorkspaceService.Workspace workspace() throws Exception {

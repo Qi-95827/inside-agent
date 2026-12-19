@@ -345,32 +345,7 @@ class WorkspaceReadOnlyRecoveryIntegrationTest {
     var workspace = workspace();
     String id =
         service.create(
-            new CreateTaskRequest(
-                "写入任务恢复边界",
-                "normal",
-                6,
-                4,
-                60,
-                "mock",
-                workspace.id(),
-                null,
-                true,
-                null,
-                false,
-                null,
-                List.of("只修改授权文件"),
-                List.of("人工核对"),
-                null,
-                null,
-                TaskEntryKind.CODE,
-                null,
-                null,
-                List.of("authorized.txt"),
-                null,
-                null,
-                "workspace-change",
-                true,
-                null));
+            CreateTaskRequest.builder().goal("写入任务恢复边界").scenario("normal").limits(6, 4, 60).modelMode("mock").workspace(workspace.id(), null).writeEnabled(true).memoryEnabled(false).constraints(List.of("只修改授权文件")).acceptanceCriteria(List.of("人工核对")).entryKind(TaskEntryKind.CODE).fileScopes(List.of("authorized.txt")).workflowTemplate("workspace-change").reviewPlan(true).build());
     repo.update(id, RunStatus.INTERRUPTED, null, null, 1, 1, 10);
     var view = executionViews.view(id);
     assertNotNull(view.recoverySupport());
@@ -448,32 +423,7 @@ class WorkspaceReadOnlyRecoveryIntegrationTest {
 
   private String create(String workspaceId) {
     return service.create(
-        new CreateTaskRequest(
-            "分析授权文件",
-            "normal",
-            6,
-            4,
-            60,
-            "mock",
-            workspaceId,
-            null,
-            false,
-            null,
-            false,
-            null,
-            List.of(),
-            List.of(),
-            null,
-            null,
-            TaskEntryKind.GENERAL,
-            null,
-            null,
-            List.of("authorized.txt", "second.txt"),
-            null,
-            null,
-            "workspace-analysis",
-            true,
-            null));
+        CreateTaskRequest.builder().goal("分析授权文件").scenario("normal").limits(6, 4, 60).modelMode("mock").workspace(workspaceId, null).writeEnabled(false).memoryEnabled(false).constraints(List.of()).acceptanceCriteria(List.of()).entryKind(TaskEntryKind.GENERAL).fileScopes(List.of("authorized.txt", "second.txt")).workflowTemplate("workspace-analysis").reviewPlan(true).build());
   }
 
   private WorkspaceService.Workspace workspace() throws Exception {

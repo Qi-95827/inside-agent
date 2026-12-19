@@ -21,8 +21,9 @@ RUN mvn -B -DskipTests package
 
 # ---------- Stage 3：最小运行镜像 ----------
 FROM eclipse-temurin:21-jre-alpine
-# 以非 root 用户运行；运行期数据目录用卷挂载，镜像内不含任何本地数据或密钥。
-RUN addgroup -S workbench && adduser -S -G workbench workbench
+# 安装 git 供容器内隔离教学小仓与固定种子评测使用；仍以非 root 用户运行。
+RUN apk add --no-cache git \
+    && addgroup -S workbench && adduser -S -G workbench workbench
 WORKDIR /app
 COPY --from=backend /workspace/target/agent-workbench-*.jar /app/app.jar
 RUN mkdir -p /app/data && chown -R workbench:workbench /app

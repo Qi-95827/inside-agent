@@ -82,35 +82,7 @@ class DeliveryRevocationIntegrationTest {
     var workspace = workspace();
     String runId =
         runs.create(
-            new CreateTaskRequest(
-                "验证撤权后的交付正文",
-                "normal",
-                20,
-                20,
-                60,
-                "mock",
-                workspace.id(),
-                null,
-                true,
-                null,
-                false,
-                null,
-                List.of(),
-                List.of("写入后仍可由人工核对"),
-                null,
-                null,
-                TaskEntryKind.CODE,
-                null,
-                null,
-                null,
-                null,
-                null,
-                "workspace-change",
-                false,
-                null,
-                List.of("src", "docs"),
-                List.of(),
-                null));
+            CreateTaskRequest.builder().goal("验证撤权后的交付正文").scenario("normal").limits(20, 20, 60).modelMode("mock").workspace(workspace.id(), null).writeEnabled(true).memoryEnabled(false).constraints(List.of()).acceptanceCriteria(List.of("写入后仍可由人工核对")).entryKind(TaskEntryKind.CODE).workflowTemplate("workspace-change").reviewPlan(false).directoryScopes(List.of("src", "docs")).excludedPaths(List.of()).build());
     waitTerminal(runId);
     String taskId = records.runSnapshot(runId).taskId().toString();
 

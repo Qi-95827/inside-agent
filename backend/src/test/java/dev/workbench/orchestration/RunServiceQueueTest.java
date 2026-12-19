@@ -50,7 +50,7 @@ class RunServiceQueueTest {
             mock(WorkflowScheduler.class),
             java.util.concurrent.Executors.newSingleThreadExecutor());
     service.shutdown();
-    String runId = service.create(new CreateTaskRequest("任务", "normal", 4, 2, 30));
+    String runId = service.create(CreateTaskRequest.builder().goal("任务").scenario("normal").limits(4, 2, 30).build());
     verify(creations).persist(any(), any(), any(), anyString(), any(), anyBoolean(), any(), any(), any(), any());
     verify(runs)
         .finishStoppedRun(

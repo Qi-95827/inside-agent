@@ -121,32 +121,7 @@ class Task8EntryExecutionIntegrationTest {
       int rounds,
       int tools) {
     return runs.create(
-        new CreateTaskRequest(
-            goal,
-            "normal",
-            rounds,
-            tools,
-            60,
-            "mock",
-            workspaceId,
-            null,
-            write,
-            null,
-            false,
-            null,
-            List.of(),
-            List.of(),
-            null,
-            null,
-            kind,
-            null,
-            null,
-            files.isEmpty() ? null : files,
-            null,
-            null,
-            null,
-            false,
-            null));
+        CreateTaskRequest.builder().goal(goal).scenario("normal").limits(rounds, tools, 60).modelMode("mock").workspace(workspaceId, null).writeEnabled(write).memoryEnabled(false).constraints(List.of()).acceptanceCriteria(List.of()).entryKind(kind).fileScopes(files.isEmpty() ? null : files).reviewPlan(false).build());
   }
 
   private WorkspaceService.Workspace workspace() throws Exception {

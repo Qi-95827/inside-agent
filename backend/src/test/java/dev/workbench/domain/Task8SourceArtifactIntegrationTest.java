@@ -118,32 +118,7 @@ class Task8SourceArtifactIntegrationTest {
       List<String> files,
       boolean reviewPlan) {
     return runs.create(
-        new CreateTaskRequest(
-            goal,
-            "normal",
-            4,
-            2,
-            60,
-            "mock",
-            workspaceId,
-            null,
-            false,
-            null,
-            false,
-            null,
-            List.of(),
-            List.of(),
-            null,
-            null,
-            kind,
-            null,
-            null,
-            files,
-            null,
-            null,
-            null,
-            reviewPlan,
-            null));
+        CreateTaskRequest.builder().goal(goal).scenario("normal").limits(4, 2, 60).modelMode("mock").workspace(workspaceId, null).writeEnabled(false).memoryEnabled(false).constraints(List.of()).acceptanceCriteria(List.of()).entryKind(kind).fileScopes(files).reviewPlan(reviewPlan).build());
   }
 
   private WorkspaceService.Workspace workspace() throws Exception {

@@ -117,7 +117,7 @@ class WorkbenchIntegrationTest {
 
   @Test
   void omittedRunLimitsRemainUnsetThroughExecutionAndProjection() throws Exception {
-    String id = service.create(new CreateTaskRequest("整理结果", "normal", null, null, null));
+    String id = service.create(CreateTaskRequest.builder().goal("整理结果").scenario("normal").build());
     assertEquals("COMPLETED", await(id).get("STATUS"));
     var snapshot = repo.runSnapshot(id);
     assertNull(snapshot.maxRounds());
@@ -1523,18 +1523,7 @@ class WorkbenchIntegrationTest {
         memories.create(workspace.id(), MemoryCategory.PROJECT_CONVENTION, "用户确认的测试背景");
     String id =
         service.create(
-            new CreateTaskRequest(
-                "分析文件",
-                "normal",
-                4,
-                2,
-                30,
-                "mock",
-                workspace.id(),
-                "sample.txt",
-                false,
-                null,
-                true));
+            CreateTaskRequest.builder().goal("分析文件").scenario("normal").limits(4, 2, 30).modelMode("mock").workspace(workspace.id(), "sample.txt").writeEnabled(false).memoryEnabled(true).build());
     assertEquals("COMPLETED", await(id).get("STATUS"));
     var readerAssembly =
         repo.agentAssemblies(id).stream()
@@ -1597,8 +1586,7 @@ class WorkbenchIntegrationTest {
         repo.events(id).stream().noneMatch(e -> e.get("MESSAGE").toString().contains("用户确认的测试背景")));
     String withoutMemory =
         service.create(
-            new CreateTaskRequest(
-                "不启用背景", "normal", 4, 2, 30, "mock", workspace.id(), "sample.txt", false, null));
+            CreateTaskRequest.builder().goal("不启用背景").scenario("normal").limits(4, 2, 30).modelMode("mock").workspace(workspace.id(), "sample.txt").writeEnabled(false).build());
     assertEquals("COMPLETED", await(withoutMemory).get("STATUS"));
     assertFalse(memories.loadForRun(withoutMemory).recorded());
     String protectedBody =
@@ -1680,8 +1668,7 @@ class WorkbenchIntegrationTest {
         IllegalArgumentException.class,
         () ->
             service.create(
-                new CreateTaskRequest(
-                    "越权", "normal", 4, 2, 30, "mock", workspace.id(), "../secret", false, null)));
+                CreateTaskRequest.builder().goal("越权").scenario("normal").limits(4, 2, 30).modelMode("mock").workspace(workspace.id(), "../secret").writeEnabled(false).build()));
   }
 
   @Test
@@ -1696,8 +1683,7 @@ class WorkbenchIntegrationTest {
     runGit(repoDir, "commit", "-m", "fixture");
     var workspace = workspaces.create(repoDir.toString(), "main");
     var request =
-        new CreateTaskRequest(
-            "开发任务", "normal", 6, 3, 30, "mock", workspace.id(), "sample.txt", true, null);
+        CreateTaskRequest.builder().goal("开发任务").scenario("normal").limits(6, 3, 30).modelMode("mock").workspace(workspace.id(), "sample.txt").writeEnabled(true).build();
     String id = service.create(request);
     var reviewed = await(id);
     // 收口包 G-2：Demo/Mock 模型永不调用写工具，工作流按真实证据诚实结算为 BLOCKED/OUTPUT_MISSING，
@@ -1831,8 +1817,7 @@ class WorkbenchIntegrationTest {
 
     String limited =
         service.create(
-            new CreateTaskRequest(
-                "预算不足", "normal", 2, 3, 30, "mock", workspace.id(), "sample.txt", true, null));
+            CreateTaskRequest.builder().goal("预算不足").scenario("normal").limits(2, 3, 30).modelMode("mock").workspace(workspace.id(), "sample.txt").writeEnabled(true).build());
     assertEquals("LIMITED", await(limited).get("STATUS"));
     assertEquals(PlanNodeStatus.COMPLETED, plans.find(limited).getFirst().status());
     assertEquals(PlanNodeStatus.LIMITED, plans.find(limited).get(1).status());
@@ -2161,8 +2146,7 @@ class WorkbenchIntegrationTest {
         IllegalArgumentException.class,
         () ->
             service.create(
-                new CreateTaskRequest(
-                    "目标", "normal", 4, 2, 30, "mock", null, null, false, null, true)));
+                CreateTaskRequest.builder().goal("目标").scenario("normal").limits(4, 2, 30).modelMode("mock").writeEnabled(false).memoryEnabled(true).build()));
   }
 
   @Test
@@ -2217,8 +2201,8 @@ class WorkbenchIntegrationTest {
 
   @Test
   void eventCursorPagesWithoutDuplicatesAndDoesNotMixRuns() throws Exception {
-    String first = service.create(new CreateTaskRequest("事件分页", "normal", 4, 2, 30));
-    String other = service.create(new CreateTaskRequest("其他运行", "normal", 4, 2, 30));
+    String first = service.create(CreateTaskRequest.builder().goal("事件分页").scenario("normal").limits(4, 2, 30).build());
+    String other = service.create(CreateTaskRequest.builder().goal("其他运行").scenario("normal").limits(4, 2, 30).build());
     await(first);
     await(other);
     long cursor = 0;
@@ -2388,7 +2372,7 @@ class WorkbenchIntegrationTest {
   @Test
   void summaryReportContainsOnlyAllowlistedFields() throws Exception {
     String marker = "PRIVATE_MARKER_" + java.util.UUID.randomUUID();
-    String runId = service.create(new CreateTaskRequest(marker, "normal", 4, 2, 30));
+    String runId = service.create(CreateTaskRequest.builder().goal(marker).scenario("normal").limits(4, 2, 30).build());
     assertEquals("COMPLETED", await(runId).get("STATUS"));
     String taskId = repo.runSnapshot(runId).taskId().toString();
     db.update("UPDATE runs SET result=?,reason=? WHERE id=?", marker, marker, runId);
@@ -2426,7 +2410,7 @@ class WorkbenchIntegrationTest {
             .tag("direction", "input")
             .gauge()
             .value();
-    String id = service.create(new CreateTaskRequest("监控样本", "normal", 4, 2, 30));
+    String id = service.create(CreateTaskRequest.builder().goal("监控样本").scenario("normal").limits(4, 2, 30).build());
     assertEquals("COMPLETED", await(id).get("STATUS"));
     double after =
         meters
@@ -2455,7 +2439,7 @@ class WorkbenchIntegrationTest {
   void monitoringShowsRecordedRunsAndUnknownModelUsage() throws Exception {
     var before = monitoring.overview();
     long countBefore = before.runs().stream().mapToLong(r -> r.count()).sum();
-    String id = service.create(new CreateTaskRequest("平台监控样本", "normal", 4, 2, 30));
+    String id = service.create(CreateTaskRequest.builder().goal("平台监控样本").scenario("normal").limits(4, 2, 30).build());
     assertEquals("COMPLETED", await(id).get("STATUS"));
     var after = monitoring.overview();
     assertEquals(countBefore + 1, after.runs().stream().mapToLong(r -> r.count()).sum());
@@ -2522,21 +2506,7 @@ class WorkbenchIntegrationTest {
   void reportEscapesUntrustedTaskText() throws Exception {
     String id =
         service.create(
-            new CreateTaskRequest(
-                "<script>alert('x')</script>",
-                "normal",
-                4,
-                2,
-                30,
-                "mock",
-                null,
-                null,
-                false,
-                null,
-                false,
-                2,
-                java.util.List.of("<svg onload=alert(1)>"),
-                java.util.List.of("<img src=x onerror=alert(1)>")));
+            CreateTaskRequest.builder().goal("<script>alert('x')</script>").scenario("normal").limits(4, 2, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).maxPerTool(2).constraints(java.util.List.of("<svg onload=alert(1)>")).acceptanceCriteria(java.util.List.of("<img src=x onerror=alert(1)>")).build());
     await(id);
     String time = java.time.Instant.now().toString();
     db.update(
@@ -2748,10 +2718,10 @@ class WorkbenchIntegrationTest {
     int before = repo.tasks().size();
     assertThrows(
         IllegalArgumentException.class,
-        () -> service.create(new CreateTaskRequest("目标", "unknown", 4, 2, 30)));
+        () -> service.create(CreateTaskRequest.builder().goal("目标").scenario("unknown").limits(4, 2, 30).build()));
     assertThrows(
         IllegalArgumentException.class,
-        () -> service.create(new CreateTaskRequest("目标", "normal", 4, 2, 30, "unknown")));
+        () -> service.create(CreateTaskRequest.builder().goal("目标").scenario("normal").limits(4, 2, 30).modelMode("unknown").build()));
     assertEquals(before, repo.tasks().size());
   }
 
@@ -2811,7 +2781,7 @@ class WorkbenchIntegrationTest {
 
   @Test
   void normalRunPersistsActualEventsAndCheckpoints() throws Exception {
-    String id = service.create(new CreateTaskRequest("分析示例", "normal", 4, 2, 30));
+    String id = service.create(CreateTaskRequest.builder().goal("分析示例").scenario("normal").limits(4, 2, 30).build());
     var r = await(id);
     assertEquals("COMPLETED", r.get("STATUS"), String.valueOf(r.get("REASON")));
     assertEquals(3, r.get("ROUNDS"));
@@ -2917,21 +2887,7 @@ class WorkbenchIntegrationTest {
   void taskRequirementsPersistAndReachStructuredHandoff() throws Exception {
     String id =
         service.create(
-            new CreateTaskRequest(
-                "实现目标",
-                "normal",
-                4,
-                2,
-                30,
-                "mock",
-                null,
-                null,
-                false,
-                null,
-                false,
-                2,
-                java.util.List.of("  限定范围  "),
-                java.util.List.of("回归需要真实证据")));
+            CreateTaskRequest.builder().goal("实现目标").scenario("normal").limits(4, 2, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).maxPerTool(2).constraints(java.util.List.of("  限定范围  ")).acceptanceCriteria(java.util.List.of("回归需要真实证据")).build());
     assertEquals("COMPLETED", await(id).get("STATUS"));
     var task = repo.taskDefinition(repo.runSnapshot(id).taskId().toString());
     assertEquals(java.util.List.of("限定范围"), task.constraints());
@@ -2948,46 +2904,18 @@ class WorkbenchIntegrationTest {
         IllegalArgumentException.class,
         () ->
             service.create(
-                new CreateTaskRequest(
-                    "目标",
-                    "normal",
-                    4,
-                    2,
-                    30,
-                    "mock",
-                    null,
-                    null,
-                    false,
-                    null,
-                    false,
-                    2,
-                    java.util.Collections.nCopies(11, "约束"),
-                    java.util.List.of())));
+                CreateTaskRequest.builder().goal("目标").scenario("normal").limits(4, 2, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).maxPerTool(2).constraints(java.util.Collections.nCopies(11, "约束")).acceptanceCriteria(java.util.List.of()).build()));
     assertThrows(
         IllegalArgumentException.class,
         () ->
             service.create(
-                new CreateTaskRequest(
-                    "目标",
-                    "normal",
-                    4,
-                    2,
-                    30,
-                    "mock",
-                    null,
-                    null,
-                    false,
-                    null,
-                    false,
-                    2,
-                    java.util.List.of(),
-                    java.util.List.of("a".repeat(301)))));
+                CreateTaskRequest.builder().goal("目标").scenario("normal").limits(4, 2, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).maxPerTool(2).constraints(java.util.List.of()).acceptanceCriteria(java.util.List.of("a".repeat(301))).build()));
     assertEquals(before, repo.tasks().size());
   }
 
   @Test
   void budgetStopsBeforeReviewAndRetainsAnalysis() throws Exception {
-    String id = service.create(new CreateTaskRequest("预算不足", "normal", 2, 2, 30));
+    String id = service.create(CreateTaskRequest.builder().goal("预算不足").scenario("normal").limits(2, 2, 30).build());
     assertEquals("LIMITED", await(id).get("STATUS"));
     assertEquals("COMPLETED", repo.agents(id).getFirst().get("STATUS"));
     assertEquals("LIMITED", repo.agents(id).getLast().get("STATUS"));
@@ -3007,7 +2935,7 @@ class WorkbenchIntegrationTest {
 
   @Test
   void toolLimitPreventsInvocation() throws Exception {
-    String id = service.create(new CreateTaskRequest("测试限制", "normal", 4, 0, 30));
+    String id = service.create(CreateTaskRequest.builder().goal("测试限制").scenario("normal").limits(4, 0, 30).build());
     var r = await(id);
     assertEquals("LIMITED", r.get("STATUS"));
     assertEquals(0, r.get("TOOLS"));
@@ -3019,8 +2947,7 @@ class WorkbenchIntegrationTest {
   void individualToolLimitStopsBeforeTheToolStarts() throws Exception {
     String id =
         service.create(
-            new CreateTaskRequest(
-                "单工具限额", "normal", 4, 2, 30, "mock", null, null, false, null, false, 0));
+            CreateTaskRequest.builder().goal("单工具限额").scenario("normal").limits(4, 2, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).maxPerTool(0).build());
     assertEquals("LIMITED", await(id).get("STATUS"));
     assertEquals(0, repo.runSnapshot(id).tools());
     assertEquals(0, repo.runSnapshot(id).maxPerTool());
@@ -3030,8 +2957,7 @@ class WorkbenchIntegrationTest {
         IllegalArgumentException.class,
         () ->
             service.create(
-                new CreateTaskRequest(
-                    "无效限额", "normal", 4, 2, 30, "mock", null, null, false, null, false, 21)));
+                CreateTaskRequest.builder().goal("无效限额").scenario("normal").limits(4, 2, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).maxPerTool(21).build()));
   }
 
   @Test
@@ -3055,22 +2981,7 @@ class WorkbenchIntegrationTest {
   void tokenBudgetStopsWhenModelUsageIsUnknown() throws Exception {
     String id =
         service.create(
-            new CreateTaskRequest(
-                "用量未知预算",
-                "normal",
-                4,
-                2,
-                30,
-                "mock",
-                null,
-                null,
-                false,
-                null,
-                false,
-                2,
-                java.util.List.of(),
-                java.util.List.of(),
-                100L));
+            CreateTaskRequest.builder().goal("用量未知预算").scenario("normal").limits(4, 2, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).maxPerTool(2).constraints(java.util.List.of()).acceptanceCriteria(java.util.List.of()).maxReportedTokens(100L).build());
     assertEquals("LIMITED", await(id).get("STATUS"));
     assertTrue(repo.run(id).get("REASON").toString().contains("用量未知"));
     assertTrue(repo.tools(id).isEmpty());
@@ -3082,22 +2993,7 @@ class WorkbenchIntegrationTest {
         IllegalArgumentException.class,
         () ->
             service.create(
-                new CreateTaskRequest(
-                    "非法预算",
-                    "normal",
-                    4,
-                    2,
-                    30,
-                    "mock",
-                    null,
-                    null,
-                    false,
-                    null,
-                    false,
-                    2,
-                    java.util.List.of(),
-                    java.util.List.of(),
-                    0L)));
+                CreateTaskRequest.builder().goal("非法预算").scenario("normal").limits(4, 2, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).maxPerTool(2).constraints(java.util.List.of()).acceptanceCriteria(java.util.List.of()).maxReportedTokens(0L).build()));
   }
 
   @Test
@@ -3416,23 +3312,7 @@ class WorkbenchIntegrationTest {
   @Test
   void optedInIdenticalToolLimitStopsRepeatedModelCalls() throws Exception {
     var request =
-        new CreateTaskRequest(
-            "重复工具测试",
-            "repeat",
-            8,
-            5,
-            30,
-            "mock",
-            null,
-            null,
-            false,
-            null,
-            false,
-            5,
-            java.util.List.of(),
-            java.util.List.of(),
-            null,
-            2);
+        CreateTaskRequest.builder().goal("重复工具测试").scenario("repeat").limits(8, 5, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).maxPerTool(5).constraints(java.util.List.of()).acceptanceCriteria(java.util.List.of()).maxIdenticalTools(2).build();
     String id = service.create(request);
     assertEquals("LIMITED", await(id).get("STATUS"));
     assertTrue(repo.run(id).get("REASON").toString().contains("连续相同"));
@@ -3447,8 +3327,7 @@ class WorkbenchIntegrationTest {
 
     String disabled =
         service.create(
-            new CreateTaskRequest(
-                "未开启重复保护", "repeat", 8, 5, 30, "mock", null, null, false, null, false, 5));
+            CreateTaskRequest.builder().goal("未开启重复保护").scenario("repeat").limits(8, 5, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).maxPerTool(5).build());
     assertEquals("COMPLETED", await(disabled).get("STATUS"));
     assertEquals(4, repo.tools(disabled).size());
     assertNull(repo.runSnapshot(disabled).maxIdenticalTools());
@@ -3487,7 +3366,7 @@ class WorkbenchIntegrationTest {
 
   @Test
   void cancelSlowTool() throws Exception {
-    String id = service.create(new CreateTaskRequest("测试取消", "slow", 4, 2, 30));
+    String id = service.create(CreateTaskRequest.builder().goal("测试取消").scenario("slow").limits(4, 2, 30).build());
     for (int i = 0;
         i < 50
             && repo.events(id).stream().noneMatch(e -> e.get("EVENT_TYPE").equals("TOOL_STARTED"));
@@ -3502,7 +3381,7 @@ class WorkbenchIntegrationTest {
 
   @Test
   void pauseAtSafePointResumeAndPreserveBudget() throws Exception {
-    String id = service.create(new CreateTaskRequest("暂停与继续", "slow", 4, 2, 30));
+    String id = service.create(CreateTaskRequest.builder().goal("暂停与继续").scenario("slow").limits(4, 2, 30).build());
     for (int i = 0; i < 100 && repo.tools(id).isEmpty(); i++) Thread.sleep(50);
     service.pause(id);
     for (int i = 0; i < 100 && !repo.run(id).get("STATUS").equals("PAUSED"); i++) Thread.sleep(50);
@@ -3517,13 +3396,13 @@ class WorkbenchIntegrationTest {
 
   @Test
   void queuedCancellationDoesNotWaitForEarlierRunOrStartAgent() throws Exception {
-    String first = service.create(new CreateTaskRequest("占用执行器", "slow", 4, 2, 30));
+    String first = service.create(CreateTaskRequest.builder().goal("占用执行器").scenario("slow").limits(4, 2, 30).build());
     for (int i = 0;
         i < 50
             && repo.events(first).stream()
                 .noneMatch(e -> e.get("EVENT_TYPE").equals("TOOL_STARTED"));
         i++) Thread.sleep(50);
-    String queued = service.create(new CreateTaskRequest("排队任务", "normal", 4, 2, 30));
+    String queued = service.create(CreateTaskRequest.builder().goal("排队任务").scenario("normal").limits(4, 2, 30).build());
     service.cancel(queued);
     assertEquals("CANCELLED", repo.run(queued).get("STATUS"));
     assertEquals("USER_CANCELLED", repo.run(queued).get("STOP_CAUSE"));
@@ -3541,7 +3420,7 @@ class WorkbenchIntegrationTest {
 
   @Test
   void failedToolIsTrackedSeparately() throws Exception {
-    String id = service.create(new CreateTaskRequest("测试失败", "fail", 4, 2, 30));
+    String id = service.create(CreateTaskRequest.builder().goal("测试失败").scenario("fail").limits(4, 2, 30).build());
     assertEquals("FAILED", await(id).get("STATUS"));
     var tool = repo.tools(id).getFirst();
     assertEquals("FAILED", tool.get("STATUS"));
@@ -3636,7 +3515,7 @@ class WorkbenchIntegrationTest {
     assertEquals(prepared.checkpointId(), availableCheckpoint(old).id().toString());
 
     // 排队窗口：先占用执行器，再申请恢复；排队期间文件变化，恢复子运行必须在启动任何 Agent 前失败关闭。
-    String busy = service.create(new CreateTaskRequest("占用调度队列", "slow", 4, 2, 30));
+    String busy = service.create(CreateTaskRequest.builder().goal("占用调度队列").scenario("slow").limits(4, 2, 30).build());
     for (int i = 0; i < 100 && repo.tools(busy).isEmpty(); i++) Thread.sleep(100);
     assertFalse(repo.tools(busy).isEmpty());
     String queued = service.recover(old, prepared.checkpointId());
@@ -3801,7 +3680,7 @@ class WorkbenchIntegrationTest {
                 receipt ->
                     receipt.toolEvidence().stream()
                         .anyMatch(evidence -> evidence.toolCallId().toString().equals(parentTool))));
-    String unrelated = service.create(new CreateTaskRequest("无关来源", "normal", 4, 2, 30));
+    String unrelated = service.create(CreateTaskRequest.builder().goal("无关来源").scenario("normal").limits(4, 2, 30).build());
     assertEquals("COMPLETED", await(unrelated).get("STATUS"));
     var unrelatedAgent =
         java.util.UUID.fromString(repo.agents(unrelated).getFirst().get("ID").toString());
@@ -4518,7 +4397,7 @@ class WorkbenchIntegrationTest {
 
   @Test
   void evaluationComparisonShowsResourcesWithoutInventingUnknownUsage() throws Exception {
-    String runId = service.create(new CreateTaskRequest("评测资源", "normal", 4, 2, 30));
+    String runId = service.create(CreateTaskRequest.builder().goal("评测资源").scenario("normal").limits(4, 2, 30).build());
     assertEquals("COMPLETED", await(runId).get("STATUS"));
     var calls = repo.models(runId);
     assertTrue(calls.size() >= 2);

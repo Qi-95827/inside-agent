@@ -72,32 +72,7 @@ class RunSnapshotAndLeaseIntegrationTest {
 
   private String textRun() {
     return runs.create(
-        new CreateTaskRequest(
-            "周期快照验证",
-            "normal",
-            4,
-            1,
-            30,
-            "mock",
-            null,
-            null,
-            false,
-            null,
-            false,
-            null,
-            List.of(),
-            List.of(),
-            null,
-            null,
-            TaskEntryKind.REQUIREMENT,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            false,
-            null));
+        CreateTaskRequest.builder().goal("周期快照验证").scenario("normal").limits(4, 1, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).constraints(List.of()).acceptanceCriteria(List.of()).entryKind(TaskEntryKind.REQUIREMENT).reviewPlan(false).build());
   }
 
   private void waitTerminal(String runId) {

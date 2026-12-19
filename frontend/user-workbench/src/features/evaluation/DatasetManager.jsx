@@ -27,7 +27,7 @@ const blank = t => ({
 });
 
 /** 可管理评测数据集：编辑草稿、发布不可变版本、从失败运行录入并回看批次。 */
-export default function DatasetManager({ onOpenRun }) {
+export default function DatasetManager({ onOpenRun = undefined }) {
   const { t } = useI18n();
   const [key, setKey] = useState('MANAGED_UI');
   const [rows, setRows] = useState([]);

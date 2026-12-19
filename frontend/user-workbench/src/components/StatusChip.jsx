@@ -15,7 +15,7 @@ const pulse = keyframes`
  * 语义状态胶囊：浅底深字 + 简洁图标；运行中额外显示呼吸点。
  * 所有状态都来自后端枚举，未知值原样显示。
  */
-export default function StatusChip({ value, label, sx }) {
+export default function StatusChip({ value, label = undefined, sx = undefined }) {
   const { locale } = useI18n();
   const tone = STATUS_TONES[statusTone(value)];
   const text = label || statusLabel(value, locale);

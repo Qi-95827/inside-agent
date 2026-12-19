@@ -1,11 +1,17 @@
-import zhCN from './locales/zh-CN.json';
-import enUS from './locales/en-US.json';
-
 export const SUPPORTED_LOCALES = ['zh-CN', 'en-US'];
 export const DEFAULT_LOCALE = 'zh-CN';
 export const LOCALE_STORAGE_KEY = 'agent_studio_locale';
 
-const MESSAGES = { 'zh-CN': zhCN, 'en-US': enUS };
+/** 按需动态加载语言包，避免两份大词典静态打入首屏主包。 */
+const LOCALE_LOADERS = {
+  'zh-CN': () => import('./locales/zh-CN.json'),
+  'en-US': () => import('./locales/en-US.json')
+};
+
+/** 运行期已注册词典表：测试环境在 setup.js 预注册，生产环境经 ensureLocaleLoaded 按需加载。 */
+const MESSAGES = {};
+/** 并发去重缓存：同一语言的并发加载复用同一个 Promise。 */
+const inFlightLoads = new Map();
 
 function initialModuleLocale() {
   if (typeof window === 'undefined') return DEFAULT_LOCALE;
@@ -41,6 +47,40 @@ export function normalizeLocale(value) {
     .startsWith('en')
     ? 'en-US'
     : DEFAULT_LOCALE;
+}
+
+/** 显式注册某语言的词典对象（供测试环境预注册或自定义加载结果注入）。 */
+export function registerLocaleMessages(locale, messages) {
+  const normalized = normalizeLocale(locale);
+  if (messages && typeof messages === 'object') {
+    MESSAGES[normalized] = messages;
+  }
+}
+
+export function isLocaleLoaded(locale) {
+  const normalized = normalizeLocale(locale);
+  return Boolean(MESSAGES[normalized]);
+}
+
+/** 幂等、并发去重地加载指定语言包；英文场景同步兜底确保中文回退可用。 */
+export function ensureLocaleLoaded(locale) {
+  const normalized = normalizeLocale(locale);
+  if (MESSAGES[normalized]) return Promise.resolve();
+  const existing = inFlightLoads.get(normalized);
+  if (existing) return existing;
+
+  const loader = LOCALE_LOADERS[normalized] ?? LOCALE_LOADERS[DEFAULT_LOCALE];
+  const promise = Promise.resolve()
+    .then(() => loader())
+    .then(mod => {
+      const catalog = mod && typeof mod === 'object' && 'default' in mod ? mod.default : mod;
+      registerLocaleMessages(normalized, catalog);
+    })
+    .finally(() => {
+      inFlightLoads.delete(normalized);
+    });
+  inFlightLoads.set(normalized, promise);
+  return promise;
 }
 
 /** 供 api/client.js 等非 React 模块同步读取当前语言。 */

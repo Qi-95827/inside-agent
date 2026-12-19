@@ -123,32 +123,7 @@ class Task4HandoverIntegrationTest {
   private String createPausedTask(String workspaceId) {
     String runId =
         runs.create(
-            new CreateTaskRequest(
-                "人工接手测试",
-                "normal",
-                6,
-                4,
-                60,
-                "mock",
-                workspaceId,
-                null,
-                true,
-                null,
-                false,
-                null,
-                List.of("只修改授权文件"),
-                List.of("人工修改后重新验证"),
-                null,
-                null,
-                TaskEntryKind.CODE,
-                null,
-                null,
-                List.of("calculator.py"),
-                null,
-                null,
-                "workspace-change",
-                true,
-                null));
+            CreateTaskRequest.builder().goal("人工接手测试").scenario("normal").limits(6, 4, 60).modelMode("mock").workspace(workspaceId, null).writeEnabled(true).memoryEnabled(false).constraints(List.of("只修改授权文件")).acceptanceCriteria(List.of("人工修改后重新验证")).entryKind(TaskEntryKind.CODE).fileScopes(List.of("calculator.py")).workflowTemplate("workspace-change").reviewPlan(true).build());
     records.update(runId, RunStatus.PAUSED, null, null, 0, 0, 0);
     return runId;
   }

@@ -274,32 +274,7 @@ class BreakpointWindowIntegrationTest {
   }
 
   private static CreateTaskRequest checkRequest(String goal, String workspaceId) {
-    return new CreateTaskRequest(
-        goal,
-        "normal",
-        10,
-        6,
-        60,
-        "mock",
-        workspaceId,
-        null,
-        false,
-        null,
-        false,
-        null,
-        List.of(),
-        List.of(),
-        null,
-        null,
-        TaskEntryKind.GENERAL,
-        null,
-        null,
-        FILES,
-        null,
-        null,
-        "check-breakpoint-probe",
-        true,
-        null);
+    return CreateTaskRequest.builder().goal(goal).scenario("normal").limits(10, 6, 60).modelMode("mock").workspace(workspaceId, null).writeEnabled(false).memoryEnabled(false).constraints(List.of()).acceptanceCriteria(List.of()).entryKind(TaskEntryKind.GENERAL).fileScopes(FILES).workflowTemplate("check-breakpoint-probe").reviewPlan(true).build();
   }
 
   @TestConfiguration

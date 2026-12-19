@@ -33,24 +33,7 @@ class BugValidationBlockingIntegrationTest {
     // 收口包 G-2：模拟 Bug 必须走 Bug 入口并显式授权写入，才会物化为标准 bug-fix 工作流。
     String id =
         runs.create(
-            new CreateTaskRequest(
-                "模拟 Bug 流程验证条件不足",
-                "normal",
-                4,
-                2,
-                30,
-                "mock",
-                workspace.id(),
-                "calculator.py",
-                true,
-                "MOCK-PY-001",
-                false,
-                null,
-                null,
-                null,
-                null,
-                null,
-                dev.workbench.domain.TaskEntryKind.BUG));
+            CreateTaskRequest.builder().goal("模拟 Bug 流程验证条件不足").scenario("normal").limits(4, 2, 30).modelMode("mock").workspace(workspace.id(), "calculator.py").writeEnabled(true).bugId("MOCK-PY-001").memoryEnabled(false).entryKind(dev.workbench.domain.TaskEntryKind.BUG).build());
     Map<String, Object> run = awaitTerminal(id);
     assertEquals("BLOCKED", run.get("STATUS"), String.valueOf(run.get("REASON")));
     assertEquals("CHECK_FAILED", run.get("STOP_CAUSE"));

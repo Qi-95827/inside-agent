@@ -6,29 +6,22 @@ import dev.workbench.framework.trace.RequestRef;
 import dev.workbench.framework.trace.Scope;
 import dev.workbench.framework.trace.SensitiveDataMasker;
 import dev.workbench.framework.trace.TraceCorrelation.InboundToolResultOrigin;
-import dev.workbench.framework.trace.TraceCorrelation.OriginStatus;
 import dev.workbench.framework.trace.Utf8CodepointChunker;
 import dev.workbench.persistence.entity.EvidenceBlockEntity;
 import dev.workbench.persistence.entity.EvidenceChunkEntity;
 import dev.workbench.persistence.entity.EvidenceChunkId;
-import dev.workbench.persistence.entity.EvidenceLinkEntity;
 import dev.workbench.persistence.entity.EvidenceRecordEntity;
 import dev.workbench.persistence.entity.EvidenceRecordId;
 import dev.workbench.persistence.entity.ReaderHeadEntity;
-import dev.workbench.persistence.entity.ReaderInputOriginEntity;
 import dev.workbench.persistence.repository.EvidenceBlockRepository;
 import dev.workbench.persistence.repository.EvidenceChunkRepository;
 import dev.workbench.persistence.repository.EvidenceLinkRepository;
 import dev.workbench.persistence.repository.EvidenceRecordRepository;
 import dev.workbench.persistence.repository.ReaderHeadRepository;
 import dev.workbench.persistence.repository.ReaderInputOriginRepository;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -39,7 +32,6 @@ import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -67,12 +59,12 @@ public class EvidenceLedgerService {
 
   private static final int HEAD_LOCK_STRIPES = 64;
 
-  private final EvidenceRecordRepository records;
-  private final EvidenceBlockRepository blocks;
+  final EvidenceRecordRepository records;
+  final EvidenceBlockRepository blocks;
   private final EvidenceChunkRepository chunks;
   private final EvidenceLinkRepository links;
   private final ReaderHeadRepository heads;
-  private final EvidenceCaptureSettings settings;
+  final EvidenceCaptureSettings settings;
   private final TransactionTemplate tx;
   private final TransactionTemplate requiresNewTx;
   private final ApplicationEventPublisher publisher;
@@ -121,267 +113,18 @@ public class EvidenceLedgerService {
   /** 采集模型单次派发的完整输入快照，并依据显式 {@link InboundToolResultOrigin} 建立消费或派生边。 */
   public void recordModelInputEvidence(
       Scope scope,
-      EvidenceCaptureModels.ModelDeliveryEvidence input,
+      EvidenceCaptureModels.ModelDeliveryEvidence delivery,
       List<InboundToolResultOrigin> inboundOrigins) {
-    if (!settings.isCaptureEnabled()
-        || scope == null
-        || scope.runId() == null
-        || input == null
-        || input.dispatch() == null
-        || input.dispatch().modelCallId() == null) return;
-    var blockDrafts = toBlockDrafts(input.blocks());
-    var publishedOpt =
-        captureAndPublish(
-            new PublishRequest(
-                scope.runId(),
-                scope.planVersionId(),
-                scope.nodeId(),
-                scope.attemptId(),
-                scope.agentId(),
-                scope.branchId(),
-                "MODEL_CALL",
-                input.dispatch().modelCallId(),
-                input.dispatch().dispatchOrdinal(),
-                "INPUT",
-                input.format(),
-                input.representation(),
-                input.serializedContent(),
-                input.gapCode(),
-                blockDrafts,
-                List.of(),
-                input.origins()));
-    if (publishedOpt.isEmpty()) return;
-    var published = publishedOpt.get();
-    var extraLinks = new ArrayList<LinkDraft>();
-    var blockByPos = new LinkedHashMap<String, EvidenceBlockEntity>();
-    for (var blk : published.blocks()) {
-      blockByPos.put(blk.getMessageIndex() + ":" + blk.getBlockIndex(), blk);
-    }
-
-    if (inboundOrigins != null) {
-      for (var inbound : inboundOrigins) {
-        if (inbound == null) continue;
-        String srcToolCallId = inbound.sourceToolCallId();
-        if (srcToolCallId == null || srcToolCallId.isBlank()) continue;
-        String linkKind =
-            inbound.status() == OriginStatus.VERIFIED
-                ? "RESULT_INCLUDED"
-                : inbound.status() == OriginStatus.DERIVED_FROM ? "DERIVED_FROM" : null;
-        if (linkKind == null) continue;
-        var targetBlock = blockByPos.get(inbound.messageIndex() + ":" + inbound.blockIndex());
-        if (targetBlock == null) continue;
-        var toolResRecords =
-            records.findPublishedBySourceAndDirection(
-                scope.runId(), "TOOL_CALL", srcToolCallId, "RESULT");
-        if (toolResRecords.isEmpty()) continue;
-        var srcRec = toolResRecords.getFirst();
-        var srcBlocks =
-            blocks.findByRecordIdAndRevisionOrderByMessageIndexAscBlockIndexAsc(
-                srcRec.getRecordId(), srcRec.getRevision());
-        String srcBlockId = srcBlocks.isEmpty() ? null : srcBlocks.getFirst().getBlockId();
-        String reqRef =
-            inbound.requestRef() == null ? "" : safe(inbound.requestRef().requestRef());
-        String basis =
-            (inbound.status() == OriginStatus.VERIFIED ? "tool_origin:" : "compaction_derived:")
-                + srcToolCallId
-                + ":"
-                + reqRef;
-        extraLinks.add(
-            new LinkDraft(
-                srcRec.getRecordId(),
-                srcRec.getRevision(),
-                srcBlockId,
-                published.recordId(),
-                published.revision(),
-                targetBlock.getBlockId(),
-                linkKind,
-                basis));
-      }
-    }
-
-    // L2 摘要消息携带的 SUMMARY_DERIVED 块也建立确定性 DERIVED_FROM 边
-    for (var blk : published.blocks()) {
-      if (!"SUMMARY_DERIVED".equals(blk.getBlockKind())
-          || blk.getSourceToolCallId() == null
-          || blk.getSourceToolCallId().isBlank()) continue;
-      var toolResRecords =
-          records.findPublishedBySourceAndDirection(
-              scope.runId(), "TOOL_CALL", blk.getSourceToolCallId(), "RESULT");
-      if (toolResRecords.isEmpty()) continue;
-      var srcRec = toolResRecords.getFirst();
-      var srcBlocks =
-          blocks.findByRecordIdAndRevisionOrderByMessageIndexAscBlockIndexAsc(
-              srcRec.getRecordId(), srcRec.getRevision());
-      String srcBlockId = srcBlocks.isEmpty() ? null : srcBlocks.getFirst().getBlockId();
-      extraLinks.add(
-          new LinkDraft(
-              srcRec.getRecordId(),
-              srcRec.getRevision(),
-              srcBlockId,
-              published.recordId(),
-              published.revision(),
-              blk.getBlockId(),
-              "DERIVED_FROM",
-              "l2_summary_derived:" + blk.getSourceToolCallId()));
-    }
-    if (!extraLinks.isEmpty()) linkEvidence(scope.runId(), extraLinks);
+    EvidenceLedgerCaptureHelper.recordModelInputEvidence(this, scope, delivery, inboundOrigins);
   }
 
-  /**
-   * B 批写入保守切片：只接受已定位到本次真实 USER 输入块、由同一输入构造产生的单依赖 DERIVED_FROM 提示。
-   * 目标块必须属于刚发布的记录/修订；键为版本化长度分隔摘要，同键异载荷不覆盖、不任选。
-   */
+  /** B 批写入保守切片：同批 A/B/A 与跨批异载荷永久撤回绑定并保留 CONFLICT 标记。 */
   void persistInputOrigins(
       Scope scope,
       PublishedRecord published,
       Map<String, EvidenceBlockEntity> blockByPos,
       List<CapturedOrigin> captured) {
-    if (inputOrigins == null || captured == null || captured.isEmpty()) return;
-    if (scope == null || scope.runId() == null || scope.attemptId() == null) return;
-    if (captured.size() > 256) return;
-    var perTarget = new LinkedHashMap<String, Integer>();
-    for (var origin : captured) {
-      if (origin == null) continue;
-      perTarget.merge(origin.messageIndex() + ":" + origin.blockIndex(), 1, Integer::sum);
-    }
-    if (perTarget.values().stream().anyMatch(count -> count > 64)) return;
-    var proposed = new LinkedHashMap<String, ReaderInputOriginEntity>();
-    var conflictedKeys = new LinkedHashSet<String>();
-    for (var origin : captured) {
-      if (origin == null) continue;
-      if (!scope.attemptId().equals(origin.receiverAttemptId())) continue;
-      if (!"DERIVED_FROM".equals(origin.relationKind())
-          && !"CONFLICT".equals(origin.relationKind())) continue;
-      boolean textField =
-          "RESULT".equals(origin.fieldKind()) || "EVIDENCE".equals(origin.fieldKind());
-      boolean textSource =
-          "WORKFLOW_ATTEMPT".equals(origin.sourceKind())
-              || "SYSTEM_CHECK".equals(origin.sourceKind());
-      // 工具回执引用独立成行：来源执行标识是上游 toolCallId，依赖节点必须与其来源节点一致。
-      boolean toolReference =
-          "TOOL_EVIDENCE".equals(origin.fieldKind())
-              && "TOOL_CALL".equals(origin.sourceKind())
-              && origin.dependencyNodeId() != null
-              && origin.dependencyNodeId().equals(origin.sourceNodeId());
-      if (!(textField && textSource) && !toolReference) continue;
-      if (!"TOOL_CALL".equals(origin.sourceKind()) && "TOOL_EVIDENCE".equals(origin.fieldKind()))
-        continue;
-      if ("TOOL_CALL".equals(origin.sourceKind()) && !toolReference) continue;
-      if (origin.receiptKey() != null && origin.receiptKey().length() > 128) continue;
-      if (origin.schemaVersion() != 1 || origin.inputOrdinal() < 0) continue;
-      var target = blockByPos.get(origin.messageIndex() + ":" + origin.blockIndex());
-      if (target == null
-          || !"USER".equals(target.getRole())
-          || !"TEXT".equals(target.getBlockKind())
-          || target.getBlockId() == null) continue;
-      if (origin.dependencyNodeId() == null
-          || origin.sourceNodeId() == null
-          || origin.sourceExecutionId() == null) continue;
-      String key =
-          inputOriginKey(
-              scope.runId(),
-              published.recordId(),
-              published.revision(),
-              target.getBlockId(),
-              origin.receiverAttemptId(),
-              origin.dependencyNodeId(),
-              origin.sourceKind(),
-              origin.sourceNodeId(),
-              origin.sourceExecutionId(),
-              origin.inputOrdinal(),
-              origin.fieldKind(),
-              origin.schemaVersion());
-      var entity =
-          new ReaderInputOriginEntity(
-              key,
-              scope.runId(),
-              published.recordId(),
-              published.revision(),
-              target.getBlockId(),
-              origin.receiverAttemptId(),
-              origin.dependencyNodeId(),
-              origin.sourceKind(),
-              origin.sourceNodeId(),
-              origin.sourceExecutionId(),
-              origin.inputOrdinal(),
-              origin.fieldKind(),
-              "CONFLICT".equals(origin.relationKind()) ? null : origin.receiptKey(),
-              origin.relationKind(),
-              origin.schemaVersion());
-      if (conflictedKeys.contains(key)) continue;
-      if ("CONFLICT".equals(entity.getRelationKind())) {
-        conflictedKeys.add(key);
-        proposed.put(key, conflictedOrigin(entity));
-        continue;
-      }
-      var previous = proposed.get(key);
-      if (previous != null) {
-        if (!sameOriginPayload(previous, entity)) {
-          // 同批出现同键异载荷：立即替换为 CONFLICT 标记并锁定该键，防止 A/B/A 第三条恢复 DERIVED_FROM。
-          conflictedKeys.add(key);
-          proposed.put(key, conflictedOrigin(previous));
-        }
-      } else {
-        proposed.put(key, entity);
-      }
-    }
-    if (proposed.isEmpty()) return;
-    var existing = inputOrigins.findAllById(proposed.keySet());
-    var toSave = new ArrayList<ReaderInputOriginEntity>();
-    var existingByKey = new LinkedHashMap<String, ReaderInputOriginEntity>();
-    for (var row : existing) existingByKey.put(row.getOriginKey(), row);
-    for (var entry : proposed.entrySet()) {
-      var candidate = entry.getValue();
-      var prior = existingByKey.get(entry.getKey());
-      if (prior == null) {
-        toSave.add(candidate);
-      } else if ("CONFLICT".equals(prior.getRelationKind())) {
-        // 已落库的 CONFLICT 永久保留，绝不被后续写覆盖回 DERIVED_FROM。
-      } else if ("CONFLICT".equals(candidate.getRelationKind())
-          || !sameOriginPayload(prior, candidate)) {
-        // 跨批同键异载荷或同批已冲突：撤掉争议绑定并在同修订保留 CONFLICT 标记。
-        toSave.add(conflictedOrigin(prior));
-      }
-      // prior != null 且非冲突且载荷完全一致时幂等跳过。
-    }
-    if (!toSave.isEmpty()) inputOrigins.saveAll(toSave);
-  }
-
-  private static ReaderInputOriginEntity conflictedOrigin(ReaderInputOriginEntity base) {
-    return new ReaderInputOriginEntity(
-        base.getOriginKey(),
-        base.getRunId(),
-        base.getRecordId(),
-        base.getRevision(),
-        base.getBlockId(),
-        base.getReceiverAttemptId(),
-        base.getDependencyNodeId(),
-        base.getSourceKind(),
-        base.getSourceNodeId(),
-        base.getSourceExecutionId(),
-        base.getInputOrdinal(),
-        base.getFieldKind(),
-        null,
-        "CONFLICT",
-        base.getSchemaVersion());
-  }
-
-  private static boolean sameOriginPayload(
-      ReaderInputOriginEntity left, ReaderInputOriginEntity right) {
-    return Objects.equals(left.getRunId(), right.getRunId())
-        && Objects.equals(left.getRecordId(), right.getRecordId())
-        && left.getRevision() == right.getRevision()
-        && Objects.equals(left.getBlockId(), right.getBlockId())
-        && Objects.equals(left.getReceiverAttemptId(), right.getReceiverAttemptId())
-        && Objects.equals(left.getDependencyNodeId(), right.getDependencyNodeId())
-        && Objects.equals(left.getSourceKind(), right.getSourceKind())
-        && Objects.equals(left.getSourceNodeId(), right.getSourceNodeId())
-        && Objects.equals(left.getSourceExecutionId(), right.getSourceExecutionId())
-        && left.getInputOrdinal() == right.getInputOrdinal()
-        && Objects.equals(left.getFieldKind(), right.getFieldKind())
-        && Objects.equals(left.getReceiptKey(), right.getReceiptKey())
-        && Objects.equals(left.getRelationKind(), right.getRelationKind())
-        && left.getSchemaVersion() == right.getSchemaVersion();
+    EvidenceInputOriginHelper.persistInputOrigins(inputOrigins, scope, published, blockByPos, captured);
   }
 
   static String inputOriginKey(
@@ -397,93 +140,18 @@ public class EvidenceLedgerService {
       int inputOrdinal,
       String fieldKind,
       int schemaVersion) {
-    try {
-      var digest = MessageDigest.getInstance("SHA-256");
-      for (String part :
-          new String[] {
-            "v22-origin-key-v1",
-            runId,
-            recordId,
-            Integer.toString(revision),
-            blockId,
-            receiverAttemptId,
-            dependencyNodeId,
-            sourceKind,
-            sourceNodeId,
-            sourceExecutionId,
-            Integer.toString(inputOrdinal),
-            fieldKind,
-            Integer.toString(schemaVersion)
-          }) {
-        byte[] bytes = (part == null ? "" : part).getBytes(StandardCharsets.UTF_8);
-        digest.update((byte) (bytes.length >>> 24));
-        digest.update((byte) (bytes.length >>> 16));
-        digest.update((byte) (bytes.length >>> 8));
-        digest.update((byte) bytes.length);
-        digest.update(bytes);
-      }
-      return HexFormat.of().formatHex(digest.digest());
-    } catch (java.security.NoSuchAlgorithmException e) {
-      throw new IllegalStateException("SHA-256 不可用。", e);
-    }
+    return EvidenceInputOriginHelper.inputOriginKey(
+        runId, recordId, revision, blockId, receiverAttemptId, dependencyNodeId,
+        sourceKind, sourceNodeId, sourceExecutionId, inputOrdinal, fieldKind, schemaVersion);
   }
 
   /** 采集模型响应与工具请求块；若同运行工具输入已落库则幂等补建 {@code REQUESTED} 边。 */
   public void recordModelOutputEvidence(
       Scope scope, EvidenceCaptureModels.ModelOutputEvidence output) {
-    if (!settings.isCaptureEnabled()
-        || scope == null
-        || scope.runId() == null
-        || output == null
-        || output.dispatch() == null
-        || output.dispatch().modelCallId() == null) return;
-    var publishedOpt =
-        captureAndPublish(
-            new PublishRequest(
-                scope.runId(),
-                scope.planVersionId(),
-                scope.nodeId(),
-                scope.attemptId(),
-                scope.agentId(),
-                scope.branchId(),
-                "MODEL_CALL",
-                output.dispatch().modelCallId(),
-                output.dispatch().dispatchOrdinal(),
-                "OUTPUT",
-                output.format(),
-                output.representation(),
-                output.serializedContent(),
-                output.gapCode(),
-                toBlockDrafts(output.blocks()),
-                List.of()));
-    if (publishedOpt.isEmpty()) return;
-    var published = publishedOpt.get();
-    var reqLinks = new ArrayList<LinkDraft>();
-    for (var outBlk : published.blocks()) {
-      if (!"TOOL_USE".equals(outBlk.getBlockKind())
-          || outBlk.getRequestRef() == null
-          || outBlk.getRequestRef().isBlank()) continue;
-      var matchingBlocks =
-          blocks.findPublishedByRunIdAndRequestRef(scope.runId(), outBlk.getRequestRef());
-      for (var candidate : matchingBlocks) {
-        if ("TOOL_ARGS".equals(candidate.getBlockKind())) {
-          reqLinks.add(
-              new LinkDraft(
-                  published.recordId(),
-                  published.revision(),
-                  outBlk.getBlockId(),
-                  candidate.getRecordId(),
-                  candidate.getRevision(),
-                  candidate.getBlockId(),
-                  "REQUESTED",
-                  "request_ref:" + outBlk.getRequestRef()));
-        }
-      }
-    }
-    if (!reqLinks.isEmpty()) linkEvidence(scope.runId(), reqLinks);
+    EvidenceLedgerCaptureHelper.recordModelOutputEvidence(this, scope, output);
   }
 
-  /** 采集工具真实入参、全量结果与网关规则快照，并基于 {@link RequestRef} 与 {@code callId} 建立确定性因果边。 */
+  /** 采集工具调用输入、网关检查结果与执行回执，并补建 {@code REQUESTED} 与 {@code OBSERVED} 边。 */
   public void recordToolCallEvidence(
       Scope scope,
       UUID callId,
@@ -491,216 +159,19 @@ public class EvidenceLedgerService {
       String fullMaskedArgs,
       String fullMaskedResult,
       String gatewayChecksJson) {
-    if (!settings.isCaptureEnabled() || scope == null || scope.runId() == null || callId == null)
-      return;
-    String callIdText = callId.toString();
-    String reqRefText =
-        requestRef == null || requestRef.requestRef() == null || requestRef.requestRef().isBlank()
-            ? null
-            : requestRef.requestRef();
-    String providerId =
-        requestRef == null ? null : SensitiveDataMasker.mask(requestRef.providerToolCallId());
-    String safeArgs = fullMaskedArgs == null ? "{}" : fullMaskedArgs;
-    String safeResult = fullMaskedResult == null ? "" : fullMaskedResult;
-    String safeChecks = gatewayChecksJson == null ? "[]" : gatewayChecksJson;
-
-    long argsBytes = Utf8CodepointChunker.utf8LengthLong(safeArgs);
-    var inputPub =
-        captureAndPublish(
-            new PublishRequest(
-                scope.runId(),
-                scope.planVersionId(),
-                scope.nodeId(),
-                scope.attemptId(),
-                scope.agentId(),
-                scope.branchId(),
-                "TOOL_CALL",
-                callIdText,
-                -1,
-                "INPUT",
-                "JSON",
-                "CAPTURED",
-                safeArgs,
-                null,
-                List.of(
-                    new BlockDraft(
-                        -1,
-                        0,
-                        "TOOL",
-                        "TOOL_ARGS",
-                        reqRefText,
-                        providerId,
-                        callIdText,
-                        Utf8CodepointChunker.sha256Utf8(safeArgs),
-                        0L,
-                        argsBytes,
-                        "COMPLETE")),
-                List.of()));
-
-    long resBytes = Utf8CodepointChunker.utf8LengthLong(safeResult);
-    var resPub =
-        captureAndPublish(
-            new PublishRequest(
-                scope.runId(),
-                scope.planVersionId(),
-                scope.nodeId(),
-                scope.attemptId(),
-                scope.agentId(),
-                scope.branchId(),
-                "TOOL_CALL",
-                callIdText,
-                -1,
-                "RESULT",
-                "JSON",
-                "CAPTURED",
-                safeResult,
-                null,
-                List.of(
-                    new BlockDraft(
-                        -1,
-                        0,
-                        "TOOL",
-                        "TOOL_RESULT",
-                        reqRefText,
-                        providerId,
-                        callIdText,
-                        Utf8CodepointChunker.sha256Utf8(safeResult),
-                        0L,
-                        resBytes,
-                        "COMPLETE")),
-                List.of()));
-
-    long snapBytes = Utf8CodepointChunker.utf8LengthLong(safeChecks);
-    var snapPub =
-        captureAndPublish(
-            new PublishRequest(
-                scope.runId(),
-                scope.planVersionId(),
-                scope.nodeId(),
-                scope.attemptId(),
-                scope.agentId(),
-                scope.branchId(),
-                "GATEWAY_SNAPSHOT",
-                callIdText,
-                -1,
-                "SNAPSHOT",
-                "JSON",
-                "CAPTURED",
-                safeChecks,
-                null,
-                List.of(
-                    new BlockDraft(
-                        -1,
-                        0,
-                        "SYSTEM",
-                        "GATEWAY_CHECKS",
-                        reqRefText,
-                        providerId,
-                        callIdText,
-                        Utf8CodepointChunker.sha256Utf8(safeChecks),
-                        0L,
-                        snapBytes,
-                        "COMPLETE")),
-                List.of()));
-
-    var edgeDrafts = new ArrayList<LinkDraft>();
-    if (inputPub.isPresent()) {
-      var inRec = inputPub.get();
-      String inBlockId = inRec.blocks().isEmpty() ? null : inRec.blocks().getFirst().getBlockId();
-      if (reqRefText != null) {
-        for (var candidate : blocks.findPublishedByRunIdAndRequestRef(scope.runId(), reqRefText)) {
-          if ("TOOL_USE".equals(candidate.getBlockKind())) {
-            edgeDrafts.add(
-                new LinkDraft(
-                    candidate.getRecordId(),
-                    candidate.getRevision(),
-                    candidate.getBlockId(),
-                    inRec.recordId(),
-                    inRec.revision(),
-                    inBlockId,
-                    "REQUESTED",
-                    "request_ref:" + reqRefText));
-          }
-        }
-      }
-      if (resPub.isPresent()) {
-        var rRec = resPub.get();
-        String rBlockId = rRec.blocks().isEmpty() ? null : rRec.blocks().getFirst().getBlockId();
-        edgeDrafts.add(
-            new LinkDraft(
-                inRec.recordId(),
-                inRec.revision(),
-                inBlockId,
-                rRec.recordId(),
-                rRec.revision(),
-                rBlockId,
-                "EXECUTED",
-                "tool_call_id:" + callIdText));
-      }
-      if (snapPub.isPresent()) {
-        var sRec = snapPub.get();
-        String sBlockId = sRec.blocks().isEmpty() ? null : sRec.blocks().getFirst().getBlockId();
-        edgeDrafts.add(
-            new LinkDraft(
-                inRec.recordId(),
-                inRec.revision(),
-                inBlockId,
-                sRec.recordId(),
-                sRec.revision(),
-                sBlockId,
-                "OBSERVED",
-                "gateway_checks:" + callIdText));
-      }
-    }
-    if (!edgeDrafts.isEmpty()) linkEvidence(scope.runId(), edgeDrafts);
+    EvidenceLedgerCaptureHelper.recordToolCallEvidence(
+        this, scope, callId, requestRef, fullMaskedArgs, fullMaskedResult, gatewayChecksJson);
   }
 
-  private static List<BlockDraft> toBlockDrafts(List<EvidenceCaptureModels.CapturedBlock> captured) {
-    if (captured == null || captured.isEmpty()) return List.of();
-    var drafts = new ArrayList<BlockDraft>(captured.size());
-    for (var b : captured) {
-      drafts.add(
-          new BlockDraft(
-              b.messageIndex(),
-              b.blockIndex(),
-              b.role(),
-              b.blockKind(),
-              b.requestRef(),
-              b.providerToolCallId(),
-              b.sourceToolCallId(),
-              b.digest(),
-              b.startByte(),
-              b.endByte(),
-              b.coverage()));
-    }
-    return List.copyOf(drafts);
-  }
-
-  /** 同源同向同派发固定 recordId（与 revision 无关）。 */
   public static String deterministicRecordId(
       String runId, String sourceKind, String sourceId, int dispatchOrdinal, String direction) {
-    String key =
-        String.join(
-            "|",
-            safe(runId),
-            safe(sourceKind),
-            safe(sourceId),
-            Integer.toString(dispatchOrdinal),
-            safe(direction));
-    return "rec_" + sha256Hex(key).substring(0, 48);
+    return EvidenceLedgerSupport.deterministicRecordId(runId, sourceKind, sourceId, dispatchOrdinal, direction);
   }
 
-  /** 按块归属规范元组生成稳定 blockId。 */
   public static String deterministicBlockId(
       String recordId, int messageIndex, int blockIndex, String blockKind) {
-    String key =
-        String.join(
-            "|",
-            safe(recordId),
-            Integer.toString(messageIndex),
-            Integer.toString(blockIndex),
-            safe(blockKind));
-    return "blk_" + sha256Hex(key).substring(0, 48);
+    return EvidenceLedgerSupport.deterministicBlockId(
+        recordId, messageIndex, blockIndex, blockKind);
   }
 
   public static String edgeKey(
@@ -712,18 +183,15 @@ public class EvidenceLedgerService {
       String toBlockId,
       String kind,
       String basisRef) {
-    String raw =
-        String.join(
-            "|",
-            safe(fromRecordId),
-            Integer.toString(fromRevision),
-            safe(fromBlockId),
-            safe(toRecordId),
-            Integer.toString(toRevision),
-            safe(toBlockId),
-            safe(kind),
-            safe(basisRef));
-    return sha256Hex(raw);
+    return EvidenceLedgerSupport.edgeKey(
+        fromRecordId,
+        fromRevision,
+        fromBlockId,
+        toRecordId,
+        toRevision,
+        toBlockId,
+        kind,
+        basisRef);
   }
 
   public record BlockDraft(
@@ -872,7 +340,7 @@ public class EvidenceLedgerService {
                 status -> {
                   ReaderHeadEntity head = lockOrInitHead(request.runId());
           String recordId =
-              deterministicRecordId(
+              EvidenceLedgerSupport.deterministicRecordId(
                   request.runId(),
                   request.sourceKind(),
                   request.sourceId(),
@@ -904,7 +372,7 @@ public class EvidenceLedgerService {
                   : Utf8CodepointChunker.truncateToUtf8Prefix(masked, reservedContent);
           long actualTargetBytes = Utf8CodepointChunker.utf8LengthLong(prefix);
 
-          long structureEstimate = estimateStructureBytes(request.blocks());
+          long structureEstimate = EvidenceLedgerSupport.estimateStructureBytes(request.blocks());
           long remainingStructure =
               Math.max(0L, settings.getMaxRunStructureBytes() - head.getStructureBytes());
           List<BlockDraft> acceptedBlocks = request.blocks();
@@ -957,7 +425,7 @@ public class EvidenceLedgerService {
               }
             }
             String blockId =
-                deterministicBlockId(
+                EvidenceLedgerSupport.deterministicBlockId(
                     recordId, draft.messageIndex(), draft.blockIndex(), draft.blockKind());
             savedBlocks.add(
                 new EvidenceBlockEntity(
@@ -1171,76 +639,13 @@ public class EvidenceLedgerService {
   }
 
   /**
-   * 按起始字节偏移读取保存正文切片（默认最多 64 KiB，严禁跨越字节间隙；maxBytes 无法容纳单码点时抛 422 异常）。
-   */
+
+  /** 按起始字节偏移读取保存正文切片（默认最多 64 KiB，严禁跨越字节间隙；maxBytes 无法容纳单码点时抛 422 异常）。 */
   public ContentSlice readContentSlice(
       String runId, String recordId, int revision, long startByte, int maxBytes) {
-    if (startByte < 0) throw new IllegalArgumentException("起始字节偏移不能为负。");
-    if (maxBytes <= 0) throw new Utf8CodepointChunker.SliceCannotAdvanceException("maxBytes 必须为正整数。");
-    var rec =
-        records
-            .findByRunIdAndRecordIdAndRevision(runId, recordId, revision)
-            .orElseThrow(() -> new org.springframework.dao.EmptyResultDataAccessException(1));
-    if (STATE_WRITING.equals(rec.getCaptureState())) {
-      throw new IllegalStateException("记录仍在采集中，未发布前不可读取正文切片。");
-    }
-    if (STATE_TOMBSTONED.equals(rec.getCaptureState())) {
-      throw new TombstonedEvidenceException("该证据已被清理回收。");
-    }
-    long stored = rec.getStoredBytes();
-    if (stored == 0L || startByte >= stored) {
-      return new ContentSlice(startByte, startByte, "", stored, true, coverageForRecord(rec));
-    }
-
-    // 1. 按起点范围索引反查覆盖 startByte 的前一片
-    var firstList =
-        chunks.findChunkCoveringOrBeforeOffset(recordId, revision, startByte, PageRequest.of(0, 1));
-    if (firstList.isEmpty()) {
-      return new ContentSlice(startByte, startByte, "", stored, true, "PARTIAL");
-    }
-    var first = firstList.getFirst();
-    if (startByte >= first.getStartByte() + first.getByteCount()) {
-      throw new IllegalArgumentException("起始字节落入缺失分片空洞：" + startByte);
-    }
-
-    // 2. 从该片起顺读连续分片直至凑足 maxBytes 或遇边界/缺口
-    var batch =
-        chunks.findChunksFromPart(
-            recordId, revision, first.getPartNo(), PageRequest.of(0, 32));
-    StringBuilder out = new StringBuilder();
-    long cursor = startByte;
-    long expectedChunkStart = first.getStartByte();
-    int expectedPartNo = first.getPartNo();
-    int remainingBudget = maxBytes;
-
-    for (var chunk : batch) {
-      if (chunk.getPartNo() != expectedPartNo || chunk.getStartByte() != expectedChunkStart) {
-        // 碰到缺失分片立即停在连续前缀末端，绝不跨缺口拼接
-        break;
-      }
-      if (remainingBudget <= 0) break;
-      Utf8CodepointChunker.TextSlice piece;
-      try {
-        piece =
-            Utf8CodepointChunker.sliceWithinChunk(
-                chunk.getContent(), chunk.getStartByte(), cursor, remainingBudget);
-      } catch (Utf8CodepointChunker.SliceCannotAdvanceException cannotFitNext) {
-        if (!out.isEmpty()) break;
-        throw cannotFitNext;
-      }
-      out.append(piece.text());
-      int consumed = (int) (piece.endByte() - piece.startByte());
-      cursor = piece.endByte();
-      remainingBudget -= consumed;
-      expectedChunkStart = chunk.getStartByte() + chunk.getByteCount();
-      expectedPartNo++;
-      if (!piece.atEnd()) break;
-    }
-
-    boolean atStoredEnd = cursor >= stored;
-    return new ContentSlice(
-        startByte, cursor, out.toString(), stored, atStoredEnd, coverageForRecord(rec));
+    return EvidenceLedgerSupport.readContentSlice(records, chunks, settings, runId, recordId, revision, startByte, maxBytes);
   }
+
 
   public record ContentSlice(
       long startByte,
@@ -1361,58 +766,9 @@ public class EvidenceLedgerService {
         .orElseThrow(() -> new IllegalStateException("无法锁定 reader_heads: " + runId));
   }
 
+
   private void persistLinksInCurrentTx(String runId, List<LinkDraft> drafts) {
-    if (drafts == null || drafts.isEmpty()) return;
-    var recordOwners = new LinkedHashMap<String, Boolean>();
-    for (LinkDraft draft : drafts) {
-      if (draft == null
-          || draft.fromRecordId() == null
-          || draft.toRecordId() == null
-          || draft.kind() == null
-          || draft.basisRef() == null) continue;
-      String key =
-          edgeKey(
-              draft.fromRecordId(),
-              draft.fromRevision(),
-              draft.fromBlockId(),
-              draft.toRecordId(),
-              draft.toRevision(),
-              draft.toBlockId(),
-              draft.kind(),
-              draft.basisRef());
-      if (links.existsByEdgeKey(key)) continue;
-      boolean fromOwned =
-          recordOwners.computeIfAbsent(
-              draft.fromRecordId() + "#" + draft.fromRevision(),
-              ignored ->
-                  records
-                      .findByRunIdAndRecordIdAndRevision(
-                          runId, draft.fromRecordId(), draft.fromRevision())
-                      .isPresent());
-      boolean toOwned =
-          recordOwners.computeIfAbsent(
-              draft.toRecordId() + "#" + draft.toRevision(),
-              ignored ->
-                  records
-                      .findByRunIdAndRecordIdAndRevision(
-                          runId, draft.toRecordId(), draft.toRevision())
-                      .isPresent());
-      if (!fromOwned || !toOwned) continue;
-      links.save(
-          new EvidenceLinkEntity(
-              "lnk_" + key.substring(0, 48),
-              runId,
-              draft.fromRecordId(),
-              draft.fromRevision(),
-              draft.fromBlockId(),
-              draft.toRecordId(),
-              draft.toRevision(),
-              draft.toBlockId(),
-              draft.kind(),
-              draft.basisRef(),
-              settings.getRuleVersion(),
-              key));
-    }
+    EvidenceLedgerSupport.persistLinksInCurrentTx(links, records, blocks, settings, runId, drafts);
   }
 
   private void notifyHeadUpdatedAfterCommit(String runId, long version) {
@@ -1430,35 +786,4 @@ public class EvidenceLedgerService {
     }
   }
 
-  private static String coverageForRecord(EvidenceRecordEntity rec) {
-    if (STATE_COMPLETE.equals(rec.getCaptureState())) return "COMPLETE";
-    if (STATE_PARTIAL.equals(rec.getCaptureState())) return "PARTIAL";
-    return "UNKNOWN";
-  }
-
-  private static long estimateStructureBytes(List<BlockDraft> drafts) {
-    if (drafts == null || drafts.isEmpty()) return 0L;
-    // 每条块元信息按保守定额 256 字节 + 可变标识符长度估算
-    long sum = 0L;
-    for (var b : drafts) {
-      sum += 256L;
-      if (b.providerToolCallId() != null) sum += b.providerToolCallId().length();
-      if (b.requestRef() != null) sum += b.requestRef().length();
-    }
-    return sum;
-  }
-
-  private static String safe(String value) {
-    return value == null ? "" : value;
-  }
-
-  private static String sha256Hex(String value) {
-    try {
-      byte[] digest =
-          MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
-      return HexFormat.of().formatHex(digest);
-    } catch (Exception e) {
-      throw new IllegalStateException("SHA-256 unavailable", e);
-    }
-  }
 }

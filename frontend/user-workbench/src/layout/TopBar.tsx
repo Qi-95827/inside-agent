@@ -31,10 +31,39 @@ import { googleTokens } from '../theme/googleTheme';
 import { useThemeMode } from '../theme/ThemeModeProvider';
 import { useI18n } from '../i18n/I18nProvider';
 import { tasksApi } from '../api/tasks';
-import { inboxApi } from '../api/inbox';
+import { inboxApi, type InboxItem } from '../api/inbox';
 import useDocumentVisible from '../hooks/useDocumentVisible';
-import { splitAttentionTasks } from './attentionTasks';
+import { splitAttentionTasks, type AttentionTask } from './attentionTasks';
 import { timeAgo } from '../utils/format';
+
+export interface TopBarProps {
+  onOpenNav: () => void;
+  onOpenCommandPalette?: (() => void) | null;
+}
+
+interface TrailItem {
+  label: string;
+  mono?: boolean;
+}
+
+interface AuthUserView {
+  displayName?: string;
+  username?: string;
+  role?: string;
+}
+
+interface AuthContextView {
+  user?: AuthUserView | null;
+  logout: () => void;
+  loggingOut?: boolean;
+}
+
+interface ChromeContextView {
+  page?: {
+    trail?: TrailItem[];
+    status?: string;
+  } | null;
+}
 
 const NOTIFICATION_POLL_MS = 60_000;
 
@@ -44,14 +73,14 @@ const isMacPlatform =
 
 /** 查询未就绪或失败时的空清单：红点与列表都按“无待处理”处理，不制造假告警。 */
 const EMPTY_ATTENTION = {
-  actionRequired: [],
-  abnormal: [],
+  actionRequired: [] as AttentionTask[],
+  abnormal: [] as AttentionTask[],
   totalCount: 0,
   visibleCount: 0,
   truncated: false
 };
 
-const sectionKeys = {
+const sectionKeys: Record<string, string> = {
   '/': 'nav.home',
   '/runs': 'nav.runs',
   '/agents': 'nav.agents',
@@ -63,7 +92,10 @@ const sectionKeys = {
   '/docs': 'nav.docs'
 };
 
-function fallbackTrail(pathname, t) {
+function fallbackTrail(
+  pathname: string,
+  t: (key: string, params?: Record<string, unknown>) => string
+): TrailItem[] {
   if (pathname.startsWith('/runs/')) {
     return [
       { label: t('nav.workspace') },
@@ -80,7 +112,7 @@ function fallbackTrail(pathname, t) {
   return [{ label: t('nav.workspace') }, { label: t(sectionKeys[base || '/']) }];
 }
 
-function Breadcrumb({ trail }) {
+function Breadcrumb({ trail }: { trail: TrailItem[] }) {
   return (
     <Stack
       direction="row"
@@ -121,7 +153,7 @@ function Breadcrumb({ trail }) {
 }
 
 /** 下拉清单的分组小标题；分组内条数由截断规则决定，这里不重复计数以免口径分叉。 */
-function AttentionGroupLabel({ label }) {
+function AttentionGroupLabel({ label }: { label: string }) {
   return (
     <Typography
       component="div"
@@ -133,7 +165,17 @@ function AttentionGroupLabel({ label }) {
 }
 
 /** 单条需关注任务：状态徽标 + 目标摘要 + 相对时间，整行可点击直达具体运行。 */
-function AttentionMenuItem({ task, locale, label, onOpen }) {
+function AttentionMenuItem({
+  task,
+  locale,
+  label,
+  onOpen
+}: {
+  task: AttentionTask;
+  locale: string;
+  label: string;
+  onOpen: (task: AttentionTask) => void;
+}) {
   return (
     <MenuItem
       data-testid={`attention-task-${task.id}`}
@@ -153,15 +195,19 @@ function AttentionMenuItem({ task, locale, label, onOpen }) {
   );
 }
 
-export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
+export default function TopBar({ onOpenNav, onOpenCommandPalette = null }: TopBarProps) {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, logout, loggingOut } = useAuth();
-  const { page } = useChrome();
+  const auth = useAuth() as AuthContextView | null;
+  const user = auth?.user ?? null;
+  const logout = auth?.logout ?? (() => {});
+  const loggingOut = Boolean(auth?.loggingOut);
+  const chrome = useChrome() as ChromeContextView | null;
+  const page = chrome?.page ?? null;
   const { t, locale, toggleLocale, isEnglish } = useI18n();
   const { mode, cycleMode } = useThemeMode();
-  const [userAnchor, setUserAnchor] = useState(null);
-  const [notifyAnchor, setNotifyAnchor] = useState(null);
+  const [userAnchor, setUserAnchor] = useState<HTMLElement | null>(null);
+  const [notifyAnchor, setNotifyAnchor] = useState<HTMLElement | null>(null);
   const visible = useDocumentVisible();
 
   // 红点只反映服务端真实任务状态；查询失败时按「无待处理」处理，不制造假告警。
@@ -171,7 +217,7 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
     enabled: Boolean(user),
     refetchInterval: visible ? NOTIFICATION_POLL_MS : false,
     // 计数与清单来自同一次分类结果，避免角标与列表对不上。
-    select: rows => splitAttentionTasks(rows)
+    select: rows => splitAttentionTasks(rows as Parameters<typeof splitAttentionTasks>[0])
   });
   const attentionGroups = attention.data ?? EMPTY_ATTENTION;
   const attentionCount = attentionGroups.totalCount;
@@ -194,12 +240,12 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
   // 红点口径：两区任一非空即亮；计数分项展示，绝不跨粒度相加。
   const hasNotifications = inboxTotal > 0 || attentionCount > 0;
 
-  const openInboxItem = item => {
+  const openInboxItem = (item: InboxItem) => {
     setNotifyAnchor(null);
     navigate(item.targetRoute);
   };
 
-  const inboxTypeLabel = item =>
+  const inboxTypeLabel = (item: InboxItem) =>
     t(
       item.itemType === 'TOOL_APPROVAL'
         ? 'topbar.inbox.type.TOOL_APPROVAL'
@@ -211,7 +257,7 @@ export default function TopBar({ onOpenNav, onOpenCommandPalette = null }) {
   const trail = page?.trail?.length ? page.trail : fallbackTrail(location.pathname, t);
   const initial = (user?.displayName || user?.username || 'A').slice(0, 1).toUpperCase();
 
-  const openAttentionTask = task => {
+  const openAttentionTask = (task: AttentionTask) => {
     setNotifyAnchor(null);
     navigate(task.route);
   };

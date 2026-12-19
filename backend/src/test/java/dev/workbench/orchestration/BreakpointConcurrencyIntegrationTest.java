@@ -96,31 +96,6 @@ class BreakpointConcurrencyIntegrationTest {
   }
 
   private static CreateTaskRequest request(String goal) {
-    return new CreateTaskRequest(
-        goal,
-        "normal",
-        10,
-        6,
-        60,
-        "mock",
-        null,
-        null,
-        false,
-        null,
-        false,
-        null,
-        List.of(),
-        List.of(),
-        null,
-        null,
-        TaskEntryKind.GENERAL,
-        null,
-        null,
-        null,
-        null,
-        null,
-        "dual-analysis",
-        true,
-        null);
+    return CreateTaskRequest.builder().goal(goal).scenario("normal").limits(10, 6, 60).modelMode("mock").writeEnabled(false).memoryEnabled(false).constraints(List.of()).acceptanceCriteria(List.of()).entryKind(TaskEntryKind.GENERAL).workflowTemplate("dual-analysis").reviewPlan(true).build();
   }
 }

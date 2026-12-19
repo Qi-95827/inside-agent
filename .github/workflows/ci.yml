@@ -31,6 +31,9 @@ jobs:
       - name: 全量测试
         run: mvn -B test
 
+      - name: 真实证据链端到端集成测试
+        run: mvn -B -Dtest=ReaderEvidenceChainIT test
+
       - name: 静态红线：主代码零 @Lob
         run: |
           set +e
@@ -85,11 +88,47 @@ jobs:
         run: npm run typecheck --if-present
 
       - name: 单元测试
-        run: npm test
+        run: npx vitest run --maxWorkers=4
 
       - name: 生产构建
         run: npm run build
 
-      - name: 中英词条 1:1 校验
+      - name: 中英词条与槽位占位符 1:1 校验
         run: |
-          node -e "const fs=require('fs');const p='src/i18n/locales/';const zh=JSON.parse(fs.readFileSync(p+'zh-CN.json','utf8'));const en=JSON.parse(fs.readFileSync(p+'en-US.json','utf8'));const zk=Object.keys(zh),ek=Object.keys(en);const missingEn=zk.filter(k=>!(k in en));const missingZh=ek.filter(k=>!(k in zh));console.log('i18n:',zk.length,ek.length,'missingEn:',missingEn.length,'missingZh:',missingZh.length);if(missingEn.length||missingZh.length||zk.length!==ek.length)process.exit(1)"
+          node -e "const fs=require('fs');const p='src/i18n/locales/';const zh=JSON.parse(fs.readFileSync(p+'zh-CN.json','utf8'));const en=JSON.parse(fs.readFileSync(p+'en-US.json','utf8'));const zk=Object.keys(zh),ek=Object.keys(en);const missingEn=zk.filter(k=>!(k in en));const missingZh=ek.filter(k=>!(k in zh));const slots=s=>[...new Set((String(s).match(/\{([A-Za-z0-9_]+)\}/g)||[]))].sort().join(',');const slotMismatch=zk.filter(k=>(k in en)&&slots(zh[k])!==slots(en[k])).map(k=>k+': zh['+slots(zh[k])+'] != en['+slots(en[k])+']');console.log('i18n:',zk.length,ek.length,'missingEn:',missingEn.length,'missingZh:',missingZh.length,'slotMismatch:',slotMismatch.length);if(slotMismatch.length)console.error(slotMismatch.slice(0,20).join('\n'));if(missingEn.length||missingZh.length||zk.length!==ek.length||slotMismatch.length)process.exit(1)"
+
+  postgres:
+    name: PostgreSQL V1-V18 迁移与 pgvector 集成验证
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: workbench
+          POSTGRES_USER: workbench
+          POSTGRES_PASSWORD: workbench
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U workbench -d workbench"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      WORKBENCH_PG_TEST: "true"
+      WORKBENCH_PG_URL: jdbc:postgresql://127.0.0.1:5432/workbench
+      WORKBENCH_PG_USER: workbench
+      WORKBENCH_PG_PASSWORD: workbench
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 安装 JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: 运行 PostgreSQL 迁移与 pgvector 集成测试
+        run: mvn -B -Dtest=PostgresPgVectorIntegrationTest,PostgresReaderInputOriginIntegrationTest,SchemaSegmentUpgradeTest test

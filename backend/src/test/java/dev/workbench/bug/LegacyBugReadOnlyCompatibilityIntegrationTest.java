@@ -86,17 +86,7 @@ class LegacyBugReadOnlyCompatibilityIntegrationTest {
     // 故意沿用旧的十参写法：没有 entryKind，只有 bugId 与 writeEnabled=false。
     String id =
         runs.create(
-            new CreateTaskRequest(
-                "分析 Bug",
-                "normal",
-                4,
-                2,
-                30,
-                "mock",
-                workspace.id(),
-                "calculator.py",
-                false,
-                "MOCK-PY-001"));
+            CreateTaskRequest.builder().goal("分析 Bug").scenario("normal").limits(4, 2, 30).modelMode("mock").workspace(workspace.id(), "calculator.py").writeEnabled(false).bugId("MOCK-PY-001").build());
     java.util.Map<String, Object> run = null;
     for (int i = 0; i < 300; i++) {
       run = repository.run(id);

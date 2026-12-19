@@ -1,6 +1,13 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach } from 'vitest';
 import { cleanup, configure } from '@testing-library/react';
+import zhCN from '../i18n/locales/zh-CN.json';
+import enUS from '../i18n/locales/en-US.json';
+import { registerLocaleMessages } from '../i18n';
+
+// 测试环境预注册双语词典，确保全部既有单测继续同步即时读取文案。
+registerLocaleMessages('zh-CN', zhCN);
+registerLocaleMessages('en-US', enUS);
 
 /*
  * 图表组件经 React.lazy 动态加载真实 ECharts 实现，全量并行跑 98 个测试文件时，

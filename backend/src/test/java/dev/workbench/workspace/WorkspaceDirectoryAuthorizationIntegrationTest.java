@@ -108,35 +108,7 @@ class WorkspaceDirectoryAuthorizationIntegrationTest {
       List<String> directories,
       List<String> exclusions) {
     return runs.create(
-        new CreateTaskRequest(
-            "目录授权验证",
-            "normal",
-            2,
-            1,
-            30,
-            "mock",
-            workspaceId,
-            null,
-            true,
-            null,
-            false,
-            null,
-            List.of(),
-            List.of(),
-            null,
-            null,
-            TaskEntryKind.CODE,
-            null,
-            null,
-            files.isEmpty() ? null : files,
-            null,
-            null,
-            null,
-            true,
-            null,
-            directories,
-            exclusions,
-            null));
+        CreateTaskRequest.builder().goal("目录授权验证").scenario("normal").limits(2, 1, 30).modelMode("mock").workspace(workspaceId, null).writeEnabled(true).memoryEnabled(false).constraints(List.of()).acceptanceCriteria(List.of()).entryKind(TaskEntryKind.CODE).fileScopes(files.isEmpty() ? null : files).reviewPlan(true).directoryScopes(directories).excludedPaths(exclusions).build());
   }
 
   private WorkspaceService.Workspace workspace() throws Exception {

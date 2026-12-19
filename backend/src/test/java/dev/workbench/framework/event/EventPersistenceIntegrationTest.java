@@ -87,31 +87,6 @@ class EventPersistenceIntegrationTest {
   }
 
   private CreateTaskRequest request(String goal) {
-    return new CreateTaskRequest(
-        goal,
-        "normal",
-        4,
-        2,
-        30,
-        "mock",
-        null,
-        null,
-        false,
-        null,
-        false,
-        null,
-        List.of(),
-        List.of(),
-        null,
-        null,
-        TaskEntryKind.GENERAL,
-        null,
-        null,
-        null,
-        null,
-        null,
-        "dual-analysis",
-        true,
-        null);
+    return CreateTaskRequest.builder().goal(goal).scenario("normal").limits(4, 2, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).constraints(List.of()).acceptanceCriteria(List.of()).entryKind(TaskEntryKind.GENERAL).workflowTemplate("dual-analysis").reviewPlan(true).build();
   }
 }

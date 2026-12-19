@@ -247,31 +247,6 @@ class TaskCreationTransactionIntegrationTest {
   }
 
   private CreateTaskRequest request(String goal, String template, boolean reviewPlan) {
-    return new CreateTaskRequest(
-        goal,
-        "normal",
-        4,
-        2,
-        30,
-        "mock",
-        null,
-        null,
-        false,
-        null,
-        false,
-        null,
-        List.of(),
-        List.of(),
-        null,
-        null,
-        TaskEntryKind.REQUIREMENT,
-        null,
-        null,
-        null,
-        null,
-        null,
-        template,
-        reviewPlan,
-        null);
+    return CreateTaskRequest.builder().goal(goal).scenario("normal").limits(4, 2, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).constraints(List.of()).acceptanceCriteria(List.of()).entryKind(TaskEntryKind.REQUIREMENT).workflowTemplate(template).reviewPlan(reviewPlan).build();
   }
 }

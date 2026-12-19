@@ -262,35 +262,7 @@ class Task8CodeDiffAuthorizationIntegrationTest {
       List<String> exclusions,
       boolean reviewPlan) {
     return runs.create(
-        new CreateTaskRequest(
-            goal,
-            "normal",
-            4,
-            2,
-            60,
-            "mock",
-            workspaceId,
-            null,
-            write,
-            null,
-            false,
-            null,
-            List.of(),
-            List.of(),
-            null,
-            null,
-            kind,
-            null,
-            null,
-            files.isEmpty() ? null : files,
-            null,
-            null,
-            null,
-            reviewPlan,
-            null,
-            directories,
-            exclusions,
-            null));
+        CreateTaskRequest.builder().goal(goal).scenario("normal").limits(4, 2, 60).modelMode("mock").workspace(workspaceId, null).writeEnabled(write).memoryEnabled(false).constraints(List.of()).acceptanceCriteria(List.of()).entryKind(kind).fileScopes(files.isEmpty() ? null : files).reviewPlan(reviewPlan).directoryScopes(directories).excludedPaths(exclusions).build());
   }
 
   private WorkspaceService.Workspace workspace() throws Exception {

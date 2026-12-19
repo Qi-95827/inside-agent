@@ -23,7 +23,7 @@ const emptyConfig = {
 };
 
 /** 种子评测：启动、逐项断言、停止与历史批次对照。 */
-export default function EvaluationBatchesPanel({ onOpenRun }) {
+export default function EvaluationBatchesPanel({ onOpenRun = undefined }) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const queryClient = useQueryClient();

@@ -74,17 +74,7 @@ class BugWorkflowIntegrationTest {
         null);
     String id =
         runs.create(
-            new CreateTaskRequest(
-                "分析 Bug",
-                "normal",
-                4,
-                2,
-                30,
-                "mock",
-                workspace.id(),
-                "calculator.py",
-                false,
-                "MOCK-PY-001"));
+            CreateTaskRequest.builder().goal("分析 Bug").scenario("normal").limits(4, 2, 30).modelMode("mock").workspace(workspace.id(), "calculator.py").writeEnabled(false).bugId("MOCK-PY-001").build());
     java.util.Map<String, Object> run = null;
     for (int i = 0; i < 200; i++) {
       run = repository.run(id);
@@ -214,17 +204,7 @@ class BugWorkflowIntegrationTest {
 
     String writeRun =
         runs.create(
-            new CreateTaskRequest(
-                "检查并修复 Bug",
-                "normal",
-                8,
-                4,
-                30,
-                "mock",
-                workspace.id(),
-                "calculator.py",
-                true,
-                "MOCK-PY-001"));
+            CreateTaskRequest.builder().goal("检查并修复 Bug").scenario("normal").limits(8, 4, 30).modelMode("mock").workspace(workspace.id(), "calculator.py").writeEnabled(true).bugId("MOCK-PY-001").build());
     java.util.Map<String, Object> writeStatus = null;
     for (int i = 0; i < 250; i++) {
       writeStatus = repository.run(writeRun);

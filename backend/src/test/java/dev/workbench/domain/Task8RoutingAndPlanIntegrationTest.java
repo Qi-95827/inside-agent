@@ -37,32 +37,7 @@ class Task8RoutingAndPlanIntegrationTest {
   void fourEntriesRouteToExplainedTemplatesAndPersistDecision() {
     String run =
         runs.create(
-            new CreateTaskRequest(
-                "梳理需求路由",
-                "normal",
-                2,
-                1,
-                30,
-                "mock",
-                null,
-                null,
-                false,
-                null,
-                false,
-                null,
-                List.of(),
-                List.of(),
-                null,
-                null,
-                TaskEntryKind.REQUIREMENT,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                true,
-                null));
+            CreateTaskRequest.builder().goal("梳理需求路由").scenario("normal").limits(2, 1, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).constraints(List.of()).acceptanceCriteria(List.of()).entryKind(TaskEntryKind.REQUIREMENT).reviewPlan(true).build());
     String taskId = records.runSnapshot(run).taskId().toString();
     var saved = routes.find(taskId);
     assertNotNull(saved);
@@ -76,32 +51,7 @@ class Task8RoutingAndPlanIntegrationTest {
   void candidatePlanIsValidatedAppliedAndVersionDiffersBeforeApproval() {
     String run =
         runs.create(
-            new CreateTaskRequest(
-                "设计候选计划",
-                "normal",
-                3,
-                1,
-                30,
-                "mock",
-                null,
-                null,
-                false,
-                null,
-                false,
-                null,
-                List.of(),
-                List.of(),
-                null,
-                null,
-                TaskEntryKind.DESIGN,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                true,
-                null));
+            CreateTaskRequest.builder().goal("设计候选计划").scenario("normal").limits(3, 1, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).constraints(List.of()).acceptanceCriteria(List.of()).entryKind(TaskEntryKind.DESIGN).reviewPlan(true).build());
     var plan = plans.workflowPlan(run);
     var nodes = plans.find(run);
     String baseSha = plan.graphSha256();
@@ -193,61 +143,11 @@ class Task8RoutingAndPlanIntegrationTest {
   void existingArtifactRequiresSettledSourceAndMatchingTaskVersions() {
     String source =
         runs.create(
-            new CreateTaskRequest(
-                "来源需求成果",
-                "normal",
-                4,
-                2,
-                30,
-                "mock",
-                null,
-                null,
-                false,
-                null,
-                false,
-                null,
-                List.of(),
-                List.of(),
-                null,
-                null,
-                TaskEntryKind.REQUIREMENT,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                false,
-                null));
+            CreateTaskRequest.builder().goal("来源需求成果").scenario("normal").limits(4, 2, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).constraints(List.of()).acceptanceCriteria(List.of()).entryKind(TaskEntryKind.REQUIREMENT).reviewPlan(false).build());
     waitTerminal(source);
     String target =
         runs.create(
-            new CreateTaskRequest(
-                "设计接入既有成果",
-                "normal",
-                2,
-                1,
-                30,
-                "mock",
-                null,
-                null,
-                false,
-                null,
-                false,
-                null,
-                List.of(),
-                List.of(),
-                null,
-                null,
-                TaskEntryKind.DESIGN,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                true,
-                null));
+            CreateTaskRequest.builder().goal("设计接入既有成果").scenario("normal").limits(2, 1, 30).modelMode("mock").writeEnabled(false).memoryEnabled(false).constraints(List.of()).acceptanceCriteria(List.of()).entryKind(TaskEntryKind.DESIGN).reviewPlan(true).build());
     String targetTask = records.runSnapshot(target).taskId().toString();
     int sourceVersion = records.taskVersion(records.runSnapshot(source).taskId().toString());
     int targetVersion = records.taskVersion(targetTask);

@@ -1164,32 +1164,7 @@ class BugDynamicWorkflowIntegrationTest {
 
   private String createBugTaskWithGoal(String workspaceId, String goal, boolean reviewPlan) {
     return service.create(
-        new CreateTaskRequest(
-            goal,
-            "normal",
-            8,
-            6,
-            90,
-            "mock",
-            workspaceId,
-            null,
-            true,
-            "MOCK-PY-001",
-            false,
-            null,
-            List.of("只修改授权文件"),
-            List.of("回归测试通过"),
-            null,
-            null,
-            TaskEntryKind.BUG,
-            null,
-            null,
-            List.of("calculator.py"),
-            null,
-            null,
-            "bug-fix",
-            reviewPlan,
-            null));
+        CreateTaskRequest.builder().goal(goal).scenario("normal").limits(8, 6, 90).modelMode("mock").workspace(workspaceId, null).writeEnabled(true).bugId("MOCK-PY-001").memoryEnabled(false).constraints(List.of("只修改授权文件")).acceptanceCriteria(List.of("回归测试通过")).entryKind(TaskEntryKind.BUG).fileScopes(List.of("calculator.py")).workflowTemplate("bug-fix").reviewPlan(reviewPlan).build());
   }
 
   private String createBugTask(
@@ -1201,32 +1176,7 @@ class BugDynamicWorkflowIntegrationTest {
       String workspaceId, boolean write, List<String> files, String bugId, boolean reviewPlan) {
     List<String> scopes = files == null ? List.of("calculator.py") : files;
     return service.create(
-        new CreateTaskRequest(
-            "修复模拟 Bug MOCK-PY-001",
-            "normal",
-            8,
-            6,
-            90,
-            "mock",
-            workspaceId,
-            null,
-            write,
-            bugId,
-            false,
-            null,
-            List.of("只修改授权文件"),
-            List.of("回归测试通过"),
-            null,
-            null,
-            TaskEntryKind.BUG,
-            null,
-            null,
-            scopes,
-            null,
-            null,
-            "bug-fix",
-            reviewPlan,
-            null));
+        CreateTaskRequest.builder().goal("修复模拟 Bug MOCK-PY-001").scenario("normal").limits(8, 6, 90).modelMode("mock").workspace(workspaceId, null).writeEnabled(write).bugId(bugId).memoryEnabled(false).constraints(List.of("只修改授权文件")).acceptanceCriteria(List.of("回归测试通过")).entryKind(TaskEntryKind.BUG).fileScopes(scopes).workflowTemplate("bug-fix").reviewPlan(reviewPlan).build());
   }
 
   private BugService.Check fakeCheck(

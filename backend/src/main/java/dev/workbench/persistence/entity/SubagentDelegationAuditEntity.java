@@ -8,7 +8,7 @@ import jakarta.persistence.Table;
 /**
  * InsideAgent 2.2 S09 子任务授权、输入输出摘要与父采纳状态审计记录。
  *
- * <p>仅保存脱敏有界摘要与结构化工具白名单，严禁使用 {@code @Lob}。
+ * <p>仅保存脱敏有界摘要与结构化工具白名单，严禁使用 JPA LOB 注解或大文本列。
  */
 @Entity
 @Table(name = "subagent_delegation_audits")

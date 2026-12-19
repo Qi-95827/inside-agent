@@ -8,7 +8,7 @@ import jakarta.persistence.Table;
 /**
  * InsideAgent 2.2 S07 记忆检索候选/淘汰只读审计记录。
  *
- * <p>仅保存脱敏后 ≤240 码点摘要与打分归类，严禁使用 {@code @Lob} 或大文本列。
+ * <p>仅保存脱敏后 ≤240 码点摘要与打分归类，严禁使用 JPA LOB 注解或大文本列。
  */
 @Entity
 @Table(name = "run_memory_audit_candidates")

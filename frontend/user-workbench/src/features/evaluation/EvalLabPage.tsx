@@ -13,18 +13,38 @@ import BenchmarkHubPanel from './BenchmarkHubPanel';
 import EvalAbComparePanel from './EvalAbComparePanel';
 import EvalCaseDetailDrawer from './EvalCaseDetailDrawer';
 
+type EvalLabTab = 'runs' | 'hub' | 'compare' | 'legacy';
+
+interface EvalCategoryMeta {
+  code: string;
+  labelZh: string;
+  labelEn: string;
+}
+
+interface EvalLabMetaResult {
+  data?: {
+    categories?: EvalCategoryMeta[];
+    [key: string]: unknown;
+  };
+}
+
+interface LaunchPackSelection {
+  source: string;
+  key: string;
+}
+
 /** 评测实验室：六类真实评测、Benchmark Hub、A/B 消融与经典底座回归。 */
 export default function EvalLabPage() {
   const { t } = useI18n();
   const navigate = useNavigate();
-  const meta = useEvalLabMeta();
-  const [tab, setTab] = useState('runs');
-  const [selectedCase, setSelectedCase] = useState(null);
-  const [initialLaunchPack, setInitialLaunchPack] = useState(null);
+  const meta = useEvalLabMeta() as EvalLabMetaResult;
+  const [tab, setTab] = useState<EvalLabTab>('runs');
+  const [selectedCase, setSelectedCase] = useState<unknown>(null);
+  const [initialLaunchPack, setInitialLaunchPack] = useState<LaunchPackSelection | null>(null);
   const consumeLaunch = useCallback(() => setInitialLaunchPack(null), []);
   usePageChrome({ trail: [{ label: t('nav.workspace') }, { label: t('nav.evaluations') }] });
 
-  const categoryLabel = useMemo(
+  const categoryLabel = useMemo<Record<string, string>>(
     () =>
       Object.fromEntries(
         (meta.data?.categories ?? []).map(category => [
@@ -35,10 +55,10 @@ export default function EvalLabPage() {
     [meta.data]
   );
 
-  const runDataset = (source, key) => {
+  const runDataset = useCallback((source: string, key: string) => {
     setInitialLaunchPack({ source, key });
     setTab('runs');
-  };
+  }, []);
 
   return (
     <Box
@@ -71,7 +91,7 @@ export default function EvalLabPage() {
             maxWidth: '100%'
           }}
         >
-          <Box>
+          <Box sx={{ minWidth: 0 }}>
             <Typography component="h1" sx={{ fontSize: 22, fontWeight: 500 }}>
               {t('evalLab.title')}
             </Typography>
@@ -87,7 +107,7 @@ export default function EvalLabPage() {
           variant="scrollable"
           scrollButtons="auto"
           allowScrollButtonsMobile
-          onChange={(_, value) => setTab(value)}
+          onChange={(_, value: EvalLabTab) => setTab(value)}
           sx={{
             borderBottom: `1px solid ${googleTokens.outline}`,
             mb: 2.5,
@@ -125,7 +145,7 @@ export default function EvalLabPage() {
         item={selectedCase}
         categoryLabel={categoryLabel}
         onClose={() => setSelectedCase(null)}
-        onOpenRun={runId => navigate(`/runs/${runId}`)}
+        onOpenRun={(runId: string) => navigate(`/runs/${runId}`)}
       />
     </Box>
   );
