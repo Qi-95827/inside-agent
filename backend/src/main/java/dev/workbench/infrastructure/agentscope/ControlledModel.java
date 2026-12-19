@@ -16,6 +16,7 @@ import dev.workbench.framework.model.ModelRateLimitException;
 import dev.workbench.framework.trace.Dispatch;
 import dev.workbench.framework.trace.EvidenceCaptureModels;
 import dev.workbench.framework.trace.EvidenceCaptureModels.CapturedBlock;
+import dev.workbench.framework.trace.EvidenceCaptureModels.CapturedOrigin;
 import dev.workbench.framework.trace.EvidenceCaptureModels.ModelDeliveryEvidence;
 import dev.workbench.framework.trace.EvidenceCaptureModels.ModelOutputEvidence;
 import dev.workbench.framework.trace.GlassboxModels;
@@ -917,6 +918,7 @@ public record ControlledModel(
       Dispatch dispatch, List<Msg> messages, List<InboundToolResultOrigin> inboundOrigins) {
     var originsByPos = indexOriginsByPosition(inboundOrigins);
     var blocks = new ArrayList<CapturedBlock>();
+    var capturedOrigins = new ArrayList<CapturedOrigin>();
     var writer = new Utf8JsonAccumulator();
     writer.append("{\"messages\":[");
     String overallGap = null;
@@ -924,6 +926,8 @@ public record ControlledModel(
       for (int msgIndex = 0; msgIndex < messages.size(); msgIndex++) {
         if (msgIndex > 0) writer.append(",");
         Msg msg = messages.get(msgIndex);
+        var inputOrigins = AgentScopeTraceMetadata.readInputOrigins(msg);
+        String expectedInputTextSha = AgentScopeTraceMetadata.inputOriginTextSha256(msg);
         String role = msg.getRole() == null ? "USER" : msg.getRole().name();
         String safeName = msg.getName() == null ? null : SensitiveDataMasker.mask(msg.getName());
         writer.append("{\"role\":");
@@ -993,8 +997,8 @@ public record ControlledModel(
             long startByte = writer.byteOffset();
             writer.append(blockJson);
             long endByte = writer.byteOffset();
-            blocks.add(
-                new CapturedBlock(
+              blocks.add(
+                  new CapturedBlock(
                     msgIndex,
                     blockIndex,
                     role,
@@ -1004,8 +1008,32 @@ public record ControlledModel(
                     srcToolId,
                     Utf8CodepointChunker.sha256Utf8(blockJson),
                     startByte,
-                    endByte,
-                    coverage));
+                      endByte,
+                      coverage));
+            if (blockIndex == 0
+                && "USER".equals(role)
+                && "TEXT".equals(kind)
+                && !inputOrigins.isEmpty()
+                && (expectedInputTextSha == null
+                    || expectedInputTextSha.equals(
+                        Utf8CodepointChunker.sha256Utf8(expandSingleBlock(cb))))) {
+              for (var origin : inputOrigins) {
+                capturedOrigins.add(
+                    new CapturedOrigin(
+                        msgIndex,
+                        blockIndex,
+                        origin.inputOrdinal(),
+                        origin.receiverAttemptId(),
+                        origin.dependencyNodeId(),
+                        origin.sourceKind(),
+                        origin.sourceNodeId(),
+                        origin.sourceExecutionId(),
+                        origin.fieldKind(),
+                        origin.receiptKey(),
+                        origin.relationKind(),
+                        origin.schemaVersion()));
+              }
+            }
           }
         }
         int extraIdx = content == null ? 0 : content.size();
@@ -1043,7 +1071,7 @@ public record ControlledModel(
     }
     writer.append("]}");
     return new ModelDeliveryEvidence(
-        dispatch, "JSON", "RECONSTRUCTED", writer.text(), overallGap, blocks);
+        dispatch, "JSON", "RECONSTRUCTED", writer.text(), overallGap, blocks, capturedOrigins);
   }
 
   /** 构建全量脱敏模型响应 JSON 与每个响应块的精确 UTF-8 字节范围。 */

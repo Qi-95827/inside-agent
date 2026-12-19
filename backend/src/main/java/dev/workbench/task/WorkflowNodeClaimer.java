@@ -145,6 +145,7 @@ final class WorkflowNodeClaimer {
           return new WorkflowExecutionService.ClaimedNode(
               node,
               agentId,
+              UUID.fromString(attemptId),
               List.copyOf(upstream),
               preflight == null ? null : preflight.guard(),
               number,

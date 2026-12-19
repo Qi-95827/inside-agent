@@ -1,6 +1,7 @@
 package dev.workbench.infrastructure.agentscope;
 
 import dev.workbench.framework.trace.Dispatch;
+import dev.workbench.framework.context.AgentInput;
 import dev.workbench.framework.trace.ModelHandle;
 import dev.workbench.framework.trace.RequestRef;
 import dev.workbench.framework.trace.Scope;
@@ -9,6 +10,7 @@ import dev.workbench.framework.trace.TraceCorrelation.InboundToolResultOrigin;
 import dev.workbench.framework.trace.TraceCorrelation.OriginStatus;
 import dev.workbench.framework.trace.TraceCorrelation.RequestRefResolution;
 import dev.workbench.framework.trace.TraceCorrelation.TraceGapCode;
+import dev.workbench.framework.trace.Utf8CodepointChunker;
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.ToolResultBlock;
@@ -32,6 +34,8 @@ final class AgentScopeTraceMetadata {
   static final String KEY_TOOL_ORIGIN = "insideagent_tool_origin";
   static final String KEY_DERIVED_ORIGIN = "insideagent_derived_origin";
   static final String KEY_DERIVED_ORIGINS = "insideagent_derived_origins";
+  static final String KEY_INPUT_ORIGINS = "insideagent_input_origins";
+  static final String KEY_INPUT_ORIGIN_TEXT_SHA256 = "insideagent_input_origin_text_sha256";
 
   private AgentScopeTraceMetadata() {}
 
@@ -120,6 +124,88 @@ final class AgentScopeTraceMetadata {
     metadata.put(KEY_DERIVED_ORIGIN, Boolean.TRUE);
     metadata.put(KEY_REQUEST_GAP, TraceGapCode.SUMMARIZED_DERIVATION.name());
     return Map.copyOf(metadata);
+  }
+
+  /**
+   * 把 2.2 B 批可选来源提示放在初始用户消息 metadata 上；仅内存旁路，不拼入 textContent。
+   * 与工具来源共用 SDK 的 Msg.metadata 往返；最终块落点由 ControlledModel 读取真实消息时解析。
+   */
+  static Map<String, Object> inputOriginMetadata(List<AgentInput.Origin> origins) {
+    return inputOriginMetadata(origins, null);
+  }
+
+  /**
+   * 带初始输入正文摘要的 metadata：若后续上下文压缩、改写或重排把同一 metadata 带到了内容已变的
+   * 消息上，ControlledModel 比对摘要失败并诚实丢弃来源，不把旧来源绑到新文字。
+   */
+  static Map<String, Object> inputOriginMetadata(List<AgentInput.Origin> origins, String initialText) {
+    if (origins == null || origins.isEmpty()) return Map.of();
+    var encoded = new ArrayList<Map<String, Object>>(origins.size());
+    for (var origin : origins) {
+      if (origin == null) continue;
+      var map = new LinkedHashMap<String, Object>();
+      map.put("receiverAttemptId", origin.receiverAttemptId());
+      map.put("dependencyNodeId", origin.dependencyNodeId());
+      map.put("sourceKind", origin.sourceKind());
+      map.put("sourceNodeId", origin.sourceNodeId());
+      map.put("sourceExecutionId", origin.sourceExecutionId());
+      map.put("inputOrdinal", origin.inputOrdinal());
+      map.put("fieldKind", origin.fieldKind());
+      if (origin.receiptKey() != null) map.put("receiptKey", origin.receiptKey());
+      map.put("relationKind", origin.relationKind());
+      map.put("schemaVersion", origin.schemaVersion());
+      encoded.add(map);
+    }
+    if (encoded.isEmpty()) return Map.of();
+    var metadata = new LinkedHashMap<String, Object>();
+    metadata.put(KEY_INPUT_ORIGINS, List.copyOf(encoded));
+    if (initialText != null)
+      metadata.put(KEY_INPUT_ORIGIN_TEXT_SHA256, Utf8CodepointChunker.sha256Utf8(initialText));
+    return metadata;
+  }
+
+  /** 只接受 64 位小写十六进制摘要；旧 metadata 没有该键时返回 null（兼容旧测试/记录）。 */
+  static String inputOriginTextSha256(Msg message) {
+    if (message == null || message.getMetadata() == null) return null;
+    Object raw = message.getMetadata().get(KEY_INPUT_ORIGIN_TEXT_SHA256);
+    if (raw instanceof String text && text.matches("[0-9a-f]{64}")) return text;
+    return null;
+  }
+
+  /** 只读解析初始用户消息 metadata；任何格式异常都整条丢弃，不按文本猜测来源。 */
+  static List<AgentInput.Origin> readInputOrigins(Msg message) {
+    if (message == null || message.getMetadata() == null) return List.of();
+    Object raw = message.getMetadata().get(KEY_INPUT_ORIGINS);
+    if (!(raw instanceof List<?> rows) || rows.isEmpty()) return List.of();
+    var result = new ArrayList<AgentInput.Origin>();
+    for (var row : rows) {
+      if (!(row instanceof Map<?, ?> map)) continue;
+      try {
+        result.add(
+            new AgentInput.Origin(
+                text(map.get("receiverAttemptId")),
+                text(map.get("dependencyNodeId")),
+                text(map.get("sourceKind")),
+                text(map.get("sourceNodeId")),
+                text(map.get("sourceExecutionId")),
+                number(map.get("inputOrdinal")),
+                text(map.get("fieldKind")),
+                text(map.get("receiptKey")),
+                text(map.get("relationKind")),
+                number(map.get("schemaVersion"))));
+      } catch (RuntimeException ignored) {
+        // 缺少必填身份或类型不对的候选整条不采，不把残片补成强证据。
+      }
+    }
+    return result;
+  }
+
+  private static String text(Object raw) {
+    return raw instanceof String s && !s.isBlank() ? s : null;
+  }
+
+  private static int number(Object raw) {
+    return raw instanceof Number n ? n.intValue() : -1;
   }
 
   /** 为 L2 摘要消息附加 {@code DERIVED_FROM} 来源集合，不宣称原块仍被直接消费。 */

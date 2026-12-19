@@ -26,6 +26,7 @@ class BuiltInWorkflows {
       new AgentDefinitionRef("workspace-edit", 1);
   private static final AgentDefinitionRef WORKSPACE_REVIEW =
       new AgentDefinitionRef("workspace-change-review", 1);
+
   /** 内置角色定义：与历史纯文本计划（ANALYST → REVIEWER）使用同一批受信定义，保证语义与产物一致。 */
   private static final AgentDefinitionRef BUILTIN_ANALYST =
       new AgentDefinitionRef("analyst", AgentRole.ANALYST.version());
@@ -60,9 +61,8 @@ class BuiltInWorkflows {
   /**
    * 通用纯文本任务的「分析 → 独立审查」标准流程。
    *
-   * <p>收口包 G-2：历史直跑轨下线后，未显式指定模板的纯文本任务由本模板承接。节点角色、受信 Agent 定义与依赖关系
-   * 与原「分析 + 审查」语义一一对齐（内置 analyst → 内置 reviewer），只是改由唯一的工作流引擎执行，
-   * 因此同样具备玻璃盒节点视图、断点、反思与并发调度能力。
+   * <p>收口包 G-2：历史直跑轨下线后，未显式指定模板的纯文本任务由本模板承接。节点角色、受信 Agent 定义与依赖关系 与原「分析 + 审查」语义一一对齐（内置 analyst → 内置
+   * reviewer），只是改由唯一的工作流引擎执行， 因此同样具备玻璃盒节点视图、断点、反思与并发调度能力。
    */
   @Bean
   WorkflowTemplate generalAnalysisReview() {
@@ -176,7 +176,8 @@ class BuiltInWorkflows {
         1,
         WorkflowTemplate.Scope.WORKSPACE_READ_ONLY,
         List.of(
-            new WorkflowTemplate.Step("inspect", "核对授权材料", "analysis", WORKSPACE_ANALYSIS, List.of()),
+            new WorkflowTemplate.Step(
+                "inspect", "核对授权材料", "analysis", WORKSPACE_ANALYSIS, List.of()),
             WorkflowTemplate.Step.systemCheck(
                 "evidence-check",
                 "核对授权读取证据",
@@ -199,7 +200,8 @@ class BuiltInWorkflows {
         1,
         WorkflowTemplate.Scope.WORKSPACE_READ_ONLY,
         List.of(
-            new WorkflowTemplate.Step("inspect", "核对现有设计与代码边界", "analysis", WORKSPACE_ANALYSIS, List.of()),
+            new WorkflowTemplate.Step(
+                "inspect", "核对现有设计与代码边界", "analysis", WORKSPACE_ANALYSIS, List.of()),
             WorkflowTemplate.Step.systemCheck(
                 "evidence-check",
                 "核对授权读取证据",
@@ -222,7 +224,8 @@ class BuiltInWorkflows {
         1,
         WorkflowTemplate.Scope.WORKSPACE_READ_ONLY,
         List.of(
-            new WorkflowTemplate.Step("inspect", "核对测试与授权文件", "analysis", WORKSPACE_ANALYSIS, List.of()),
+            new WorkflowTemplate.Step(
+                "inspect", "核对测试与授权文件", "analysis", WORKSPACE_ANALYSIS, List.of()),
             WorkflowTemplate.Step.systemCheck(
                 "evidence-check",
                 "核对授权读取证据",
@@ -278,6 +281,26 @@ class BuiltInWorkflows {
                 "review", "独立审查修改证据", "review", WORKSPACE_REVIEW, List.of("analyze", "edit"))));
   }
 
+  /**
+   * 历史只读 Bug 分析的兼容工作流：先由受信复现检查留下本次观察，再让只读分析者解释，由无工具审查者核对。
+   *
+   * <p>它只适用于显式 Bug 入口且未授权写入的任务；没有修改节点，不声明 WORKSPACE_WRITE，也不以只读结论冒充修复。
+   */
+  @Bean
+  WorkflowTemplate bugAnalysis() {
+    return new WorkflowTemplate(
+        "bug-analysis",
+        1,
+        WorkflowTemplate.Scope.WORKSPACE_READ_ONLY,
+        List.of(
+            WorkflowTemplate.Step.systemCheck(
+                "reproduce", "复现检查（固定容器）", "verification", BugReproductionCheck.REF, List.of()),
+            new WorkflowTemplate.Step(
+                "analyze", "只读定位失败原因", "analysis", WORKSPACE_ANALYSIS, List.of("reproduce")),
+            new WorkflowTemplate.Step(
+                "review", "独立核对只读分析并列出未修复项", "review", WORKSPACE_REVIEW, List.of("analyze"))));
+  }
+
   /** 模拟 Bug 的受控修复流程：复现检查通过后才能分析、修改，回归通过后才进入独立审查。 */
   @Bean
   WorkflowTemplate bugFix() {
@@ -301,5 +324,34 @@ class BuiltInWorkflows {
                 "review",
                 WORKSPACE_REVIEW,
                 List.of("analyze", "fix", "regression"))));
+  }
+
+  /**
+   * 旧十参 Bug 请求（有 bugId、writeEnabled=true、没有 entryKind）的兼容修复图。
+   *
+   * <p>只在调用方沿用旧构造器时选用。仍需真实复现、显式写授权、真实修改和回归；独立审查仍无工具，在回归之前读取 分析与修改证据，因此即使回归失败，旧客户端也能取得完整的两份版本 2
+   * 审查交接。失败检查依然阻断运行，绝不宣报修复。
+   */
+  @Bean
+  WorkflowTemplate bugFixLegacy() {
+    return new WorkflowTemplate(
+        "bug-fix-legacy",
+        1,
+        WorkflowTemplate.Scope.WORKSPACE_BUG_FIX,
+        List.of(
+            WorkflowTemplate.Step.systemCheck(
+                "reproduce", "复现检查（固定容器）", "verification", BugReproductionCheck.REF, List.of()),
+            new WorkflowTemplate.Step(
+                "analyze", "定位失败原因", "analysis", WORKSPACE_ANALYSIS, List.of("reproduce")),
+            new WorkflowTemplate.Step(
+                "fix", "按授权修复", "implementation", WORKSPACE_EDIT, List.of("analyze", "reproduce")),
+            new WorkflowTemplate.Step(
+                "review", "独立审查修复证据", "review", WORKSPACE_REVIEW, List.of("analyze", "fix")),
+            WorkflowTemplate.Step.systemCheck(
+                "regression",
+                "回归检查（固定容器）",
+                "verification",
+                BugRegressionCheck.REF,
+                List.of("fix"))));
   }
 }

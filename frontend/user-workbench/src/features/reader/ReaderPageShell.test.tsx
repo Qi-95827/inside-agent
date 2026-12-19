@@ -9,7 +9,8 @@ import {
   readerApi,
   type ReaderActionDetail,
   type ReaderOverview,
-  type RunMechanismIndex
+  type RunMechanismIndex,
+  type TeachingPage
 } from '../../api/reader';
 
 vi.mock('../auth/AuthGate', () => ({
@@ -23,7 +24,10 @@ vi.mock('../../api/reader', () => ({
     recordMeta: vi.fn(),
     recordContent: vi.fn(),
     relations: vi.fn(),
-    mechanisms: vi.fn()
+    mechanisms: vi.fn(),
+    teachingPage: vi.fn(),
+    teachingCard: vi.fn(),
+    teachingEvaluate: vi.fn()
   }
 }));
 
@@ -264,13 +268,15 @@ const mechanismsFixture: RunMechanismIndex = {
 
 function renderReader(
   templateId: 'shipping-v1' | 'activities-v1',
-  liveLastRunSeq: string | null = '4'
+  liveLastRunSeq: string | null = '4',
+  teachingEnabled = false
 ) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } }
   });
   const onSwitchToClassic = vi.fn();
   const initialOverview = makeOverview(templateId, liveLastRunSeq ?? '4');
+  if (teachingEnabled) initialOverview.capabilities.teachingContrastV1 = true;
   const view = render(
     <QueryClientProvider client={queryClient}>
       <I18nProvider initialLocale="zh-CN">
@@ -539,5 +545,107 @@ describe('ReaderPageShell 真实因果阅读、PIN 隔离、溯源返回与机�
     expect(within(mechView).getByTestId('mechanism-detail-panel')).toHaveTextContent(
       /本任务已关闭|未启用|DISABLED/
     );
+  });
+
+  it('教学对照能力缺失时隐藏入口且绝不请求 2.2 接口', async () => {
+    vi.mocked(readerApi.actionDetail).mockImplementation(async (_runId, actionId) =>
+      makeActionDetail('activities-v1', actionId)
+    );
+    vi.mocked(readerApi.overview).mockResolvedValue(makeOverview('activities-v1', '4'));
+    renderReader('activities-v1', '4');
+    await waitFor(() => expect(screen.getByTestId('reader-step-main')).toBeInTheDocument());
+    expect(screen.queryByTestId('teaching-launcher')).toBeNull();
+    expect(screen.queryByTestId('teaching-open')).toBeNull();
+    expect(readerApi.teachingPage).not.toHaveBeenCalled();
+  });
+
+  it('teachingContrastV1 声明后打开终点对照，缺失入口的能力门控不被旧教学替代', async () => {
+    vi.mocked(readerApi.actionDetail).mockImplementation(async (_runId, actionId) =>
+      makeActionDetail('activities-v1', actionId)
+    );
+    const overview = makeOverview('activities-v1', '4');
+    overview.capabilities.teachingContrastV1 = true;
+    vi.mocked(readerApi.overview).mockResolvedValue(overview);
+    const emptyPage: TeachingPage = {
+      schema: '2.2',
+      state: 'EMPTY',
+      focus: { kind: 'OUTCOME' },
+      mode: 'GUIDED',
+      watermark: { evidenceVersion: 'v-4', lastRunSeq: '4', totalActions: 3 },
+      ruleSetVersion: '2.2.0',
+      others: [],
+      notice: { key: 'teaching.notice.empty', slots: [] }
+    };
+    vi.mocked(readerApi.teachingPage).mockResolvedValue(emptyPage);
+    renderReader('activities-v1', '4', true);
+    const launcher = await screen.findByTestId('teaching-open');
+    expect(launcher).toHaveTextContent('核对运行结果');
+    fireEvent.click(launcher);
+    expect(await screen.findByTestId('teaching-contrast-panel')).toBeInTheDocument();
+    expect(await screen.findByText('当前还没有可核对的留存证据。')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(readerApi.teachingPage).toHaveBeenCalledWith(
+        'run-activities-v1',
+        { focus: { kind: 'OUTCOME' }, mode: 'GUIDED' },
+        expect.any(Object)
+      )
+    );
+    expect(screen.queryByTestId('reader-step-main')).toBeNull();
+    fireEvent.click(screen.getByTestId('teaching-close'));
+    await waitFor(() => expect(screen.getByTestId('reader-step-main')).toBeInTheDocument());
+    expect(screen.queryByTestId('teaching-contrast-panel')).toBeNull();
+    expect(readerApi.teachingPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('从教学卡的 E01 入口进入实验后，返回原阅读位置会重开同一写入动作的 S05 而不是旧终点', async () => {
+    vi.mocked(readerApi.actionDetail).mockImplementation(async (_runId, actionId) =>
+      makeActionDetail('shipping-v1', actionId)
+    );
+    const overview = makeOverview('shipping-v1', '4');
+    overview.capabilities.teachingContrastV1 = true;
+    vi.mocked(readerApi.overview).mockResolvedValue(overview);
+    const cardPage: TeachingPage = {
+      schema: '2.2',
+      state: 'READY',
+      focus: { kind: 'ACTION', actionId: 'act-tool-1' },
+      mode: 'GUIDED',
+      watermark: { evidenceVersion: 'v-4', lastRunSeq: '4', totalActions: 3 },
+      snapshotToken: 'opaque',
+      ruleSetVersion: '2.2.0',
+      primary: {
+        cardId: 'card-s05',
+        ruleKey: 'S05',
+        title: { key: 'teaching.s05.title.casAllowed', slots: [] },
+        anchorActionId: 'act-tool-1',
+        ruleVersion: '1',
+        materials: [],
+        bases: [],
+        relation: 'NOT_APPLICABLE',
+        facts: [],
+        limits: [],
+        mechanismKeys: ['teaching.mechanism.s05'],
+        occurrenceIds: [],
+        experiment: 'E01'
+      },
+      others: []
+    };
+    vi.mocked(readerApi.teachingPage).mockResolvedValue(cardPage);
+    renderReader('shipping-v1', '4', true);
+
+    fireEvent.click(await screen.findByTestId('reader-action-item-act-tool-1'));
+    fireEvent.click(await screen.findByTestId('teaching-open'));
+    fireEvent.click(await screen.findByTestId('teaching-experiment-link'));
+    expect(await screen.findByTestId('exp-back-to-step')).toBeInTheDocument();
+    expect(screen.queryByTestId('teaching-contrast-panel')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('exp-back-to-step'));
+    expect(await screen.findByTestId('teaching-contrast-panel')).toBeInTheDocument();
+    await waitFor(() => {
+      const lastCall = vi.mocked(readerApi.teachingPage).mock.calls.at(-1);
+      expect(lastCall?.[1]).toEqual({
+        focus: { kind: 'ACTION', actionId: 'act-tool-1' },
+        mode: 'GUIDED'
+      });
+    });
   });
 });

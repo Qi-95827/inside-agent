@@ -35,8 +35,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * 维护动态计划的尝试与交接，复用运行仓库的实例与终态事务。
  *
- * <p>认领、结算、停机收口与视图组装分别由同包协作类承担；本类保留 Bean 身份、事务入口与全部既有公开方法签名，
- * 程序化事务仍由同一个 {@link TransactionTemplate} 发起，调用方语义完全不变。
+ * <p>认领、结算、停机收口与视图组装分别由同包协作类承担；本类保留 Bean 身份、事务入口与全部既有公开方法签名， 程序化事务仍由同一个 {@link TransactionTemplate}
+ * 发起，调用方语义完全不变。
  */
 @Service
 public class WorkflowExecutionService {
@@ -79,8 +79,7 @@ public class WorkflowExecutionService {
     this.tx = tx;
     var inputs = new WorkflowInputProvider(records);
     this.guard =
-        new WorkflowRunGuard(
-            runs, tasks, records, plans, recovery, runRows, workspaces, inputs);
+        new WorkflowRunGuard(runs, tasks, records, plans, recovery, runRows, workspaces, inputs);
     this.claimer =
         new WorkflowNodeClaimer(
             runs, tasks, agents, evidence, records, tx, plans, guard, inputs, attributions);
@@ -102,6 +101,12 @@ public class WorkflowExecutionService {
     this.views = new WorkflowViewAssembler(records, tasks, runs, workspaces);
   }
 
+  /** 只在旧只读 Bug 结算时读取本次已保存的检测 ID；不改变其它工作流的依赖或事务边界。 */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setBugChecks(dev.workbench.bug.BugService bugs) {
+    this.settler.setBugChecks(bugs);
+  }
+
   /** 固定图上的认领、尝试、实例和多来源交接一起提交。 */
   public ClaimedNode claimWorkflowNode(String runId, UUID version, UUID nodeId, String goal) {
     return claimer.claim(runId, version, nodeId, goal);
@@ -121,6 +126,7 @@ public class WorkflowExecutionService {
   public record ClaimedNode(
       PlanNode node,
       String agentId,
+      UUID attemptId,
       List<WorkflowInput> dependencies,
       WorkspaceGuard workspaceGuard,
       int attemptNumber,

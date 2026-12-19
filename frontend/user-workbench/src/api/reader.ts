@@ -130,6 +130,7 @@ export interface ReaderOverview {
     compareSupported?: boolean;
     commandsSupported?: boolean;
     experimentsSupported?: boolean;
+    teachingContrastV1?: boolean;
     lessonTemplateId?: string | null;
     lessonLaunchId?: string | null;
     planStages?: PlanStageSummary[];
@@ -467,6 +468,125 @@ export interface RunMechanismIndex {
   items: RunMechanismItem[];
 }
 
+export type TeachingFocus =
+  { kind: 'OUTCOME' } | { kind: 'ACTION'; actionId: string } | { kind: 'BRANCH'; branchId: string };
+
+export interface TeachingSlot {
+  name: string;
+  kind: 'TEXT' | 'COUNT' | 'VERSION' | 'ENUM' | 'UNIT';
+  value: string;
+  basisIds: string[];
+}
+
+export interface TeachingKeyed {
+  key: string;
+  slots: TeachingSlot[];
+}
+
+export interface TeachingBasis {
+  id: string;
+  actionId: string;
+  actionRevision: number;
+  scope: ReaderScope;
+  kind: 'BLOCK' | 'ACTION' | 'CHECK' | 'DEPENDENCY' | 'EVENT';
+  occurrenceId?: string;
+  anchor?: ReaderRef & {
+    path?: string | null;
+    keyOrdinals?: number[];
+    startByte?: string | null;
+    endByte?: string | null;
+    semanticKey?: string | null;
+  };
+  innerPath?: string[];
+  precision: 'FIELD' | 'PARENT' | 'ACTION';
+  representation?: string;
+  coverage: string;
+}
+
+export interface TeachingMaterial {
+  id: string;
+  role: string;
+  caption: TeachingKeyed;
+  preview?: TeachingKeyed;
+  basisIds: string[];
+  openAs: 'TABLE' | 'CODE' | 'TEXT' | 'TREE' | 'ACTION';
+}
+
+export interface TeachingChoice {
+  id: string;
+  label: TeachingKeyed;
+  materialIds: string[];
+}
+
+export interface TeachingPrompt {
+  id: string;
+  intent: 'LOCATE' | 'BOUNDARY' | 'COMPARE';
+  question: TeachingKeyed;
+  choices: TeachingChoice[];
+}
+
+export interface TeachingSummary {
+  cardId: string;
+  ruleKey: string;
+  title: TeachingKeyed;
+  anchorActionId: string;
+}
+
+export interface TeachingCard extends TeachingSummary {
+  ruleVersion: string;
+  materials: TeachingMaterial[];
+  bases: TeachingBasis[];
+  relation: 'EXACT' | 'DERIVED_FROM' | 'UNBOUND' | 'CONFLICT' | 'NOT_APPLICABLE';
+  dispatch?: 'PREPARED' | 'ATTEMPTED' | 'RESPONDED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN';
+  facts: TeachingKeyed[];
+  limits: TeachingKeyed[];
+  mechanismKeys: string[];
+  occurrenceIds: string[];
+  prompt?: TeachingPrompt;
+  principleKey?: string;
+  experiment?: 'E01' | 'E02';
+}
+
+export interface TeachingPage {
+  schema: '2.2';
+  state: 'READY' | 'GAP' | 'EMPTY' | 'UNSTABLE';
+  focus: TeachingFocus;
+  mode: 'GUIDED' | 'INDEPENDENT';
+  watermark: {
+    evidenceVersion: string;
+    lastRunSeq: string;
+    totalActions: number;
+  };
+  snapshotToken?: string;
+  ruleSetVersion: string;
+  primary?: TeachingCard;
+  others: TeachingSummary[];
+  /** 排序截断前的全部其它候选（首卡除外）；只在用户展开时呈现，首屏仍最多两张。 */
+  related?: TeachingSummary[];
+  notice?: TeachingKeyed;
+}
+
+export interface TeachingFeedback {
+  cardId: string;
+  promptId: string;
+  verdict: 'CORRECT' | 'INCORRECT' | 'REVEALED';
+  explanation: TeachingKeyed[];
+  highlightBasisIds: string[];
+  next: 'RETRY' | 'RETURN' | 'TRANSFER';
+  revealedCard?: TeachingCard;
+}
+
+export interface TeachingEvaluateRequest {
+  snapshotToken: string;
+  focus: TeachingFocus;
+  cardId: string;
+  promptId: string;
+  mode: 'GUIDED' | 'INDEPENDENT';
+  op: 'ANSWER' | 'REVEAL';
+  choiceId?: string;
+  count?: string;
+}
+
 export const readerApi = {
   overview: (
     runId: string,
@@ -595,6 +715,48 @@ export const readerApi = {
   experiment: (runId: string, payload: ExperimentRequest, options?: RequestOptions) =>
     post<ExperimentResponse>(
       `/runs/${encodeURIComponent(runId)}/reader/experiments`,
+      payload,
+      options
+    ),
+  teachingPage: (
+    runId: string,
+    params: { focus: TeachingFocus; mode?: 'GUIDED' | 'INDEPENDENT' },
+    options?: RequestOptions
+  ) => {
+    const q = new URLSearchParams();
+    q.set('focus', params.focus.kind);
+    if (params.focus.kind === 'ACTION') q.set('actionId', params.focus.actionId);
+    if (params.focus.kind === 'BRANCH') q.set('branchId', params.focus.branchId);
+    if (params.mode) q.set('mode', params.mode);
+    return get<TeachingPage>(
+      `/runs/${encodeURIComponent(runId)}/reader/teaching?${q.toString()}`,
+      options
+    );
+  },
+  teachingCard: (
+    runId: string,
+    cardId: string,
+    params: {
+      snapshotToken: string;
+      focus: TeachingFocus;
+      mode: 'GUIDED' | 'INDEPENDENT';
+    },
+    options?: RequestOptions
+  ) => {
+    const q = new URLSearchParams();
+    q.set('snapshotToken', params.snapshotToken);
+    q.set('focus', params.focus.kind);
+    if (params.focus.kind === 'ACTION') q.set('actionId', params.focus.actionId);
+    if (params.focus.kind === 'BRANCH') q.set('branchId', params.focus.branchId);
+    q.set('mode', params.mode);
+    return get<TeachingCard>(
+      `/runs/${encodeURIComponent(runId)}/reader/teaching/${encodeURIComponent(cardId)}?${q.toString()}`,
+      options
+    );
+  },
+  teachingEvaluate: (runId: string, payload: TeachingEvaluateRequest, options?: RequestOptions) =>
+    post<TeachingFeedback>(
+      `/runs/${encodeURIComponent(runId)}/reader/teaching/evaluate`,
       payload,
       options
     )

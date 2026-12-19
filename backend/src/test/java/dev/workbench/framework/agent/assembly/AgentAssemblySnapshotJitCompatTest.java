@@ -140,4 +140,44 @@ class AgentAssemblySnapshotJitCompatTest {
     assertNull(base().assemblyDurationMs());
     assertNull(base().estimatedFirstTurnSavedTokens());
   }
+
+  @Test
+  void assemblyDecisionRoundTripsAndLegacyJsonReadsAsNotRecorded() throws Exception {
+    var decision =
+        new AgentAssemblySnapshot.AssemblyDecisionView(
+            List.of("WORKSPACE_READ", "WORKSPACE_WRITE"),
+            List.of("WORKSPACE_READ"),
+            List.of("WORKSPACE_READ"),
+            Map.of("WORKSPACE_READ", "authorized", "WORKSPACE_WRITE", "writeGrantRemoved"),
+            "assembled");
+    var components =
+        new AgentAssemblySnapshot.Components(
+            base().definition(),
+            base().definitionSha256(),
+            base().model(),
+            null,
+            1,
+            List.of(),
+            Map.of(ToolKind.WORKSPACE_READ, 1),
+            base().authorization(),
+            base().input(),
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of(),
+            null,
+            null,
+            decision);
+    var restored =
+        json.readValue(
+            json.writeValueAsString(components), AgentAssemblySnapshot.Components.class);
+    assertEquals(decision, restored.assemblyDecision());
+    assertEquals("writeGrantRemoved", restored.assemblyDecision().decisionByTool().get("WORKSPACE_WRITE"));
+
+    var legacy = json.readTree(json.writeValueAsString(base())).deepCopy();
+    ((com.fasterxml.jackson.databind.node.ObjectNode) legacy).remove("assemblyDecision");
+    var legacyRestored =
+        json.readValue(legacy.toString(), AgentAssemblySnapshot.Components.class);
+    assertNull(legacyRestored.assemblyDecision(), "历史装配快照必须读成未记录，而不是空决策");
+  }
 }

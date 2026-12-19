@@ -58,7 +58,8 @@ final class RunCreationService {
 
   /** 内部启动绑定入口：允许教学启动在同一创建事务中原子绑定 {@code lesson_launch}。 */
   String create(
-      CreateTaskRequest request, dev.workbench.store.LessonLaunchStore.LaunchBinding launchBinding) {
+      CreateTaskRequest request,
+      dev.workbench.store.LessonLaunchStore.LaunchBinding launchBinding) {
     Draft draft = new Draft();
     draft.launchBinding = launchBinding;
     readGoal(request, draft);
@@ -100,8 +101,7 @@ final class RunCreationService {
       if (!legacyFallback)
         throw new dev.workbench.framework.api.CodedClientException(
             dev.workbench.modelconnection.ModelPolicyService.MODEL_CONNECTION_REQUIRED,
-            "创建运行必须显式声明 modelMode 并选择已启用的自有模型连接（BYOK/Ollama）；"
-                + "内置模拟模型在生产环境已关闭。");
+            "创建运行必须显式声明 modelMode 并选择已启用的自有模型连接（BYOK/Ollama）；" + "内置模拟模型在生产环境已关闭。");
       // 兼容旧客户端：仅在完全缺省模式时，优先使用默认自带 Key 连接，否则回到 mock。
       if (connectionId != null && !connectionId.isEmpty()) {
         draft.modelConnectionId = connections.requireEnabledOwned(connectionId);
@@ -133,9 +133,7 @@ final class RunCreationService {
               connections
                   .defaultConnectionId()
                   .orElseThrow(
-                      () ->
-                          new IllegalArgumentException(
-                              "请先在「设置 → 模型与 API Key」配置并启用模型连接。"));
+                      () -> new IllegalArgumentException("请先在「设置 → 模型与 API Key」配置并启用模型连接。"));
         }
       } else {
         // 显式 MOCK/DEEPSEEK 优先于任何连接：不得被 modelConnectionId 静默改写成 USER。
@@ -264,7 +262,12 @@ final class RunCreationService {
   private void readEntry(CreateTaskRequest request, Draft draft) {
     draft.constraints = validatedItems(request.constraints(), "约束");
     draft.acceptance = validatedItems(request.acceptanceCriteria(), "验收条件");
-    draft.entryKind = request.entryKind() == null ? TaskEntryKind.GENERAL : request.entryKind();
+    // 旧构造器/旧客户端以非空 bugId 表达「模拟 Bug 任务」而没有 entryKind 字段；进入标准工作流前必须保留这一语义，
+    // 不能误落到 GENERAL 后又被标准路由硬送进写入模板。是否允许写入仍只由显式 writeEnabled 决定。
+    draft.entryKind =
+        request.entryKind() == null
+            ? (draft.bugId == null ? TaskEntryKind.GENERAL : TaskEntryKind.BUG)
+            : request.entryKind();
     draft.entryValidation =
         switch (draft.entryKind) {
           case REQUIREMENT, DESIGN, CODE, TEST ->
@@ -338,10 +341,20 @@ final class RunCreationService {
     if (template == null) {
       // 收口包 G-2：遗留直跑轨已下线，未声明模板的任务一律物化为标准内置工作流，绝不再落「无计划运行」。
       String standard =
-          StandardWorkflowRouting.templateFor(draft.bugId, draft.workspaceId, draft.writeEnabled);
+          request.entryKind() == null
+                  && draft.bugId != null
+                  && !draft.bugId.isBlank()
+                  && draft.writeEnabled
+              ? StandardWorkflowRouting.BUG_FIX_LEGACY
+              : StandardWorkflowRouting.templateFor(
+                  draft.bugId, draft.workspaceId, draft.writeEnabled);
       template = workflows.template(standard);
     }
     if (template != null) {
+      if (draft.task.bugId() != null
+          && !draft.task.writeEnabled()
+          && !StandardWorkflowRouting.BUG_ANALYSIS.equals(template.id()))
+        throw new IllegalArgumentException("只读 Bug 任务必须使用 bug-analysis 工作流。");
       template.scope().authorizationDigest(draft.task);
       if (template.scope().requiresBug() && !bugs.supports(draft.task.bugId()))
         throw new IllegalArgumentException("所选模拟 Bug 不存在或当前不受支持。");
@@ -369,7 +382,9 @@ final class RunCreationService {
         draft.template == null
             ? draft.createdMessage
             : draft.reviewPlan
-                ? english ? "Workflow plan saved and awaiting user confirmation." : "工作流计划已保存，等待用户确认。"
+                ? english
+                    ? "Workflow plan saved and awaiting user confirmation."
+                    : "工作流计划已保存，等待用户确认。"
                 : english ? "Workflow plan saved and awaiting execution." : "工作流计划已保存，等待执行。";
     boolean review = draft.template != null && draft.reviewPlan;
     java.util.UUID runUuid = java.util.UUID.fromString(draft.runId);

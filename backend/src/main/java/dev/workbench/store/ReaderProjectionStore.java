@@ -27,16 +27,15 @@ import dev.workbench.persistence.repository.view.AgentData;
 import dev.workbench.persistence.repository.view.HandoffView;
 import dev.workbench.persistence.repository.view.ModelData;
 import dev.workbench.persistence.repository.view.ToolData;
-import org.springframework.beans.factory.annotation.Autowired;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-/**
- * A1 证据阅读只读批量查询服务（03 §1：一次运行只读批量加载授权事实，目录查询不碰 {@code evidence_chunks.content}）。
- */
+/** A1 证据阅读只读批量查询服务（03 §1：一次运行只读批量加载授权事实，目录查询不碰 {@code evidence_chunks.content}）。 */
 @Service
 @Transactional(readOnly = true)
 public class ReaderProjectionStore {
@@ -69,6 +68,9 @@ public class ReaderProjectionStore {
 
   @Autowired(required = false)
   private EvidenceChunkRepository chunkRows;
+
+  @Autowired(required = false)
+  private TeachingSnapshotLoader teachingSnapshotLoader;
 
   public ReaderProjectionStore(
       RunStateStore runStateStore,
@@ -247,7 +249,38 @@ public class ReaderProjectionStore {
       String receiverNode,
       String receiverAgent,
       String sourceRunId,
-      String sourceResult) {
+      String sourceResult,
+      List<HandoffToolEvidenceFact> toolEvidence) {
+    public HandoffFact {
+      toolEvidence = toolEvidence == null ? List.of() : List.copyOf(toolEvidence);
+    }
+
+    /** 兼容未携带受信工具引用的旧调用方；空列表只表示调用方没有提供，不能宣称交接未附带引用。 */
+    public HandoffFact(
+        String acceptedAt,
+        String senderAttempt,
+        String senderNode,
+        String senderAgent,
+        String dependencyId,
+        String receiverAttempt,
+        String receiverNode,
+        String receiverAgent,
+        String sourceRunId,
+        String sourceResult) {
+      this(
+          acceptedAt,
+          senderAttempt,
+          senderNode,
+          senderAgent,
+          dependencyId,
+          receiverAttempt,
+          receiverNode,
+          receiverAgent,
+          sourceRunId,
+          sourceResult,
+          List.of());
+    }
+
     static HandoffFact from(HandoffView h) {
       return new HandoffFact(
           h.acceptedAt(),
@@ -259,9 +292,14 @@ public class ReaderProjectionStore {
           h.receiverNode(),
           h.receiverAgent(),
           h.sourceRunId(),
-          h.sourceResult());
+          h.sourceResult(),
+          List.of());
     }
   }
+
+  /** 已接受交接携带的工具回执引用；只说明材料里带了这份引用，不等于接收方执行了该工具。 */
+  public record HandoffToolEvidenceFact(
+      String toolId, String kind, int version, String resourceVersion) {}
 
   public record PendingApprovalFact(
       String id,
@@ -301,6 +339,10 @@ public class ReaderProjectionStore {
       boolean scanComplete,
       String coverage) {}
 
+  /** 一条进入装配快照的记忆元数据；不含正文，也不代表候选全量。 */
+  public record MemoryMatchFact(
+      String memoryId, String memoryType, double score, String matchedReason, int version) {}
+
   public record AssemblyFact(
       String agentId,
       String recordedAt,
@@ -313,7 +355,87 @@ public class ReaderProjectionStore {
       int fileCount,
       boolean writeAuthorized,
       String workspaceId,
-      String fileScopeSha256) {
+      String fileScopeSha256,
+      List<String> effectiveToolKinds,
+      List<String> declaredTools,
+      List<String> roleAuthorizedTools,
+      Map<String, String> toolDecisions,
+      String assemblyReasonKey,
+      List<MemoryMatchFact> memoryMatches) {
+    /** 兼容未扩展记忆明细的旧调用方：null 表示未记录，不能用空列表冒充已查明无记忆。 */
+    public AssemblyFact(
+        String agentId,
+        String recordedAt,
+        String definitionId,
+        int definitionVersion,
+        List<String> toolNames,
+        List<String> skillIds,
+        String roleProfile,
+        boolean hasWorkspace,
+        int fileCount,
+        boolean writeAuthorized,
+        String workspaceId,
+        String fileScopeSha256,
+        List<String> effectiveToolKinds,
+        List<String> declaredTools,
+        List<String> roleAuthorizedTools,
+        Map<String, String> toolDecisions,
+        String assemblyReasonKey) {
+      this(
+          agentId,
+          recordedAt,
+          definitionId,
+          definitionVersion,
+          toolNames,
+          skillIds,
+          roleProfile,
+          hasWorkspace,
+          fileCount,
+          writeAuthorized,
+          workspaceId,
+          fileScopeSha256,
+          effectiveToolKinds,
+          declaredTools,
+          roleAuthorizedTools,
+          toolDecisions,
+          assemblyReasonKey,
+          null);
+    }
+
+    /** 兼容旧调用方与没有装配裁剪决策的历史快照：后五项保持 null 表示未记录。 */
+    public AssemblyFact(
+        String agentId,
+        String recordedAt,
+        String definitionId,
+        int definitionVersion,
+        List<String> toolNames,
+        List<String> skillIds,
+        String roleProfile,
+        boolean hasWorkspace,
+        int fileCount,
+        boolean writeAuthorized,
+        String workspaceId,
+        String fileScopeSha256) {
+      this(
+          agentId,
+          recordedAt,
+          definitionId,
+          definitionVersion,
+          toolNames,
+          skillIds,
+          roleProfile,
+          hasWorkspace,
+          fileCount,
+          writeAuthorized,
+          workspaceId,
+          fileScopeSha256,
+          null,
+          null,
+          null,
+          null,
+          null);
+    }
+
     public AssemblyFact(
         String agentId,
         String recordedAt,
@@ -343,12 +465,33 @@ public class ReaderProjectionStore {
       List<String> toolNames =
           comp.tools() == null
               ? List.of()
-              : comp.tools().keySet().stream().map(dev.workbench.domain.ToolKind::recordName).toList();
+              : comp.tools().keySet().stream()
+                  .map(dev.workbench.domain.ToolKind::recordName)
+                  .sorted()
+                  .toList();
+      List<String> effectiveKinds =
+          comp.tools() == null
+              ? List.of()
+              : comp.tools().keySet().stream().map(Enum::name).sorted().toList();
       List<String> skillIds =
           comp.skills() == null
               ? List.of()
               : comp.skills().stream().map(s -> s.id().name()).toList();
+      List<MemoryMatchFact> memories =
+          comp.memoryMatches() == null
+              ? List.of()
+              : comp.memoryMatches().stream()
+                  .map(
+                      m ->
+                          new MemoryMatchFact(
+                              m.memoryId(),
+                              m.memoryType(),
+                              m.score(),
+                              m.matchedReason(),
+                              m.version()))
+                  .toList();
       var auth = comp.authorization();
+      var decision = comp.assemblyDecision();
       return new AssemblyFact(
           r.agentId().toString(),
           r.recordedAt().toString(),
@@ -361,7 +504,13 @@ public class ReaderProjectionStore {
           auth == null ? 0 : auth.fileCount(),
           auth != null && auth.writeAuthorized(),
           auth == null ? null : auth.workspaceId(),
-          auth == null ? null : auth.fileScopeSha256());
+          auth == null ? null : auth.fileScopeSha256(),
+          effectiveKinds,
+          decision == null ? null : decision.declaredTools(),
+          decision == null ? null : decision.roleAuthorizedTools(),
+          decision == null ? null : decision.decisionByTool(),
+          decision == null ? null : decision.reasonKey(),
+          memories);
     }
   }
 
@@ -383,7 +532,8 @@ public class ReaderProjectionStore {
       List<PlanNodeFact> planNodes,
       List<HandoffFact> handoffs,
       List<AssemblyFact> assemblies,
-      List<PendingApprovalFact> pendingApprovals, String stopCause) {
+      List<PendingApprovalFact> pendingApprovals,
+      String stopCause) {
     public RunReaderFacts(
         RunSnapshot run,
         TaskDefinition task,
@@ -420,7 +570,8 @@ public class ReaderProjectionStore {
           planNodes,
           handoffs,
           assemblies,
-          List.of(), null);
+          List.of(),
+          null);
     }
 
     public RunReaderFacts(
@@ -454,7 +605,8 @@ public class ReaderProjectionStore {
           List.of(),
           List.of(),
           List.of(),
-          List.of(), null);
+          List.of(),
+          null);
     }
   }
 
@@ -468,6 +620,30 @@ public class ReaderProjectionStore {
 
   public long currentEvidenceVersion(String runId) {
     return headRows.findById(runId).map(ReaderHeadEntity::getEvidenceVersion).orElse(0L);
+  }
+
+  /**
+   * 2.2 教学快照入口：事务外至多三次独立一致读取并首尾复核水位。
+   *
+   * <p>挂起调用方事务，确保每次尝试都由 {@link TeachingSnapshotLoader} 开启新的只读可重复读快照；
+   * 绝不在一个事务内反复读同一快照冒充新鲜度检查。持续变化返回空结果，由上层呈现 UNSTABLE/409。
+   */
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  public Optional<TeachingSnapshot> loadTeachingSnapshot(String runId) {
+    if (teachingSnapshotLoader == null) {
+      throw new IllegalStateException("教学快照加载器不可用。");
+    }
+    for (int attempt = 0; attempt < 3; attempt++) {
+      var before = teachingSnapshotLoader.readWatermark(runId);
+      var snapshot = teachingSnapshotLoader.loadOnce(runId);
+      var after = teachingSnapshotLoader.readWatermark(runId);
+      if (before.equals(after)
+          && snapshot.lastRunSeq() == after.lastRunSeq()
+          && snapshot.evidenceVersion() == after.evidenceVersion()) {
+        return Optional.of(snapshot);
+      }
+    }
+    return Optional.empty();
   }
 
   public RunReaderFacts loadFacts(String runId) {
@@ -509,9 +685,7 @@ public class ReaderProjectionStore {
     String lessonLaunchId =
         launch.map(dev.workbench.persistence.entity.LessonLaunchEntity::getLaunchId).orElse(null);
     List<PlanNodeFact> planNodes =
-        plans == null
-            ? List.of()
-            : plans.find(runId).stream().map(PlanNodeFact::from).toList();
+        plans == null ? List.of() : plans.find(runId).stream().map(PlanNodeFact::from).toList();
     List<HandoffFact> handoffs =
         workflows == null
             ? List.of()
@@ -524,7 +698,8 @@ public class ReaderProjectionStore {
         approvalRows == null
             ? List.of()
             : approvalRows.findByRunIdOrderByRequestedAtDesc(runId).stream()
-                .filter(a -> a.getStatus() == dev.workbench.framework.tool.ToolApprovalStatus.PENDING)
+                .filter(
+                    a -> a.getStatus() == dev.workbench.framework.tool.ToolApprovalStatus.PENDING)
                 .map(PendingApprovalFact::from)
                 .toList();
     return new RunReaderFacts(
@@ -545,12 +720,13 @@ public class ReaderProjectionStore {
         planNodes,
         handoffs,
         assemblyFacts,
-        pendingApprovals, row.stopCause());
+        pendingApprovals,
+        row.stopCause());
   }
 
   /**
-   * 03 §4 有界流式字面检索：单批最多扫描 1 MiB（{@code 1_048_576} 字节），
-   * 跨分片仅在连续字节区间保留 {@code literalBytes.length - 1} 尾缓冲；遇到空洞立即清空尾缓冲，绝不跨遮蔽/缺失空洞匹配。
+   * 03 §4 有界流式字面检索：单批最多扫描 1 MiB（{@code 1_048_576} 字节）， 跨分片仅在连续字节区间保留 {@code literalBytes.length -
+   * 1} 尾缓冲；遇到空洞立即清空尾缓冲，绝不跨遮蔽/缺失空洞匹配。
    */
   public SearchResult searchRecordLiteral(
       String runId, String recordId, int revision, String literal, long startOffset, int limit) {
@@ -569,7 +745,8 @@ public class ReaderProjectionStore {
     }
     long totalStored = rec.storedBytes();
     if (totalStored <= 0L || startOffset >= totalStored) {
-      String cov = EvidenceLedgerService.STATE_COMPLETE.equals(rec.captureState()) ? "COMPLETE" : "PARTIAL";
+      String cov =
+          EvidenceLedgerService.STATE_COMPLETE.equals(rec.captureState()) ? "COMPLETE" : "PARTIAL";
       return new SearchResult(List.of(), List.of(), null, true, cov);
     }
 
@@ -577,7 +754,10 @@ public class ReaderProjectionStore {
     long effectiveStart = Math.max(0L, startOffset - (needle.length - 1L));
     var startList =
         chunkRows.findChunkCoveringOrBeforeOffset(
-            recordId, revision, effectiveStart, org.springframework.data.domain.PageRequest.of(0, 1));
+            recordId,
+            revision,
+            effectiveStart,
+            org.springframework.data.domain.PageRequest.of(0, 1));
     if (startList.isEmpty()) {
       return new SearchResult(List.of(), List.of(), null, true, "PARTIAL");
     }
@@ -627,8 +807,7 @@ public class ReaderProjectionStore {
 
         long visibleRangeStart = Math.max(startOffset, chunkStart);
         if (visibleRangeStart < chunkEnd) {
-          scannedRanges.add(
-              List.of(Long.toString(visibleRangeStart), Long.toString(chunkEnd)));
+          scannedRanges.add(List.of(Long.toString(visibleRangeStart), Long.toString(chunkEnd)));
           scannedThisBatch += (chunkEnd - visibleRangeStart);
         }
 
@@ -675,11 +854,7 @@ public class ReaderProjectionStore {
     String coverage =
         EvidenceLedgerService.STATE_COMPLETE.equals(rec.captureState()) ? "COMPLETE" : "PARTIAL";
     return new SearchResult(
-        hits,
-        scannedRanges,
-        scanComplete ? null : nextOffset,
-        scanComplete,
-        coverage);
+        hits, scannedRanges, scanComplete ? null : nextOffset, scanComplete, coverage);
   }
 
   private static boolean matchesAt(byte[] haystack, int offset, byte[] needle) {
@@ -697,7 +872,9 @@ public class ReaderProjectionStore {
   }
 
   public Optional<RecordView> findRecord(String runId, String recordId, int revision) {
-    return recordRows.findByRunIdAndRecordIdAndRevision(runId, recordId, revision).map(RecordView::from);
+    return recordRows
+        .findByRunIdAndRecordIdAndRevision(runId, recordId, revision)
+        .map(RecordView::from);
   }
 
   public List<BlockView> findBlocks(String recordId, int revision) {

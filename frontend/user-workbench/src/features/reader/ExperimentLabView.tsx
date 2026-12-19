@@ -52,11 +52,35 @@ interface Props {
   runId: string;
   actions: ReaderActionSummary[];
   selectedActionId?: string | null;
+  initialPresetKind?: 'E01' | 'E02';
   onJumpToAction: (actionId: string) => void;
   onBackToStep: () => void;
 }
 
 type ExperimentPresetKind = 'E01' | 'E02';
+
+function resolveInitialTargetActionId(
+  presetKind: ExperimentPresetKind,
+  actions: ReaderActionSummary[],
+  selectedActionId?: string | null
+): string {
+  const selected = selectedActionId
+    ? actions.find(a => a.actionId === selectedActionId)
+    : undefined;
+  if (presetKind === 'E02' && selected) {
+    return selected.actionId;
+  }
+  if (selected && selected.kind === 'TOOL_EXECUTION' && isWriteToolAction(selected)) {
+    return selected.actionId;
+  }
+  const writeExec = actions.find(a => a.kind === 'TOOL_EXECUTION' && isWriteToolAction(a));
+  if (presetKind === 'E01' && writeExec) return writeExec.actionId;
+  if (selected) return selected.actionId;
+  if (writeExec) return writeExec.actionId;
+  const preferred =
+    actions.find(a => a.kind === 'TOOL_EXECUTION' || a.kind === 'TOOL_REQUEST') ?? actions[0];
+  return preferred?.actionId ?? '';
+}
 
 interface ExperimentPreset {
   kind: ExperimentPresetKind;
@@ -107,25 +131,16 @@ export default function ExperimentLabView({
   runId,
   actions,
   selectedActionId,
+  initialPresetKind = 'E01',
   onJumpToAction,
   onBackToStep
 }: Props) {
   const { t } = useI18n();
-  const [presetKind, setPresetKind] = useState<ExperimentPresetKind>('E01');
-  const [targetActionId, setTargetActionId] = useState<string>(() => {
-    const selected = selectedActionId
-      ? actions.find(a => a.actionId === selectedActionId)
-      : undefined;
-    if (selected && selected.kind === 'TOOL_EXECUTION' && isWriteToolAction(selected)) {
-      return selected.actionId;
-    }
-    const writeExec = actions.find(a => a.kind === 'TOOL_EXECUTION' && isWriteToolAction(a));
-    if (writeExec) return writeExec.actionId;
-    if (selected) return selected.actionId;
-    const preferred =
-      actions.find(a => a.kind === 'TOOL_EXECUTION' || a.kind === 'TOOL_REQUEST') ?? actions[0];
-    return preferred?.actionId ?? '';
-  });
+  const safeInitialPreset: ExperimentPresetKind = initialPresetKind === 'E02' ? 'E02' : 'E01';
+  const [presetKind, setPresetKind] = useState<ExperimentPresetKind>(safeInitialPreset);
+  const [targetActionId, setTargetActionId] = useState<string>(() =>
+    resolveInitialTargetActionId(safeInitialPreset, actions, selectedActionId)
+  );
 
   const [prediction, setPrediction] = useState<string>('');
   const [predictionSkipped, setPredictionSkipped] = useState(false);
@@ -134,6 +149,22 @@ export default function ExperimentLabView({
   const [result, setResult] = useState<ExperimentResponse | null>(null);
   const requestGenerationRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const lastSyncedPresetRef = useRef<string>(`${safeInitialPreset}|${selectedActionId ?? ''}`);
+
+  useEffect(() => {
+    const syncKey = `${safeInitialPreset}|${selectedActionId ?? ''}`;
+    if (syncKey === lastSyncedPresetRef.current) return;
+    lastSyncedPresetRef.current = syncKey;
+    requestGenerationRef.current += 1;
+    abortRef.current?.abort();
+    setBusy(false);
+    setPresetKind(safeInitialPreset);
+    setTargetActionId(resolveInitialTargetActionId(safeInitialPreset, actions, selectedActionId));
+    setPrediction('');
+    setPredictionSkipped(false);
+    setResult(null);
+    setError('');
+  }, [safeInitialPreset, selectedActionId, actions]);
 
   useEffect(() => {
     return () => {
@@ -340,8 +371,29 @@ export default function ExperimentLabView({
         </Box>
       )}
       {presetKind === 'E02' && (
-        <Box>
+        <Box
+          data-testid="exp-e02-scope-notice"
+          sx={{
+            p: 1.5,
+            borderRadius: '12px',
+            bgcolor: 'action.hover',
+            border: `1px solid ${googleTokens.outline}`,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 0.5
+          }}
+        >
           <Typography variant="subtitle2">{t('learn.assembly')}</Typography>
+          {targetAction && (
+            <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+              {t('reader.exp.e02TargetScope', {
+                actor:
+                  targetAction.scope.agentId || targetAction.scope.nodeId || targetAction.actionId,
+                branch: targetAction.scope.branchId || 'main',
+                action: humanActionTitle(targetAction, t)
+              })}
+            </Typography>
+          )}
           <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
             {Array.isArray(targetAction?.args.assembledTools)
               ? targetAction.args.assembledTools.join(' · ')

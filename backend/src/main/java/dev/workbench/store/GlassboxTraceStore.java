@@ -314,6 +314,28 @@ public class GlassboxTraceStore {
   }
 
   /**
+   * 教学首屏的裁剪读取：只解析网关检查元数据，不读取入参、结果正文与模型载荷。
+   *
+   * <p>失败或格式异常的单行按空列表处理，不把不可信 JSON 当作真实检查，也不阻断整次只读快照。
+   */
+  @Transactional(readOnly = true)
+  public Map<String, List<GatewayCheck>> gatewayChecksByRun(String runId) {
+    var result = new LinkedHashMap<String, List<GatewayCheck>>();
+    for (var row : toolTraces.findGatewayChecksByRunId(runId)) {
+      try {
+        result.put(
+            row.getToolCallId(),
+            List.copyOf(
+                readList(
+                    row.getGatewayChecksJson(), new TypeReference<List<GatewayCheck>>() {})));
+      } catch (RuntimeException invalid) {
+        result.put(row.getToolCallId(), List.of());
+      }
+    }
+    return result;
+  }
+
+  /**
    * 单节点按需下推：只读取指定工具调用 ID 的轨迹；空集合不产生查询，大集合按 {@value #QUERY_CHUNK} 分片。
    */
   @Transactional(readOnly = true)

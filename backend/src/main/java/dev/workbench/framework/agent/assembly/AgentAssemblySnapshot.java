@@ -50,6 +50,26 @@ public record AgentAssemblySnapshot(int version, Components components, AgentBud
     }
   }
 
+  /**
+   * 本轮装配时记录的工具裁剪决策（仅工具枚举名与稳定原因码，不含正文）。
+   * 历史快照缺失该字段时保持 null：只能说明实际装入的工具集，不能推断裁剪原因。
+   */
+  public record AssemblyDecisionView(
+      List<String> declaredTools,
+      List<String> roleAuthorizedTools,
+      List<String> plannerEffectiveTools,
+      Map<String, String> decisionByTool,
+      String reasonKey) {
+    public AssemblyDecisionView {
+      declaredTools = declaredTools == null ? List.of() : List.copyOf(declaredTools);
+      roleAuthorizedTools =
+          roleAuthorizedTools == null ? List.of() : List.copyOf(roleAuthorizedTools);
+      plannerEffectiveTools =
+          plannerEffectiveTools == null ? List.of() : List.copyOf(plannerEffectiveTools);
+      decisionByTool = decisionByTool == null ? Map.of() : Map.copyOf(decisionByTool);
+    }
+  }
+
   public record Components(
       AgentDefinitionRef definition,
       String definitionSha256,
@@ -65,7 +85,8 @@ public record AgentAssemblySnapshot(int version, Components components, AgentBud
       List<McpToolDecision> mcpToolDecisions,
       List<dev.workbench.framework.skill.SkillCatalogIndex.Card> skillIndexCards,
       Integer assemblyDurationMs,
-      Long estimatedFirstTurnSavedTokens) {
+      Long estimatedFirstTurnSavedTokens,
+      AssemblyDecisionView assemblyDecision) {
     public Components {
       Objects.requireNonNull(definition);
       Objects.requireNonNull(model);
@@ -85,6 +106,42 @@ public record AgentAssemblySnapshot(int version, Components components, AgentBud
       mcpToolDecisions = mcpToolDecisions == null ? List.of() : List.copyOf(mcpToolDecisions);
       // 历史快照没有 JIT 索引与度量：缺失即「未记录」，绝不用当前配置补造卡片或耗时。
       skillIndexCards = skillIndexCards == null ? List.of() : List.copyOf(skillIndexCards);
+    }
+
+    /** 兼容没有装配裁剪决策的历史记录与旧调用方；缺失即未记录，不用当前配置补造。 */
+    public Components(
+        AgentDefinitionRef definition,
+        String definitionSha256,
+        ModelReference model,
+        Integer maxIterations,
+        int maxFrameworkRetries,
+        List<SkillRef> skills,
+        Map<ToolKind, Integer> tools,
+        Authorization authorization,
+        Input input,
+        List<PrivateTool> privateTools,
+        List<MemoryMatchView> memoryMatches,
+        List<McpToolDecision> mcpToolDecisions,
+        List<dev.workbench.framework.skill.SkillCatalogIndex.Card> skillIndexCards,
+        Integer assemblyDurationMs,
+        Long estimatedFirstTurnSavedTokens) {
+      this(
+          definition,
+          definitionSha256,
+          model,
+          maxIterations,
+          maxFrameworkRetries,
+          skills,
+          tools,
+          authorization,
+          input,
+          privateTools,
+          memoryMatches,
+          mcpToolDecisions,
+          skillIndexCards,
+          assemblyDurationMs,
+          estimatedFirstTurnSavedTokens,
+          null);
     }
 
     /**

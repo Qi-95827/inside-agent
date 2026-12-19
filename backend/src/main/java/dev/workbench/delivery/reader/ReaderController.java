@@ -22,6 +22,7 @@ import dev.workbench.framework.trace.Utf8CodepointChunker;
 import dev.workbench.ownership.OwnershipService;
 import dev.workbench.store.EvidenceLedgerService;
 import dev.workbench.store.ReaderProjectionStore;
+import dev.workbench.store.TeachingSettings;
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.UUID;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -56,13 +57,18 @@ public class ReaderController {
   private final ReaderProjectionStore store;
   private final ReaderCursorCodec cursorCodec;
   private final ReaderDecisionTokenService decisionTokens;
+  private final TeachingSettings teachingSettings;
 
   public ReaderController(
-      OwnershipService ownership, ReaderProjectionStore store, ObjectMapper json) {
+      OwnershipService ownership,
+      ReaderProjectionStore store,
+      ObjectMapper json,
+      TeachingSettings teachingSettings) {
     this.ownership = ownership;
     this.store = store;
     this.cursorCodec = new ReaderCursorCodec(json, store.cursorHmacKey());
     this.decisionTokens = new ReaderDecisionTokenService(store.cursorHmacKey());
+    this.teachingSettings = teachingSettings;
   }
 
   @ModelAttribute
@@ -90,7 +96,13 @@ public class ReaderController {
     int resolvedLimit = normalizeLimit(limit);
     var facts = store.loadFacts(runId);
     return ReaderProjector.projectOverview(
-        facts, principalKey(), cursorCodec, decisionTokens, aroundAction, resolvedLimit);
+        facts,
+        principalKey(),
+        cursorCodec,
+        decisionTokens,
+        aroundAction,
+        resolvedLimit,
+        teachingSettings.isEnabled());
   }
 
   @GetMapping("/actions")

@@ -12,6 +12,7 @@ import dev.workbench.framework.tool.AgentToolContext;
 import dev.workbench.workspace.AuthorizedFileSet;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.state.ConflictPolicy;
@@ -298,6 +299,27 @@ public class AgentScopeExecutor implements AgentExecutor {
     var subagentGrant = subagentGrant(request, assembly, scopedFiles, delegationDepth);
     AtomicReference<RuntimeException> failure = new AtomicReference<>();
     AgentDefinition definition = assembly.definition();
+    var roleAuthorizedTools =
+        roles.forRole(role).authorizedTools(workspaceId != null, request.writeEnabled());
+    var plannerDecision =
+        AgentAssemblyPlanner.assemble(
+            new AgentAssemblyPlanner.AssemblySnapshotInput(
+                role, definition.tools(), workspaceId != null, fileScopes.size(), writeFiles.size()),
+            new AgentAssemblyPlanner.AssemblyGrants(
+                workspaceId != null, request.writeEnabled(), roleAuthorizedTools));
+    var decisionByTool = new java.util.LinkedHashMap<String, String>();
+    for (var tool : definition.tools()) {
+      var reason = plannerDecision.itemReasons().get(tool.recordName());
+      if (reason != null) decisionByTool.put(tool.name(), reason);
+    }
+    // 2.2 S02：把「声明候选 → 权限/授权裁剪 → 计划有效集」在同一装配时刻旁路记录，仅带枚举与原因码。
+    var assemblyDecision =
+        new AgentAssemblySnapshot.AssemblyDecisionView(
+            definition.tools().stream().map(Enum::name).toList(),
+            roleAuthorizedTools.stream().map(Enum::name).toList(),
+            plannerDecision.effectiveToolKinds().stream().map(Enum::name).toList(),
+            decisionByTool,
+            plannerDecision.reasonKey());
     var selectedSkills = assembly.skills();
     boolean english =
         dev.workbench.framework.prompt.PromptResourceLoader.isEnglish(request.locale());
@@ -507,7 +529,8 @@ public class AgentScopeExecutor implements AgentExecutor {
             skillIndex.cards(),
             Math.toIntExact(Math.min(Integer.MAX_VALUE, skillIndex.assemblyDurationMs())),
             // 只有本节点真的切到「索引卡 + 按需翻书」才有首轮节省；全文回退模式必须记 0。
-            estimatedFirstTurnSavedTokens(skillIndex, jitSkillsEnabled));
+            estimatedFirstTurnSavedTokens(skillIndex, jitSkillsEnabled),
+            assemblyDecision);
     try (ReActAgent agent =
         ReActAgent.builder()
             .name(definition.name())
@@ -522,7 +545,15 @@ public class AgentScopeExecutor implements AgentExecutor {
             .maxRetries(MAX_FRAMEWORK_RETRIES)
             .build()) {
       runtime.assemblyResolved(components);
-      var future = agent.call(goal).toFuture();
+      var initialMessage =
+          Msg.builder()
+              .role(MsgRole.USER)
+              .textContent(goal)
+              .metadata(
+                  AgentScopeTraceMetadata.inputOriginMetadata(
+                      request.context().origins(), goal))
+              .build();
+      var future = agent.call(List.of(initialMessage)).toFuture();
       try {
         while (true) {
           runtime.check();

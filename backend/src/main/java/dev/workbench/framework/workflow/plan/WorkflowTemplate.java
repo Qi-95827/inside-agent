@@ -89,8 +89,7 @@ public record WorkflowTemplate(
      * 模板允许的工具上限。
      *
      * <p>纯文本模板没有工作区，因此只允许不触达文件系统的能力声明（模拟检视、读取、搜索）：节点上没有工作区标识也没有
-     * 授权文件集合，工具网关拿不到任何可访问路径，实际不可能读到文件。这与历史纯文本计划（ANALYST 内置定义同样声明
-     * 这三类能力）完全一致，收口包 G-2 之后由标准工作流承载同一行为。
+     * 授权文件集合，工具网关拿不到任何可访问路径，实际不可能读到文件。这与历史纯文本计划（ANALYST 内置定义同样声明 这三类能力）完全一致，收口包 G-2 之后由标准工作流承载同一行为。
      */
     public boolean permits(ToolKind tool) {
       // 按需翻书只回读本节点已绑定的技能手册；只读子分队只检索父节点已授权文件，二者都不扩大模板权限。
@@ -129,7 +128,10 @@ public record WorkflowTemplate(
       }
       // 只有真正绑定了模拟 Bug 的任务必须走 Bug 修复模板；「Bug 入口但没有具体 Bug 绑定」属于纯文本观察任务，
       // 由通用/只读模板承载即可，不能因此拒绝创建请求。
-      if (task.bugId() != null) throw new IllegalArgumentException("所选动态模板不支持 Bug 任务。");
+      // 只读工作流可承载未授权修复的 Bug 观察：复现证据与只读定位均不触达写入能力；
+      // 自动路由只会把这类任务交给 bug-analysis，写入型 bug-fix 仍独立要求 BUG 入口和显式写授权。
+      if (task.bugId() != null && this != Scope.WORKSPACE_READ_ONLY)
+        throw new IllegalArgumentException("所选动态模板不支持 Bug 任务。");
       if (task.writeEnabled() != allowsWrite())
         throw new IllegalArgumentException(allowsWrite() ? "所选工作流需要显式授权修改文件。" : "所选只读工作流不允许写入。");
       if (this == TEXT_ONLY) {

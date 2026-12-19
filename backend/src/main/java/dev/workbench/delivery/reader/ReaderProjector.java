@@ -86,6 +86,18 @@ final class ReaderProjector {
       ReaderDecisionTokenService tokenService,
       String aroundAction,
       int limit) {
+    return projectOverview(
+        facts, principal, codec, tokenService, aroundAction, limit, false);
+  }
+
+  static ReaderOverviewDto projectOverview(
+      RunReaderFacts facts,
+      String principal,
+      ReaderCursorCodec codec,
+      ReaderDecisionTokenService tokenService,
+      String aroundAction,
+      int limit,
+      boolean teachingEnabled) {
     ActionsPageDto page =
         projectActionsPage(facts, principal, codec, null, null, aroundAction, limit);
     var workspaceScope = new LinkedHashMap<String, Object>();
@@ -101,6 +113,7 @@ final class ReaderProjector {
     capabilities.put("compareSupported", true);
     capabilities.put("commandsSupported", true);
     capabilities.put("experimentsSupported", true);
+    if (teachingEnabled) capabilities.put("teachingContrastV1", true);
     if (facts.lessonTemplateId() != null) {
       capabilities.put("lessonTemplateId", facts.lessonTemplateId());
       capabilities.put("lessonLaunchId", facts.lessonLaunchId());

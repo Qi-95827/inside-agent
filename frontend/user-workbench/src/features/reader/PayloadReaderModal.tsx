@@ -18,7 +18,7 @@ import {
   ToggleButtonGroup,
   Typography
 } from '@mui/material';
-import { ChevronDown, ChevronRight, GitCompare, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy, GitCompare, Search, X } from 'lucide-react';
 import {
   readerApi,
   type CompareResponse,
@@ -32,6 +32,15 @@ import CodeEditor from '../../components/CodeEditor';
 import { useI18n } from '../../i18n/I18nProvider';
 import { googleTokens } from '../../theme/googleTheme';
 import { parseRawJsonTree, type RawJsonNode } from './rawJsonTree';
+import {
+  parseSemanticPreview,
+  SEMANTIC_TABLE_PAGE_SIZE,
+  sliceTablePage,
+  type SemanticCell
+} from './teaching/semanticPreview';
+
+export type PayloadReaderViewMode = 'formatted' | 'raw' | 'tree' | 'table';
+const VALID_VIEW_MODES = new Set<PayloadReaderViewMode>(['formatted', 'raw', 'tree', 'table']);
 
 interface Props {
   open: boolean;
@@ -42,6 +51,7 @@ interface Props {
   compareLeftActionId?: string | null;
   initialBlockId?: string;
   initialTab?: 'payload' | 'search' | 'compare';
+  preferredViewMode?: PayloadReaderViewMode;
   onClose: () => void;
 }
 
@@ -221,11 +231,14 @@ export default function PayloadReaderModal({
   compareLeftActionId,
   initialBlockId,
   initialTab = 'payload',
+  preferredViewMode,
   onClose
 }: Props) {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<'payload' | 'search' | 'compare'>(initialTab);
-  const [viewMode, setViewMode] = useState<'formatted' | 'raw' | 'tree'>('formatted');
+  const [viewMode, setViewMode] = useState<PayloadReaderViewMode>('formatted');
+  const [tablePageIndex, setTablePageIndex] = useState(0);
+  const [copyFeedback, setCopyFeedback] = useState<'parsed' | 'raw' | 'failed' | null>(null);
 
   const [meta, setMeta] = useState<ReaderRecordMeta | null>(null);
   const [slices, setSlices] = useState<ReaderContentSlice[]>([]);
@@ -249,20 +262,45 @@ export default function PayloadReaderModal({
 
   const epochRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const sliceAbortRef = useRef<AbortController | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const compareAbortRef = useRef<AbortController | null>(null);
+  const copyNoticeTimerRef = useRef<number | null>(null);
+  const pendingPreferredModeRef = useRef<PayloadReaderViewMode | null>(null);
+
+  const clearCopyTimer = useCallback(() => {
+    if (copyNoticeTimerRef.current !== null) {
+      window.clearTimeout(copyNoticeTimerRef.current);
+      copyNoticeTimerRef.current = null;
+    }
+  }, []);
 
   const cleanupAndReset = useCallback(() => {
     epochRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
+    sliceAbortRef.current?.abort();
+    sliceAbortRef.current = null;
+    searchAbortRef.current?.abort();
+    searchAbortRef.current = null;
+    compareAbortRef.current?.abort();
+    compareAbortRef.current = null;
+    clearCopyTimer();
+    pendingPreferredModeRef.current = null;
+    setCopyFeedback(null);
+    setTablePageIndex(0);
     setMeta(null);
     setSlices([]);
+    setLoading(false);
     setError('');
     setSelectedBlockId(null);
+    setSearchBusy(false);
     setSearchRes(null);
     setSearchError('');
+    setCompareBusy(false);
     setCompareRes(null);
     setCompareError('');
-  }, []);
+  }, [clearCopyTimer]);
 
   useEffect(() => {
     if (!open || !record) {
@@ -270,6 +308,10 @@ export default function PayloadReaderModal({
       return;
     }
     setActiveTab(initialTab);
+    setViewMode('formatted');
+    setTablePageIndex(0);
+    pendingPreferredModeRef.current =
+      preferredViewMode && VALID_VIEW_MODES.has(preferredViewMode) ? preferredViewMode : null;
     setSelectedBlockId(initialBlockId ?? null);
     const epoch = ++epochRef.current;
     const ctrl = new AbortController();
@@ -287,7 +329,7 @@ export default function PayloadReaderModal({
           { revision: record.revision, limit: 100 },
           { signal: ctrl.signal }
         );
-        if (epoch !== epochRef.current) return;
+        if (epoch !== epochRef.current || ctrl.signal.aborted) return;
         setMeta(metaRes);
 
         if (metaRes.captureState === 'TOMBSTONED' || metaRes.captureState === 'WRITING') {
@@ -301,13 +343,13 @@ export default function PayloadReaderModal({
           { revision: record.revision, startByte: '0', maxBytes: SLICE_PAGE_BYTES },
           { signal: ctrl.signal }
         );
-        if (epoch !== epochRef.current) return;
+        if (epoch !== epochRef.current || ctrl.signal.aborted) return;
         setSlices([firstSlice]);
       } catch (err) {
         if (ctrl.signal.aborted || epoch !== epochRef.current) return;
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        if (epoch === epochRef.current) {
+        if (epoch === epochRef.current && !ctrl.signal.aborted) {
           setLoading(false);
         }
       }
@@ -316,28 +358,36 @@ export default function PayloadReaderModal({
     return () => {
       cleanupAndReset();
     };
-  }, [open, runId, record, initialTab, initialBlockId, cleanupAndReset]);
+  }, [open, runId, record, initialTab, initialBlockId, preferredViewMode, cleanupAndReset]);
 
   const handleLoadNextSlice = async () => {
     if (!record || slices.length === 0) return;
     const last = slices[slices.length - 1];
     if (last.atStoredEnd) return;
     const epoch = epochRef.current;
+    sliceAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    sliceAbortRef.current = ctrl;
     setLoading(true);
     try {
-      const nextSlice = await readerApi.recordContent(runId, record.recordId, {
-        revision: record.revision,
-        startByte: last.endByte,
-        maxBytes: SLICE_PAGE_BYTES,
-        cursor: last.nextCursor ?? undefined
-      });
-      if (epoch !== epochRef.current) return;
+      const nextSlice = await readerApi.recordContent(
+        runId,
+        record.recordId,
+        {
+          revision: record.revision,
+          startByte: last.endByte,
+          maxBytes: SLICE_PAGE_BYTES,
+          cursor: last.nextCursor ?? undefined
+        },
+        { signal: ctrl.signal }
+      );
+      if (epoch !== epochRef.current || ctrl.signal.aborted) return;
       setSlices(prev => [...prev, nextSlice]);
     } catch (err) {
-      if (epoch !== epochRef.current) return;
+      if (epoch !== epochRef.current || ctrl.signal.aborted) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (epoch === epochRef.current) setLoading(false);
+      if (epoch === epochRef.current && !ctrl.signal.aborted) setLoading(false);
     }
   };
 
@@ -365,17 +415,24 @@ export default function PayloadReaderModal({
   const runSearch = async (cursor?: string | null) => {
     if (!record || !searchLiteral.trim()) return;
     const epoch = epochRef.current;
+    searchAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    searchAbortRef.current = ctrl;
     setSearchBusy(true);
     setSearchError('');
     try {
-      const res = await readerApi.search(runId, {
-        recordId: record.recordId,
-        revision: record.revision,
-        literal: searchLiteral,
-        cursor: cursor ?? null,
-        limit: 50
-      });
-      if (epoch !== epochRef.current) return;
+      const res = await readerApi.search(
+        runId,
+        {
+          recordId: record.recordId,
+          revision: record.revision,
+          literal: searchLiteral,
+          cursor: cursor ?? null,
+          limit: 50
+        },
+        { signal: ctrl.signal }
+      );
+      if (epoch !== epochRef.current || ctrl.signal.aborted) return;
       setSearchRes(prev =>
         cursor && prev
           ? {
@@ -386,10 +443,10 @@ export default function PayloadReaderModal({
           : res
       );
     } catch (err) {
-      if (epoch !== epochRef.current) return;
+      if (epoch !== epochRef.current || ctrl.signal.aborted) return;
       setSearchError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (epoch === epochRef.current) setSearchBusy(false);
+      if (epoch === epochRef.current && !ctrl.signal.aborted) setSearchBusy(false);
     }
   };
 
@@ -398,21 +455,28 @@ export default function PayloadReaderModal({
     async (onlyChanged: boolean) => {
       if (!compareLeftActionId) return;
       const epoch = epochRef.current;
+      compareAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      compareAbortRef.current = ctrl;
       setCompareBusy(true);
       setCompareError('');
       try {
-        const res = await readerApi.compare(runId, {
-          left: { actionId: compareLeftActionId },
-          right: { actionId, revision: actionRevision },
-          hideUnchanged: onlyChanged
-        });
-        if (epoch !== epochRef.current) return;
+        const res = await readerApi.compare(
+          runId,
+          {
+            left: { actionId: compareLeftActionId },
+            right: { actionId, revision: actionRevision },
+            hideUnchanged: onlyChanged
+          },
+          { signal: ctrl.signal }
+        );
+        if (epoch !== epochRef.current || ctrl.signal.aborted) return;
         setCompareRes(res);
       } catch (err) {
-        if (epoch !== epochRef.current) return;
+        if (epoch !== epochRef.current || ctrl.signal.aborted) return;
         setCompareError(err instanceof Error ? err.message : String(err));
       } finally {
-        if (epoch === epochRef.current) setCompareBusy(false);
+        if (epoch === epochRef.current && !ctrl.signal.aborted) setCompareBusy(false);
       }
     },
     [runId, compareLeftActionId, actionId, actionRevision]
@@ -458,6 +522,157 @@ export default function PayloadReaderModal({
       return null;
     }
   }, [selectedBlock, combinedText]);
+
+  const activeRawText =
+    selectedBlock && selectedBlockSlice?.loaded ? selectedBlockSlice.text : combinedText;
+  const activeFormattedText =
+    selectedBlock && selectedBlockSlice?.loaded
+      ? selectedBlockSlice.formatted
+      : parsedTree.formattedText;
+
+  const semanticPreview = useMemo(() => {
+    if (!activeRawText) return null;
+    return parseSemanticPreview(activeRawText);
+  }, [activeRawText]);
+
+  const semanticTable = semanticPreview?.kind === 'table' ? semanticPreview.table : null;
+  const canShowTable = Boolean(semanticTable);
+  const canShowTree = Boolean(parsedTree.valid);
+
+  // 首片到达后按白名单应用 preferredViewMode（目标不可用则自动回退 formatted）
+  useEffect(() => {
+    const desired = pendingPreferredModeRef.current;
+    if (!desired || slices.length === 0) return;
+    pendingPreferredModeRef.current = null;
+    if (desired === 'table' && canShowTable) {
+      setViewMode('table');
+      setTablePageIndex(0);
+    } else if (desired === 'tree' && canShowTree) {
+      setViewMode('tree');
+    } else if (desired === 'raw') {
+      setViewMode('raw');
+    } else {
+      setViewMode('formatted');
+    }
+  }, [slices.length, canShowTable, canShowTree]);
+
+  // 切换块后若表格不再合法则回退 formatted，避免空白视图
+  useEffect(() => {
+    if (viewMode === 'table' && !canShowTable) {
+      setViewMode('formatted');
+    }
+  }, [viewMode, canShowTable]);
+
+  useEffect(() => {
+    setTablePageIndex(0);
+  }, [selectedBlockId, semanticTable]);
+
+  const tableSlice = useMemo(
+    () =>
+      semanticTable
+        ? sliceTablePage(semanticTable, tablePageIndex, SEMANTIC_TABLE_PAGE_SIZE)
+        : null,
+    [semanticTable, tablePageIndex]
+  );
+
+  const handleCopy = useCallback(
+    async (kind: 'parsed' | 'raw') => {
+      const epoch = epochRef.current;
+      const payload =
+        kind === 'raw'
+          ? activeRawText
+          : viewMode === 'table' && semanticTable
+            ? semanticTable.parsedText
+            : activeFormattedText;
+      clearCopyTimer();
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(payload);
+        } else {
+          throw new Error('clipboard_unavailable');
+        }
+        if (epoch !== epochRef.current) return;
+        setCopyFeedback(kind);
+      } catch {
+        if (epoch !== epochRef.current) return;
+        setCopyFeedback('failed');
+      }
+      if (epoch !== epochRef.current) return;
+      copyNoticeTimerRef.current = window.setTimeout(() => {
+        if (epoch !== epochRef.current) return;
+        setCopyFeedback(null);
+        copyNoticeTimerRef.current = null;
+      }, 2000);
+    },
+    [activeRawText, activeFormattedText, viewMode, semanticTable, clearCopyTimer]
+  );
+
+  const renderModalTableCell = (cell: SemanticCell) => {
+    if (cell.kind === 'boolean') {
+      return (
+        <Typography
+          component="span"
+          sx={{
+            fontFamily: googleTokens.mono,
+            fontSize: 12,
+            fontWeight: 600,
+            px: 0.6,
+            py: 0.1,
+            borderRadius: '4px',
+            bgcolor: 'action.hover'
+          }}
+        >
+          {cell.raw}
+        </Typography>
+      );
+    }
+    if (cell.kind === 'null') {
+      return (
+        <Typography
+          component="span"
+          sx={{ fontFamily: googleTokens.mono, fontSize: 12, color: 'text.secondary' }}
+        >
+          null
+        </Typography>
+      );
+    }
+    if (cell.kind === 'missing') {
+      return (
+        <Typography
+          component="span"
+          aria-label={t('reader.tableCellMissing')}
+          title={t('reader.tableCellMissing')}
+          sx={{
+            fontFamily: googleTokens.mono,
+            fontSize: 12,
+            color: 'warning.main',
+            fontWeight: 600
+          }}
+        >
+          —
+        </Typography>
+      );
+    }
+    if (cell.kind === 'string' && cell.display === '""') {
+      return (
+        <Typography
+          component="span"
+          aria-label={t('reader.tableCellEmptyString')}
+          sx={{ fontFamily: googleTokens.mono, fontSize: 12, color: 'text.secondary' }}
+        >
+          {`""`}
+        </Typography>
+      );
+    }
+    return (
+      <Typography
+        component="span"
+        sx={{ fontFamily: googleTokens.mono, fontSize: 12, overflowWrap: 'anywhere' }}
+      >
+        {cell.display}
+      </Typography>
+    );
+  };
 
   const editorPath = selectedBlock
     ? `${record?.recordId ?? 'record'}@${record?.revision ?? 1}#${selectedBlock.messageIndex}.${selectedBlock.blockIndex}.json`
@@ -578,26 +793,77 @@ export default function PayloadReaderModal({
           </ToggleButtonGroup>
 
           {activeTab === 'payload' && (
-            <ToggleButtonGroup
-              exclusive
-              size="small"
-              value={viewMode}
-              onChange={(_, v) => v && setViewMode(v)}
+            <Stack
+              direction="row"
+              spacing={1}
+              useFlexGap
+              sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}
             >
-              <ToggleButton value="formatted" data-testid="payload-mode-formatted">
-                {t('reader.modeFormatted')}
-              </ToggleButton>
-              <ToggleButton value="raw" data-testid="payload-mode-raw">
-                {t('reader.modeRawText')}
-              </ToggleButton>
-              <ToggleButton
-                value="tree"
-                disabled={!parsedTree.valid}
-                data-testid="payload-mode-tree"
+              <ToggleButtonGroup
+                exclusive
+                size="small"
+                value={viewMode}
+                onChange={(_, v: PayloadReaderViewMode | null) => {
+                  if (v && VALID_VIEW_MODES.has(v)) {
+                    pendingPreferredModeRef.current = null;
+                    setViewMode(v);
+                  }
+                }}
               >
-                {t('reader.modeTree')}
-              </ToggleButton>
-            </ToggleButtonGroup>
+                <ToggleButton value="formatted" data-testid="payload-mode-formatted">
+                  {t('reader.modeFormatted')}
+                </ToggleButton>
+                <ToggleButton value="raw" data-testid="payload-mode-raw">
+                  {t('reader.modeRawText')}
+                </ToggleButton>
+                <ToggleButton value="tree" disabled={!canShowTree} data-testid="payload-mode-tree">
+                  {t('reader.modeTree')}
+                </ToggleButton>
+                <ToggleButton
+                  value="table"
+                  disabled={!canShowTable}
+                  data-testid="payload-mode-table"
+                >
+                  {t('reader.modeTable')}
+                </ToggleButton>
+              </ToggleButtonGroup>
+
+              <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<Copy size={13} />}
+                  disabled={!activeRawText}
+                  onClick={() => void handleCopy('parsed')}
+                  data-testid="payload-copy-parsed"
+                  sx={{ borderRadius: '8px', minHeight: 34 }}
+                >
+                  {t('reader.copyParsed')}
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<Copy size={13} />}
+                  disabled={!activeRawText}
+                  onClick={() => void handleCopy('raw')}
+                  data-testid="payload-copy-raw"
+                  sx={{ borderRadius: '8px', minHeight: 34 }}
+                >
+                  {t('reader.copyRaw')}
+                </Button>
+                {copyFeedback && (
+                  <Typography
+                    variant="caption"
+                    role="status"
+                    aria-live="polite"
+                    color={copyFeedback === 'failed' ? 'warning.main' : 'primary.main'}
+                    data-testid="payload-copy-status"
+                  >
+                    {t(`reader.copyStatus.${copyFeedback}`)}
+                  </Typography>
+                )}
+              </Stack>
+            </Stack>
           )}
         </Stack>
 
@@ -711,6 +977,162 @@ export default function PayloadReaderModal({
                 </Stack>
               ) : selectedBlock && selectedBlockSlice && !selectedBlockSlice.loaded ? (
                 <Alert severity="info">{t('reader.blockNotLoadedYet')}</Alert>
+              ) : viewMode === 'table' && semanticTable && tableSlice ? (
+                <Box
+                  data-testid="payload-table-view"
+                  sx={{
+                    p: 1.5,
+                    borderRadius: '12px',
+                    border: `1px solid ${googleTokens.outline}`,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 1.25,
+                    minWidth: 0
+                  }}
+                >
+                  <Stack
+                    direction={{ xs: 'column', sm: 'row' }}
+                    spacing={1}
+                    sx={{
+                      alignItems: { xs: 'flex-start', sm: 'center' },
+                      justifyContent: 'space-between'
+                    }}
+                  >
+                    <Stack
+                      direction="row"
+                      spacing={0.75}
+                      sx={{ alignItems: 'center', flexWrap: 'wrap' }}
+                    >
+                      <Chip
+                        size="small"
+                        color="info"
+                        variant="outlined"
+                        label={t('reader.tableParsedBanner')}
+                      />
+                      <Typography variant="caption" color="text.secondary">
+                        {t('reader.tableRangeSummary', {
+                          start: tableSlice.startIndex + 1,
+                          end: tableSlice.endIndex,
+                          total: semanticTable.totalRows
+                        })}
+                      </Typography>
+                    </Stack>
+                    {tableSlice.pageCount > 1 && (
+                      <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          disabled={tableSlice.pageIndex <= 0}
+                          onClick={() => setTablePageIndex(prev => Math.max(0, prev - 1))}
+                          data-testid="payload-table-prev"
+                        >
+                          {t('reader.tablePrevPage')}
+                        </Button>
+                        <Typography variant="caption" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                          {tableSlice.pageIndex + 1} / {tableSlice.pageCount}
+                        </Typography>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          disabled={tableSlice.pageIndex >= tableSlice.pageCount - 1}
+                          onClick={() =>
+                            setTablePageIndex(prev => Math.min(tableSlice.pageCount - 1, prev + 1))
+                          }
+                          data-testid="payload-table-next"
+                        >
+                          {t('reader.tableNextPage')}
+                        </Button>
+                      </Stack>
+                    )}
+                  </Stack>
+
+                  <Box sx={{ overflowX: 'auto', maxHeight: 420, overflowY: 'auto' }}>
+                    <Box
+                      component="table"
+                      sx={{
+                        width: '100%',
+                        borderCollapse: 'collapse',
+                        fontSize: 12.5
+                      }}
+                    >
+                      <thead>
+                        <tr>
+                          <Box
+                            component="th"
+                            sx={{
+                              textAlign: 'left',
+                              px: 1,
+                              py: 0.75,
+                              borderBottom: '1px solid',
+                              borderColor: 'divider',
+                              color: 'text.secondary',
+                              fontFamily: googleTokens.mono,
+                              fontSize: 11.5,
+                              whiteSpace: 'nowrap'
+                            }}
+                          >
+                            #
+                          </Box>
+                          {semanticTable.columns.map(col => (
+                            <Box
+                              component="th"
+                              key={col}
+                              sx={{
+                                textAlign: 'left',
+                                px: 1,
+                                py: 0.75,
+                                borderBottom: '1px solid',
+                                borderColor: 'divider',
+                                color: 'text.secondary',
+                                fontFamily: googleTokens.mono,
+                                fontSize: 11.5,
+                                whiteSpace: 'nowrap'
+                              }}
+                            >
+                              {col}
+                            </Box>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {tableSlice.rows.map((row, idx) => (
+                          <tr key={tableSlice.startIndex + idx} data-testid="payload-table-row">
+                            <Box
+                              component="td"
+                              sx={{
+                                px: 1,
+                                py: 0.65,
+                                borderBottom: '1px solid',
+                                borderColor: 'divider',
+                                color: 'text.secondary',
+                                fontFamily: googleTokens.mono,
+                                fontSize: 11.5,
+                                fontVariantNumeric: 'tabular-nums'
+                              }}
+                            >
+                              {tableSlice.startIndex + idx + 1}
+                            </Box>
+                            {semanticTable.columns.map(col => (
+                              <Box
+                                component="td"
+                                key={col}
+                                sx={{
+                                  px: 1,
+                                  py: 0.65,
+                                  borderBottom: '1px solid',
+                                  borderColor: 'divider',
+                                  verticalAlign: 'top'
+                                }}
+                              >
+                                {renderModalTableCell(row[col])}
+                              </Box>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </Box>
+                  </Box>
+                </Box>
               ) : viewMode === 'tree' && parsedTree.root && !selectedBlock ? (
                 <Box
                   data-testid="payload-json-tree"

@@ -25,11 +25,39 @@ public final class EvidenceCaptureModels {
       String representation,
       String serializedContent,
       String gapCode,
-      List<CapturedBlock> blocks) {
+      List<CapturedBlock> blocks,
+      List<CapturedOrigin> origins) {
     public ModelDeliveryEvidence {
       blocks = blocks == null ? List.of() : List.copyOf(blocks);
+      origins = origins == null ? List.of() : List.copyOf(origins);
+    }
+
+    /** 兼容未携带 B 批来源旁路提示的旧调用与测试。 */
+    public ModelDeliveryEvidence(
+        Dispatch dispatch,
+        String format,
+        String representation,
+        String serializedContent,
+        String gapCode,
+        List<CapturedBlock> blocks) {
+      this(dispatch, format, representation, serializedContent, gapCode, blocks, List.of());
     }
   }
+
+  /** 已定位到消息块的候选来源提示；最终行键/外键与开关校验由台账发布阶段完成。 */
+  public record CapturedOrigin(
+      int messageIndex,
+      int blockIndex,
+      int inputOrdinal,
+      String receiverAttemptId,
+      String dependencyNodeId,
+      String sourceKind,
+      String sourceNodeId,
+      String sourceExecutionId,
+      String fieldKind,
+      String receiptKey,
+      String relationKind,
+      int schemaVersion) {}
 
   public record ModelOutputEvidence(
       ModelHandle handle,

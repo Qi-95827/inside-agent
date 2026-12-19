@@ -5,12 +5,19 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.workbench.app.WorkbenchApplication;
 import dev.workbench.framework.trace.GlassboxModels;
+import dev.workbench.framework.trace.Dispatch;
+import dev.workbench.framework.trace.EvidenceCaptureModels.CapturedBlock;
+import dev.workbench.framework.trace.EvidenceCaptureModels.CapturedOrigin;
+import dev.workbench.framework.trace.EvidenceCaptureModels.ModelDeliveryEvidence;
+import dev.workbench.framework.trace.ModelHandle;
+import dev.workbench.framework.trace.Scope;
 import dev.workbench.framework.trace.Utf8CodepointChunker;
 import dev.workbench.persistence.repository.EvidenceBlockRepository;
 import dev.workbench.persistence.repository.EvidenceChunkRepository;
 import dev.workbench.persistence.repository.EvidenceLinkRepository;
 import dev.workbench.persistence.repository.EvidenceRecordRepository;
 import dev.workbench.persistence.repository.ReaderHeadRepository;
+import dev.workbench.persistence.repository.ReaderInputOriginRepository;
 import dev.workbench.store.EvidenceLedgerService.BlockDraft;
 import dev.workbench.store.EvidenceLedgerService.LinkDraft;
 import dev.workbench.store.EvidenceLedgerService.PublishRequest;
@@ -49,6 +56,7 @@ class EvidenceLedgerServiceTest {
   @Autowired EvidenceChunkRepository chunkRepo;
   @Autowired EvidenceLinkRepository linkRepo;
   @Autowired ReaderHeadRepository headRepo;
+  @Autowired ReaderInputOriginRepository inputOrigins;
   @Autowired JdbcTemplate jdbc;
   @Autowired ObjectMapper json;
 
@@ -368,6 +376,238 @@ class EvidenceLedgerServiceTest {
     assertFalse(
         blockPlan.contains("evidence_blocks.tableScan"),
         "工具来源块反查应命中索引而非全表扫描：" + blockPlan);
+  }
+
+  @Test
+  void conservativelySavesOnlyLocatedInputOriginForTheSameAttempt() {
+    String runId = UUID.randomUUID().toString();
+    var scope = new Scope(runId, null, "node-src", "att-recv", "agent-1", "main");
+    String payload = "{\"messages\":[{\"role\":\"USER\",\"blocks\":[{\"blockKind\":\"TEXT\",\"text\":\"goal\"}]}]}";
+    long bytes = Utf8CodepointChunker.utf8LengthLong(payload);
+    var block =
+        new CapturedBlock(
+            0, 0, "USER", "TEXT", null, null, null,
+            Utf8CodepointChunker.sha256Utf8(payload), 0L, bytes, "COMPLETE");
+    var origin =
+        new CapturedOrigin(
+            0, 0, 0, "att-recv", "node-src", "WORKFLOW_ATTEMPT", "node-src", "att-src",
+            "RESULT", null, "DERIVED_FROM", 1);
+    var evidence =
+        new ModelDeliveryEvidence(
+            new Dispatch(new ModelHandle(scope, "m-origin-1"), 0),
+            "JSON", "RECONSTRUCTED", payload, null, List.of(block), List.of(origin));
+    ledger.recordModelInputEvidence(scope, evidence, List.of());
+    var rows = inputOrigins.findByRunIdOrderByOriginKeyAsc(runId);
+    assertEquals(1, rows.size());
+    var row = rows.getFirst();
+    assertEquals("att-recv", row.getReceiverAttemptId());
+    assertEquals("node-src", row.getDependencyNodeId());
+    assertEquals("DERIVED_FROM", row.getRelationKind());
+    assertEquals("RESULT", row.getFieldKind());
+    assertEquals(
+        EvidenceLedgerService.inputOriginKey(
+            runId, row.getRecordId(), row.getRevision(), row.getBlockId(), "att-recv",
+            "node-src", "WORKFLOW_ATTEMPT", "node-src", "att-src", 0, "RESULT", 1),
+        row.getOriginKey());
+
+    // 另一个接收尝试不能借用本次 attempt 的候选；未定位/错误角色也不写入。
+    var wrongAttempt =
+        new CapturedOrigin(
+            0, 0, 0, "att-other", "node-src", "WORKFLOW_ATTEMPT", "node-src", "att-src",
+            "RESULT", null, "DERIVED_FROM", 1);
+    ledger.recordModelInputEvidence(
+        scope,
+        new ModelDeliveryEvidence(
+            new Dispatch(new ModelHandle(scope, "m-origin-2"), 0),
+            "JSON", "RECONSTRUCTED", payload, null, List.of(block), List.of(wrongAttempt)),
+        List.of());
+    assertEquals(1, inputOrigins.findByRunIdOrderByOriginKeyAsc(runId).size());
+  }
+
+  @Test
+  void inputOriginQuotaOmitsTheWholeGroupWhenOneBlockExceedsSixtyFourCandidates() {
+    String runId = UUID.randomUUID().toString();
+    String content = "{\"messages\":[]}";
+    long bytes = Utf8CodepointChunker.utf8LengthLong(content);
+    var draft =
+        new BlockDraft(
+            0, 0, "USER", "TEXT", null, null, null,
+            Utf8CodepointChunker.sha256Utf8(content), 0L, bytes, "COMPLETE");
+    var published =
+        ledger
+            .captureAndPublish(
+                new PublishRequest(
+                    runId, null, null, null, "agent-1", "main", "MODEL_CALL", "mc-quota",
+                    0, "INPUT", "JSON", "RECONSTRUCTED", content, null, List.of(draft),
+                    new ArrayList<LinkDraft>()))
+            .orElseThrow();
+    var blockByPos = new java.util.LinkedHashMap<String, dev.workbench.persistence.entity.EvidenceBlockEntity>();
+    for (var block : published.blocks())
+      blockByPos.put(block.getMessageIndex() + ":" + block.getBlockIndex(), block);
+    var scope = new Scope(runId, null, "node-src", "att-recv", "agent-1", "main");
+    var tooMany = new ArrayList<CapturedOrigin>();
+    for (int i = 0; i < 65; i++) {
+      tooMany.add(
+          new CapturedOrigin(
+              0, 0, i, "att-recv", "node-src", "WORKFLOW_ATTEMPT", "node-src", "att-src-" + i,
+              "RESULT", null, "DERIVED_FROM", 1));
+    }
+    ledger.persistInputOrigins(scope, published, blockByPos, tooMany);
+    assertTrue(inputOrigins.findByRunIdOrderByOriginKeyAsc(runId).isEmpty());
+
+    ledger.persistInputOrigins(scope, published, blockByPos, tooMany.subList(0, 64));
+    assertEquals(64, inputOrigins.findByRunIdOrderByOriginKeyAsc(runId).size());
+
+    // 总候选超过 256（分散在不同消息位置、单块未超 64）同样整组省略。
+    var tooManyAcrossBlocks = new ArrayList<CapturedOrigin>();
+    for (int i = 0; i < 257; i++) {
+      tooManyAcrossBlocks.add(
+          new CapturedOrigin(
+              i, 0, i, "att-recv", "node-src", "WORKFLOW_ATTEMPT", "node-src", "att-src-total-" + i,
+              "RESULT", null, "DERIVED_FROM", 1));
+    }
+    ledger.persistInputOrigins(scope, published, blockByPos, tooManyAcrossBlocks);
+    assertEquals(64, inputOrigins.findByRunIdOrderByOriginKeyAsc(runId).size());
+
+    // 同键但 receipt_key 不同：按 01 §3 撤掉争议绑定并在同修订保留 CONFLICT 标记（receipt_key 置空）。
+    var firstReceipt =
+        new CapturedOrigin(
+            0, 0, 0, "att-recv", "node-src", "WORKFLOW_ATTEMPT", "node-src", "att-src-receipt",
+            "RESULT", "receipt-original", "DERIVED_FROM", 1);
+    ledger.persistInputOrigins(scope, published, blockByPos, List.of(firstReceipt));
+    var original =
+        inputOrigins.findByRunIdOrderByOriginKeyAsc(runId).stream()
+            .filter(r -> "receipt-original".equals(r.getReceiptKey()))
+            .findFirst()
+            .orElseThrow();
+    var conflictingReceipt =
+        new CapturedOrigin(
+            0, 0, 0, "att-recv", "node-src", "WORKFLOW_ATTEMPT", "node-src", "att-src-receipt",
+            "RESULT", "receipt-other", "DERIVED_FROM", 1);
+    ledger.persistInputOrigins(scope, published, blockByPos, List.of(conflictingReceipt));
+    var revoked = inputOrigins.findById(original.getOriginKey()).orElseThrow();
+    assertEquals("CONFLICT", revoked.getRelationKind());
+    assertNull(revoked.getReceiptKey());
+    assertEquals(65, inputOrigins.findByRunIdOrderByOriginKeyAsc(runId).size());
+  }
+
+  @Test
+  void inputOriginSameBatchABAAndCrossBatchConflictRevokeBindingPermanently() {
+    String runId = UUID.randomUUID().toString();
+    String content = "{\"messages\":[]}";
+    long bytes = Utf8CodepointChunker.utf8LengthLong(content);
+    var draft =
+        new BlockDraft(
+            0, 0, "USER", "TEXT", null, null, null,
+            Utf8CodepointChunker.sha256Utf8(content), 0L, bytes, "COMPLETE");
+    var published =
+        ledger
+            .captureAndPublish(
+                new PublishRequest(
+                    runId, null, null, null, "agent-1", "main", "MODEL_CALL", "mc-aba",
+                    0, "INPUT", "JSON", "RECONSTRUCTED", content, null, List.of(draft),
+                    new ArrayList<LinkDraft>()))
+            .orElseThrow();
+    var blockByPos = new java.util.LinkedHashMap<String, dev.workbench.persistence.entity.EvidenceBlockEntity>();
+    for (var block : published.blocks())
+      blockByPos.put(block.getMessageIndex() + ":" + block.getBlockIndex(), block);
+    var scope = new Scope(runId, null, "node-src", "att-recv", "agent-1", "main");
+
+    // 1) 同批 A/B/A：第 2 条发现冲突后锁定键，第 3 条 A 绝不得恢复 DERIVED_FROM。
+    var sameBatchA =
+        new CapturedOrigin(
+            0, 0, 0, "att-recv", "node-src", "WORKFLOW_ATTEMPT", "node-src", "att-aba",
+            "RESULT", "receipt-a", "DERIVED_FROM", 1);
+    var sameBatchB =
+        new CapturedOrigin(
+            0, 0, 0, "att-recv", "node-src", "WORKFLOW_ATTEMPT", "node-src", "att-aba",
+            "RESULT", "receipt-b", "DERIVED_FROM", 1);
+    ledger.persistInputOrigins(scope, published, blockByPos, List.of(sameBatchA, sameBatchB, sameBatchA));
+    var abaRows = inputOrigins.findByRunIdOrderByOriginKeyAsc(runId);
+    assertEquals(1, abaRows.size());
+    assertEquals("CONFLICT", abaRows.getFirst().getRelationKind());
+    assertNull(abaRows.getFirst().getReceiptKey());
+
+    // 2) 跨批：先落库正常 DERIVED_FROM（r1）→ 重复同载幂等 → 写异载（r2）撤回为 CONFLICT → 再写原 r1 仍保持 CONFLICT。
+    var crossA =
+        new CapturedOrigin(
+            0, 0, 1, "att-recv", "node-src", "WORKFLOW_ATTEMPT", "node-src", "att-cross",
+            "RESULT", "r1", "DERIVED_FROM", 1);
+    var crossB =
+        new CapturedOrigin(
+            0, 0, 1, "att-recv", "node-src", "WORKFLOW_ATTEMPT", "node-src", "att-cross",
+            "RESULT", "r2", "DERIVED_FROM", 1);
+    String crossKey =
+        EvidenceLedgerService.inputOriginKey(
+            runId, published.recordId(), published.revision(), published.blocks().getFirst().getBlockId(),
+            "att-recv", "node-src", "WORKFLOW_ATTEMPT", "node-src", "att-cross", 1, "RESULT", 1);
+    ledger.persistInputOrigins(scope, published, blockByPos, List.of(crossA));
+    var first = inputOrigins.findById(crossKey).orElseThrow();
+    assertEquals("DERIVED_FROM", first.getRelationKind());
+    assertEquals("r1", first.getReceiptKey());
+
+    // 同键同载幂等
+    ledger.persistInputOrigins(scope, published, blockByPos, List.of(crossA));
+    var idempotent = inputOrigins.findById(crossKey).orElseThrow();
+    assertEquals("DERIVED_FROM", idempotent.getRelationKind());
+    assertEquals("r1", idempotent.getReceiptKey());
+
+    // 同键异载撤回争议绑定并标记 CONFLICT
+    ledger.persistInputOrigins(scope, published, blockByPos, List.of(crossB));
+    var conflict = inputOrigins.findById(crossKey).orElseThrow();
+    assertEquals("CONFLICT", conflict.getRelationKind());
+    assertNull(conflict.getReceiptKey());
+
+    // 再次写回原 A 仍永久保持 CONFLICT
+    ledger.persistInputOrigins(scope, published, blockByPos, List.of(crossA));
+    var stillConflict = inputOrigins.findById(crossKey).orElseThrow();
+    assertEquals("CONFLICT", stillConflict.getRelationKind());
+    assertNull(stillConflict.getReceiptKey());
+  }
+
+  @Test
+  void persistsTypedEvidenceAndToolReferenceOriginsButRejectsMislabeledSources() {
+    String runId = UUID.randomUUID().toString();
+    var scope = new Scope(runId, null, "node-src", "att-recv", "agent-1", "main");
+    String payload = "{\"messages\":[{\"role\":\"USER\",\"blocks\":[{\"blockKind\":\"TEXT\",\"text\":\"goal\"}]}]}";
+    long bytes = Utf8CodepointChunker.utf8LengthLong(payload);
+    var block =
+        new CapturedBlock(
+            0, 0, "USER", "TEXT", null, null, null,
+            Utf8CodepointChunker.sha256Utf8(payload), 0L, bytes, "COMPLETE");
+    String toolCallId = UUID.randomUUID().toString();
+    var origins =
+        List.of(
+            new CapturedOrigin(0, 0, 0, "att-recv", "node-src", "WORKFLOW_ATTEMPT", "node-src", "att-src", "RESULT", null, "DERIVED_FROM", 1),
+            new CapturedOrigin(0, 0, 0, "att-recv", "node-src", "WORKFLOW_ATTEMPT", "node-src", "att-src", "EVIDENCE", null, "DERIVED_FROM", 1),
+            new CapturedOrigin(0, 0, 0, "att-recv", "node-src", "TOOL_CALL", "node-src", toolCallId, "TOOL_EVIDENCE", null, "DERIVED_FROM", 1),
+            // 以下三条必须被拒绝：TOOL_EVIDENCE 却报文本来源、TOOL_CALL 却指向别的节点、别的接收尝试。
+            new CapturedOrigin(0, 0, 0, "att-recv", "node-src", "WORKFLOW_ATTEMPT", "node-src", "att-src", "TOOL_EVIDENCE", null, "DERIVED_FROM", 1),
+            new CapturedOrigin(0, 0, 0, "att-recv", "node-src", "TOOL_CALL", "node-other", UUID.randomUUID().toString(), "TOOL_EVIDENCE", null, "DERIVED_FROM", 1),
+            new CapturedOrigin(0, 0, 0, "att-other", "node-src", "TOOL_CALL", "node-src", toolCallId, "TOOL_EVIDENCE", null, "DERIVED_FROM", 1));
+    var evidence =
+        new ModelDeliveryEvidence(
+            new Dispatch(new ModelHandle(scope, "m-origin-typed"), 0),
+            "JSON", "RECONSTRUCTED", payload, null, List.of(block), origins);
+    ledger.recordModelInputEvidence(scope, evidence, List.of());
+    var rows = inputOrigins.findByRunIdOrderByOriginKeyAsc(runId);
+    assertEquals(3, rows.size(), "只保存 RESULT、EVIDENCE 与身份一致的 TOOL_EVIDENCE");
+    var byField = new java.util.LinkedHashMap<String, dev.workbench.persistence.entity.ReaderInputOriginEntity>();
+    for (var row : rows) byField.put(row.getFieldKind(), row);
+    assertEquals("WORKFLOW_ATTEMPT", byField.get("RESULT").getSourceKind());
+    assertEquals("att-src", byField.get("RESULT").getSourceExecutionId());
+    assertEquals("att-src", byField.get("EVIDENCE").getSourceExecutionId());
+    var toolRef = byField.get("TOOL_EVIDENCE");
+    assertEquals("TOOL_CALL", toolRef.getSourceKind());
+    assertEquals("node-src", toolRef.getSourceNodeId());
+    assertEquals(toolCallId, toolRef.getSourceExecutionId());
+    assertEquals(0, toolRef.getInputOrdinal());
+    assertEquals("DERIVED_FROM", toolRef.getRelationKind());
+    assertEquals(
+        EvidenceLedgerService.inputOriginKey(
+            runId, toolRef.getRecordId(), toolRef.getRevision(), toolRef.getBlockId(),
+            "att-recv", "node-src", "TOOL_CALL", "node-src", toolCallId, 0, "TOOL_EVIDENCE", 1),
+        toolRef.getOriginKey());
   }
 
   private static PublishRequest simpleRequest(

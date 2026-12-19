@@ -39,6 +39,7 @@ import java.util.concurrent.Future;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -74,6 +75,9 @@ class WorkflowScheduler {
   private final dev.workbench.store.HandoffAttributionStore attributions;
   private final org.springframework.context.ApplicationEventPublisher publisher;
   private final dev.workbench.store.EvidenceLedgerService evidenceLedger;
+  /** 2.2 来源旁路独立开关；A 批只读不依赖。旧手工构造测试留空时视为关闭。 */
+  @Autowired(required = false)
+  private dev.workbench.store.TeachingSettings teachingSettings;
 
   /** 每个运行已放行的断点节点；重入调度后仍有效，运行终结时清理。 */
   private final Map<String, Set<String>> releasedBreakpoints =
@@ -729,7 +733,7 @@ class WorkflowScheduler {
         new AgentExecutionRequest(
                 node.role(),
                 id,
-                stepInput(runId, task, attempt, json.writeValueAsString(input), loadedMemory.matches()),
+                stepInput(runId, task, attempt, json.writeValueAsString(input), loadedMemory.matches(), inputOriginsFor(attempt)),
                 nodeWorkspaceId,
                 files,
                 !writeFiles.isEmpty(),
@@ -971,7 +975,8 @@ class WorkflowScheduler {
       WorkflowExecutionService.ClaimedNode attempt,
       String text,
       List<dev.workbench.framework.agent.assembly.AgentAssemblySnapshot.MemoryMatchView>
-          memoryMatches) {
+          memoryMatches,
+      List<AgentInput.Origin> origins) {
     var sources = new java.util.ArrayList<AgentInput.Source>();
     sources.add(new AgentInput.Source(AgentInput.Kind.TASK, task.id().toString(), null));
     sources.add(
@@ -995,7 +1000,106 @@ class WorkflowScheduler {
             new AgentInput.Source(
                 AgentInput.Kind.TOOL_CALL, evidence.toolCallId().toString(), evidence.version()));
     }
-    return new AgentInput(runId, text, sources);
+    return new AgentInput(runId, text, sources, List.of(), origins);
+  }
+
+  /**
+   * 2.2 B 批来源旁路：显式开关打开时，在同一次 StepInput 构造中把每个依赖的文本字段与工具证据引用
+   * 映射为待定来源提示（不写库；只有 ControlledModel 在最终真实输入块上定位成功才保存）。
+   *
+   * <p>字段枚举只描述来源字段，不携带正文：
+   *
+   * <ul>
+   *   <li>{@code RESULT}：依赖的 result 文本进入本次输入 JSON 的 dependencies[ordinal].result；
+   *   <li>{@code EVIDENCE}：依赖的 evidence 字段非空时记录同一次输入的 evidence 字段来源；
+   *   <li>{@code TOOL_EVIDENCE}：依赖携带的每条工具回执引用（toolCallId）单独记录，来源类型 TOOL_CALL，
+   *       来源执行标识就是该工具调用身份。它只说明“交接材料里带着这份回执引用”，不说明下游执行了工具，
+   *       也不是下游自己调用工具的证据。
+   * </ul>
+   *
+   * <p>任何一条依赖形态不明或 result 空白时整组省略，避免把不完整的父集合说成唯一来源；多父按
+   * inputOrdinal 各自保留。超过每块 64 条或任一 identity 缺失时整组返回空，不重试模型、不改模型可见文本。
+   * 不按结果文字搜索父来源。
+   */
+  private List<AgentInput.Origin> inputOriginsFor(
+      WorkflowExecutionService.ClaimedNode attempt) {
+    if (teachingSettings == null || !teachingSettings.isCaptureOrigins()) return List.of();
+    if (attempt == null || attempt.attemptId() == null) return List.of();
+    var dependencies = attempt.dependencies();
+    if (dependencies == null || dependencies.isEmpty() || dependencies.size() > 64) return List.of();
+    return originsForDependencies(attempt.attemptId().toString(), dependencies);
+  }
+
+  /**
+   * 同一次 StepInput 构造的纯映射（包内可直接单测）。返回空列表表示整组省略：任何一条依赖的
+   * result 空白、身份缺失或总数超过 64 条，都不写部分来源；不读取任何结果文字来猜父来源。
+   */
+  static List<AgentInput.Origin> originsForDependencies(
+      String receiverAttemptId, List<WorkflowExecutionService.WorkflowInput> dependencies) {
+    if (receiverAttemptId == null || receiverAttemptId.isBlank()) return List.of();
+    if (dependencies == null || dependencies.isEmpty() || dependencies.size() > 64) return List.of();
+    var origins = new java.util.ArrayList<AgentInput.Origin>(dependencies.size() * 2);
+    for (int ordinal = 0; ordinal < dependencies.size(); ordinal++) {
+      var dependency = dependencies.get(ordinal);
+      if (dependency == null || dependency.result() == null || dependency.result().isBlank())
+        return List.of();
+      if (dependency.dependencyNodeId() == null) return List.of();
+      String sourceKind;
+      String sourceExecutionId;
+      if (dependency.kind() == dev.workbench.framework.workflow.plan.PlanNodeKind.SYSTEM_CHECK) {
+        if (dependency.checkId() == null) return List.of();
+        sourceKind = "SYSTEM_CHECK";
+        sourceExecutionId = dependency.checkId().toString();
+      } else {
+        if (dependency.attemptId() == null) return List.of();
+        sourceKind = "WORKFLOW_ATTEMPT";
+        sourceExecutionId = dependency.attemptId().toString();
+      }
+      String dependencyNodeId = dependency.dependencyNodeId().toString();
+      origins.add(
+          new AgentInput.Origin(
+              receiverAttemptId,
+              dependencyNodeId,
+              sourceKind,
+              dependencyNodeId,
+              sourceExecutionId,
+              ordinal,
+              "RESULT",
+              null,
+              "DERIVED_FROM",
+              1));
+      if (dependency.evidence() != null && !dependency.evidence().isBlank()) {
+        origins.add(
+            new AgentInput.Origin(
+                receiverAttemptId,
+                dependencyNodeId,
+                sourceKind,
+                dependencyNodeId,
+                sourceExecutionId,
+                ordinal,
+                "EVIDENCE",
+                null,
+                "DERIVED_FROM",
+                1));
+      }
+      for (var toolEvidence : dependency.toolEvidence()) {
+        if (toolEvidence == null || toolEvidence.toolCallId() == null) return List.of();
+        origins.add(
+            new AgentInput.Origin(
+                receiverAttemptId,
+                dependencyNodeId,
+                "TOOL_CALL",
+                dependencyNodeId,
+                toolEvidence.toolCallId().toString(),
+                ordinal,
+                "TOOL_EVIDENCE",
+                null,
+                "DERIVED_FROM",
+                1));
+      }
+      if (origins.size() > 64) return List.of();
+    }
+    return List.copyOf(origins);
   }
 
   /** 节点输入：任务契约、节点规格验收条件与本轮迭代要求分开列出，避免把未验证内容当作已通过。 */

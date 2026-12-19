@@ -1,0 +1,25 @@
+{
+  "schema": "ia.teaching.vectors/1",
+  "cases": [
+    {"id":"old","kind":"VERIFY","input":{"target":"u8","checks":[["a","u7","PASS"]]},"expect":{"truth":"UNKNOWN","why":"OTHER_VERSION","choice":"INSUFFICIENT"}},
+    {"id":"pass","kind":"VERIFY","input":{"target":"u8","checks":[["a","u8","PASS"]]},"expect":{"truth":"SUPPORTED","why":"PASS","choice":"ENOUGH"}},
+    {"id":"fail","kind":"VERIFY","input":{"target":"u8","checks":[["a","u8","FAIL"]]},"expect":{"truth":"REFUTED","why":"FAIL","choice":"INSUFFICIENT"}},
+    {"id":"missing","kind":"VERIFY","input":{"target":"u8","checks":[]},"expect":{"truth":"UNKNOWN","why":"NO_CHECK","choice":"INSUFFICIENT"}},
+    {"id":"duplicate","kind":"VERIFY","input":{"target":"u8","checks":[["a","u8","PASS"],["a","u8","PASS"]]},"expect":{"truth":"SUPPORTED","why":"PASS","choice":"ENOUGH"}},
+    {"id":"conflict","kind":"VERIFY","input":{"target":"u8","checks":[["a","u8","PASS"],["a","u8","FAIL"]]},"expect":{"truth":"CONFLICT","why":"CONFLICT","choice":null}},
+    {"id":"mixed","kind":"VERIFY","input":{"target":"u8","checks":[["a","u8","PASS"],["b","u8","FAIL"]]},"expect":{"truth":"UNKNOWN","why":"MULTIPLE_EXECUTIONS","choice":null}},
+    {"id":"three","kind":"WRITE","input":{"writes":[["a","A","B"],["b","B","B"],["c","B","B"]]},"expect":{"counts":[3,1,2,0],"canAskTotal":true}},
+    {"id":"redelivery","kind":"WRITE","input":{"writes":[["a","A","B"],["a","A","B"]]},"expect":{"counts":[1,1,0,0],"canAskTotal":true}},
+    {"id":"missingBefore","kind":"WRITE","input":{"writes":[["a",null,"B"]]},"expect":{"counts":[1,0,0,1],"canAskTotal":false}},
+    {"id":"same","kind":"WRITE","input":{"writes":[["a","A","A"]]},"expect":{"counts":[1,0,1,0],"canAskTotal":true}},
+    {"id":"text","kind":"ORIGIN","input":{"inputOrdinal":0,"uniqueBinding":false,"outputOrdinal":0},"expect":{"relation":"UNBOUND","dispatch":"RESPONDED"}},
+    {"id":"bound","kind":"ORIGIN","input":{"inputOrdinal":0,"uniqueBinding":true,"outputOrdinal":0},"expect":{"relation":"EXACT","dispatch":"RESPONDED"}},
+    {"id":"prepared","kind":"ORIGIN","input":{"inputOrdinal":0,"uniqueBinding":true,"outputOrdinal":null},"expect":{"relation":"EXACT","dispatch":"PREPARED"}},
+    {"id":"receiptOnly","kind":"ORIGIN","input":{"inputOrdinal":null,"uniqueBinding":false,"outputOrdinal":null},"expect":{"relation":"UNBOUND","dispatch":"UNKNOWN"}},
+    {"id":"otherDispatch","kind":"ORIGIN","input":{"inputOrdinal":0,"uniqueBinding":true,"outputOrdinal":1},"expect":{"relation":"EXACT","dispatch":"PREPARED"}},
+    {"id":"stop","kind":"RANK","input":{"eligible":["W01","T01","V01"]},"expect":{"first":"T01"}},
+    {"id":"gap","kind":"RANK","input":{"eligible":["W01","V01","S03"]},"expect":{"first":"V01"}},
+    {"id":"shape","kind":"RANK","input":{"eligible":["S04","S03"]},"expect":{"first":"S03"}},
+    {"id":"fallback","kind":"RANK","input":{"eligible":["B01"]},"expect":{"first":"B01"}}
+  ]
+}

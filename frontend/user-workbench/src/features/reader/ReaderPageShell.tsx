@@ -9,7 +9,7 @@ import {
   Typography,
   useMediaQuery
 } from '@mui/material';
-import { PanelRight } from 'lucide-react';
+import { Eye, PanelRight } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   readerApi,
@@ -19,6 +19,7 @@ import {
   type ReaderRecordSummary,
   type ReaderRelationEdge,
   type ReaderRelationsResponse,
+  type TeachingFocus,
   type RunMechanismIndex
 } from '../../api/reader';
 import { initialReaderState, readerReducer, type ReadingAnchor } from './readerReducer';
@@ -30,9 +31,10 @@ import ActionRail from './ActionRail';
 import StepCausalCard from './StepCausalCard';
 import ReaderInspectorPane from './ReaderInspectorPane';
 import MechanismIndexView from './MechanismIndexView';
-import PayloadReaderModal from './PayloadReaderModal';
+import PayloadReaderModal, { type PayloadReaderViewMode } from './PayloadReaderModal';
 import PendingCommandBar from './PendingCommandBar';
 import ExperimentLabView from './ExperimentLabView';
+import TeachingContrastPanel, { type TeachingMaterialOpenRequest } from './TeachingContrastPanel';
 
 interface Props {
   runId: string;
@@ -134,7 +136,19 @@ export default function ReaderPageShell({
     record: ReaderRecordSummary | null;
     blockId?: string;
     initialTab: 'payload' | 'search' | 'compare';
+    preferredViewMode?: PayloadReaderViewMode;
+    actionId?: string;
+    actionRevision?: number;
   }>({ open: false, record: null, initialTab: 'payload' });
+
+  const [experimentPreset, setExperimentPreset] = useState<'E01' | 'E02'>('E01');
+  const [contrastOpen, setContrastOpen] = useState(false);
+  const [contrastFocus, setContrastFocus] = useState<TeachingFocus>({ kind: 'OUTCOME' });
+  const [contrastSession, setContrastSession] = useState(0);
+  const [teachingAssisted, setTeachingAssisted] = useState<Set<string>>(() => new Set());
+  const contrastLauncherRef = useRef<HTMLButtonElement | null>(null);
+  // 只有从对照卡上的实验入口离开时才记录返回目标；返回时恢复同一动作的 S05，而不是旧的总览焦点。
+  const contrastReturnFocusRef = useRef<TeachingFocus | null>(null);
 
   const [accessLost, setAccessLost] = useState(false);
   useEffect(() => {
@@ -147,6 +161,10 @@ export default function ReaderPageShell({
       setSelectedDetail(null);
       setRelations(null);
       setPayloadModal({ open: false, record: null, initialTab: 'payload' });
+      setExperimentPreset('E01');
+      setContrastOpen(false);
+      contrastReturnFocusRef.current = null;
+      setTeachingAssisted(new Set());
       dispatch({ type: 'RESET_FOR_RUN', runId, accountEpoch });
       queryClient.removeQueries({
         predicate: q =>
@@ -173,6 +191,11 @@ export default function ReaderPageShell({
     setRelations(null);
     setRelationsError('');
     setPayloadModal({ open: false, record: null, initialTab: 'payload' });
+    setExperimentPreset('E01');
+    setContrastOpen(false);
+    contrastReturnFocusRef.current = null;
+    setContrastFocus({ kind: 'OUTCOME' });
+    setTeachingAssisted(new Set());
   }, [runId, accountEpoch, identity]);
 
   const overviewQuery = useQuery<ReaderOverview>({
@@ -481,6 +504,74 @@ export default function ReaderPageShell({
     void queryClient.invalidateQueries({ queryKey: ['reader'] });
   }, [queryClient]);
 
+  const launcherFocus: TeachingFocus =
+    selectedAction && selectedAction.kind !== 'OUTCOME'
+      ? { kind: 'ACTION', actionId: selectedAction.actionId }
+      : { kind: 'OUTCOME' };
+
+  const openContrast = (focus: TeachingFocus) => {
+    pin();
+    contrastReturnFocusRef.current = null;
+    setContrastFocus(focus);
+    setContrastSession(value => value + 1);
+    setContrastOpen(true);
+  };
+
+  const closeContrast = useCallback(() => {
+    contrastReturnFocusRef.current = null;
+    setContrastOpen(false);
+    window.requestAnimationFrame(() => contrastLauncherRef.current?.focus());
+  }, []);
+
+  const handleOpenTeachingMaterial = (request: TeachingMaterialOpenRequest) => {
+    pin();
+    const placeholder: ReaderRecordSummary = {
+      recordId: request.recordId,
+      revision: request.revision,
+      sourceKind: '',
+      sourceId: '',
+      dispatchOrdinal: 0,
+      direction: request.direction ?? '',
+      representation: '',
+      format: '',
+      captureState: '',
+      maskVersion: '',
+      storedBytes: '0',
+      blocks: []
+    };
+    setPayloadModal({
+      open: true,
+      record: placeholder,
+      blockId: request.blockId ?? undefined,
+      initialTab: 'payload',
+      preferredViewMode: request.preferredViewMode,
+      actionId: request.actionId,
+      actionRevision: request.actionRevision
+    });
+  };
+
+  const handleTeachingAssisted = useCallback((key: string) => {
+    setTeachingAssisted(previous => {
+      if (previous.has(key)) return previous;
+      const next = new Set(previous);
+      next.add(key);
+      return next;
+    });
+  }, []);
+
+  const handleTeachingReauthorize = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['reader'] });
+  }, [queryClient]);
+
+  const handleContrastAction = useCallback(
+    (actionId: string) => {
+      setContrastOpen(false);
+      handleJumpToActionId(actionId);
+      window.requestAnimationFrame(() => contrastLauncherRef.current?.focus());
+    },
+    [handleJumpToActionId]
+  );
+
   if (overviewQuery.isLoading && !overview) {
     return (
       <Stack
@@ -565,6 +656,8 @@ export default function ReaderPageShell({
         workspaceSummary={workspaceSummary}
         navTab={navTab}
         onChangeTab={tab => {
+          contrastReturnFocusRef.current = null;
+          setContrastOpen(false);
           if (tab !== 'run') pin();
           setNavTab(tab);
         }}
@@ -605,10 +698,12 @@ export default function ReaderPageShell({
               stackLength={state.stack.length}
               streamConnected={streamConnected}
               onSelectStage={nodeId => {
+                setContrastOpen(false);
                 const target = actions.find(a => a.scope?.nodeId === nodeId);
                 if (target) handleSelectAction(target, true);
               }}
               onSelectOutcome={() => {
+                setContrastOpen(false);
                 const outcome =
                   actions.find(a => a.kind === 'OUTCOME') ?? actions[actions.length - 1];
                 if (outcome) handleSelectAction(outcome, true);
@@ -655,67 +750,150 @@ export default function ReaderPageShell({
               selectedActionId={selectedAction?.actionId}
               branches={branches}
               activeBranch={state.activeBranch}
-              onSelectBranch={branch => dispatch({ type: 'SET_BRANCH', branch })}
-              onSelectAction={act => handleSelectAction(act, true)}
+              onSelectBranch={branch => {
+                setContrastOpen(false);
+                dispatch({ type: 'SET_BRANCH', branch });
+              }}
+              onSelectAction={act => {
+                setContrastOpen(false);
+                handleSelectAction(act, true);
+              }}
               onOpenMechanisms={() => {
                 pin();
+                setContrastOpen(false);
                 setMechFocusTopic(null);
                 setNavTab('mechanisms');
               }}
             />
 
-            {/* 中栏：单步因果阅读主卡 */}
-            <StepCausalCard
-              key={selectedAction?.actionId}
-              template={overview?.capabilities?.lessonTemplateId ?? undefined}
-              actions={actions}
-              context={
-                mechanismsQuery.data?.items
-                  .flatMap(item => item.occurrences ?? [])
-                  .find(
-                    o =>
-                      selectedAction?.kind === 'MODEL_CALL' &&
-                      o.actionId === selectedActionId &&
-                      o.contextDetails &&
-                      Object.keys(o.contextDetails).length
-                  )?.contextDetails
-              }
-              onExperiment={() => {
-                pin();
-                setNavTab('experiments');
-              }}
-              action={selectedAction}
-              detail={selectedDetail}
-              loading={detailLoading}
-              error={detailError}
-              selectedOccurrenceId={selectedOccurrence?.occurrenceId ?? null}
-              relations={relations}
-              relationsDirection={relationsDirection}
-              relationsLoading={relationsLoading}
-              relationsError={relationsError}
-              previousAction={previousAction}
-              nextAction={nextAction}
-              canCompareRound={Boolean(prevModelCallAction)}
-              onSelectModule={occ => {
-                pin();
-                setSelectedOccurrenceId(occ.occurrenceId);
-                setDrawerInspectorOpen(true);
-              }}
-              onInspectRecord={(rec, blockId) => {
-                pin();
-                setPayloadModal({ open: true, record: rec, blockId, initialTab: 'payload' });
-              }}
-              onTraceDirection={dir => void handleTraceDirection(dir)}
-              onJumpToEndpoint={handleJumpToEndpoint}
-              onSelectStep={act => handleSelectAction(act, true)}
-              onOpenCompare={() => {
-                pin();
-                const rec = selectedDetail?.records?.find(r => r.direction === 'INPUT') ?? null;
-                if (rec) {
-                  setPayloadModal({ open: true, record: rec, initialTab: 'compare' });
-                }
-              }}
-            />
+            {/* 中栏：单步因果阅读主卡 / 2.2 可选教学对照 */}
+            <Box sx={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+              {overview?.capabilities?.teachingContrastV1 && (
+                <Stack
+                  direction="row"
+                  spacing={1}
+                  useFlexGap
+                  sx={{ flexWrap: 'wrap', gap: 1 }}
+                  data-testid="teaching-launcher"
+                >
+                  <Button
+                    ref={contrastLauncherRef}
+                    variant={contrastOpen ? 'contained' : 'outlined'}
+                    size="small"
+                    startIcon={<Eye size={15} />}
+                    aria-expanded={contrastOpen}
+                    onClick={() => openContrast(launcherFocus)}
+                    data-testid="teaching-open"
+                    sx={{ minHeight: 44, borderRadius: '10px' }}
+                  >
+                    {t(
+                      launcherFocus.kind === 'OUTCOME'
+                        ? 'teaching.ui.openContrast'
+                        : 'teaching.ui.openCurrentContrast'
+                    )}
+                  </Button>
+                  {launcherFocus.kind !== 'OUTCOME' && (
+                    <Button
+                      variant="text"
+                      size="small"
+                      onClick={() => openContrast({ kind: 'OUTCOME' })}
+                      data-testid="teaching-open-outcome"
+                      sx={{ minHeight: 44, borderRadius: '10px' }}
+                    >
+                      {t('teaching.ui.openOutcome')}
+                    </Button>
+                  )}
+                </Stack>
+              )}
+              {contrastOpen && overview?.capabilities?.teachingContrastV1 ? (
+                <TeachingContrastPanel
+                  key={`${contrastFocus.kind}:${contrastFocus.kind === 'ACTION' ? contrastFocus.actionId : contrastFocus.kind === 'BRANCH' ? contrastFocus.branchId : ''}:${contrastSession}`}
+                  runId={runId}
+                  identity={identity}
+                  accountEpoch={accountEpoch}
+                  initialFocus={contrastFocus}
+                  selectedAction={selectedAction}
+                  activeBranch={state.activeBranch}
+                  modalOpen={payloadModal.open}
+                  canCompareRound={Boolean(prevModelCallAction)}
+                  onOpenCompareRound={() => {
+                    pin();
+                    const rec =
+                      selectedDetail?.records?.find(r => r.direction === 'INPUT') ??
+                      selectedDetail?.records?.[0] ??
+                      null;
+                    if (rec) {
+                      setPayloadModal({ open: true, record: rec, initialTab: 'compare' });
+                    }
+                  }}
+                  assistedKeys={teachingAssisted}
+                  onAssisted={handleTeachingAssisted}
+                  onClose={closeContrast}
+                  onOpenMaterial={handleOpenTeachingMaterial}
+                  onOpenAction={handleContrastAction}
+                  onReauthorize={handleTeachingReauthorize}
+                  onExperiment={(experiment, actionId) => {
+                    contrastReturnFocusRef.current = { kind: 'ACTION', actionId };
+                    setExperimentPreset(experiment === 'E02' ? 'E02' : 'E01');
+                    setContrastOpen(false);
+                    handleJumpToActionId(actionId);
+                    setNavTab('experiments');
+                  }}
+                />
+              ) : (
+                <StepCausalCard
+                  key={selectedAction?.actionId}
+                  template={overview?.capabilities?.lessonTemplateId ?? undefined}
+                  actions={actions}
+                  context={
+                    mechanismsQuery.data?.items
+                      .flatMap(item => item.occurrences ?? [])
+                      .find(
+                        o =>
+                          selectedAction?.kind === 'MODEL_CALL' &&
+                          o.actionId === selectedActionId &&
+                          o.contextDetails &&
+                          Object.keys(o.contextDetails).length
+                      )?.contextDetails
+                  }
+                  onExperiment={() => {
+                    pin();
+                    setNavTab('experiments');
+                  }}
+                  action={selectedAction}
+                  detail={selectedDetail}
+                  loading={detailLoading}
+                  error={detailError}
+                  selectedOccurrenceId={selectedOccurrence?.occurrenceId ?? null}
+                  relations={relations}
+                  relationsDirection={relationsDirection}
+                  relationsLoading={relationsLoading}
+                  relationsError={relationsError}
+                  previousAction={previousAction}
+                  nextAction={nextAction}
+                  canCompareRound={Boolean(prevModelCallAction)}
+                  onSelectModule={occ => {
+                    pin();
+                    setSelectedOccurrenceId(occ.occurrenceId);
+                    setDrawerInspectorOpen(true);
+                  }}
+                  onInspectRecord={(rec, blockId) => {
+                    pin();
+                    setPayloadModal({ open: true, record: rec, blockId, initialTab: 'payload' });
+                  }}
+                  onTraceDirection={dir => void handleTraceDirection(dir)}
+                  onJumpToEndpoint={handleJumpToEndpoint}
+                  onSelectStep={act => handleSelectAction(act, true)}
+                  onOpenCompare={() => {
+                    pin();
+                    const rec = selectedDetail?.records?.find(r => r.direction === 'INPUT') ?? null;
+                    if (rec) {
+                      setPayloadModal({ open: true, record: rec, initialTab: 'compare' });
+                    }
+                  }}
+                />
+              )}
+            </Box>
 
             {/* 右栏：桌面端固定浮空玻璃检视片 */}
             {isWideThreeCol && drawerInspectorOpen && (
@@ -775,8 +953,18 @@ export default function ReaderPageShell({
           runId={runId}
           actions={actions}
           selectedActionId={selectedAction?.actionId}
+          initialPresetKind={experimentPreset}
           onJumpToAction={handleJumpToActionId}
-          onBackToStep={() => setNavTab('run')}
+          onBackToStep={() => {
+            const returnFocus = contrastReturnFocusRef.current;
+            contrastReturnFocusRef.current = null;
+            setNavTab('run');
+            if (returnFocus) {
+              setContrastFocus(returnFocus);
+              setContrastSession(value => value + 1);
+              setContrastOpen(true);
+            }
+          }}
         />
       )}
 
@@ -784,12 +972,13 @@ export default function ReaderPageShell({
       <PayloadReaderModal
         open={payloadModal.open}
         runId={runId}
-        actionId={selectedAction?.actionId ?? ''}
-        actionRevision={selectedAction?.revision ?? 1}
+        actionId={payloadModal.actionId ?? selectedAction?.actionId ?? ''}
+        actionRevision={payloadModal.actionRevision ?? selectedAction?.revision ?? 1}
         record={payloadModal.record}
         compareLeftActionId={prevModelCallAction?.actionId ?? null}
         initialBlockId={payloadModal.blockId}
         initialTab={payloadModal.initialTab}
+        preferredViewMode={payloadModal.preferredViewMode}
         onClose={() => setPayloadModal({ open: false, record: null, initialTab: 'payload' })}
       />
     </Box>

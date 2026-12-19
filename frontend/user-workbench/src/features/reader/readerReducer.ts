@@ -21,7 +21,7 @@ export interface ReadingAnchor {
   actionRevision: number;
   occurrenceId?: string | null;
   field?: FieldAnchor | null;
-  view: 'STEP' | 'RECORD' | 'MECHANISMS' | 'EXPERIMENT';
+  view: 'STEP' | 'RECORD' | 'MECHANISMS' | 'EXPERIMENT' | 'CONTRAST';
   source: string;
   focusKey: string;
   firstVisibleKey?: string | null;

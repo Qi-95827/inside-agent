@@ -2,6 +2,11 @@ package dev.workbench.task;
 
 import dev.workbench.domain.EventRef;
 import dev.workbench.domain.EventType;
+import dev.workbench.domain.Handoff;
+import dev.workbench.domain.HandoffDirection;
+import dev.workbench.domain.HandoffParty;
+import dev.workbench.domain.HandoffSource;
+import dev.workbench.domain.HandoffStatus;
 import dev.workbench.domain.InvocationStatus;
 import dev.workbench.domain.RunStatus;
 import dev.workbench.domain.StopCause;
@@ -22,6 +27,7 @@ import dev.workbench.store.RunEvidenceRecordService;
 import dev.workbench.store.RunStateStore;
 import dev.workbench.store.TaskRecordService;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -43,6 +49,15 @@ final class WorkflowNodeSettler {
   private final SupplementRepository supplements;
   private final WorkflowRunGuard guard;
   private final WorkflowInputProvider inputs;
+
+  /** 仅旧只读 Bug 兼容投影使用；手工构造的框架单测可以没有该依赖，且不进入任何其它工作流。 */
+  private dev.workbench.bug.BugService bugChecks;
+
+  /** 由 Spring 注入查询接口；只读取本次运行已保存的 Bug 检测 ID，不执行检测。 */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void setBugChecks(dev.workbench.bug.BugService bugChecks) {
+    this.bugChecks = bugChecks;
+  }
 
   WorkflowNodeSettler(
       RunStateStore runs,
@@ -246,6 +261,11 @@ final class WorkflowNodeSettler {
                   checkRef);
               if (!result.status().passed()) {
                 plans.finishCheckNode(runId, nodeId, PlanNodeStatus.FAILED, time);
+                if ("bug-fix-legacy".equals(plans.workflowPlan(runId).templateId())
+                    && records.findAgentResults(runId, null).stream()
+                        .anyMatch(row -> "review".equals(row.key()))) {
+                  recordLegacyBugFixTransfers(runId);
+                }
                 runs.update(
                     runId,
                     RunStatus.BLOCKED,
@@ -342,10 +362,22 @@ final class WorkflowNodeSettler {
       result.append(output.result(), 0, Math.min(550, output.result().length())).append("\n\n");
     }
     if (result.length() > 1900) result.setLength(1900);
-    var scope = plans.workflowPlan(runId).scope();
+    var plan = plans.workflowPlan(runId);
+    var scope = plan.scope();
+    boolean legacyReadOnlyBugAnalysis =
+        scope == WorkflowTemplate.Scope.WORKSPACE_READ_ONLY
+            && "bug-analysis".equals(plan.templateId());
+    if (legacyReadOnlyBugAnalysis) recordLegacyBugAnalysisTransfer(runId, outputs);
+    if (scope == WorkflowTemplate.Scope.WORKSPACE_BUG_FIX
+        && "bug-fix-legacy".equals(plan.templateId())) recordLegacyBugFixTransfers(runId);
     String reason = null;
     StopCause cause = null;
-    if (scope == WorkflowTemplate.Scope.WORKSPACE_BUG_FIX) {
+    if (legacyReadOnlyBugAnalysis) {
+      // 历史只读 Bug 任务的兼容契约：可以观察真实失败并得到只读分析，但没有修复授权和回归结果时
+      // 必须保留“尚未修复/未执行修复”的阻塞语义，不能因所有只读节点结束就报告 COMPLETED。
+      reason = "只读 Bug 分析已完成复现与定位；未授权写入，未执行修复和回归验证，不能视为 Bug 已修复。";
+      cause = StopCause.VALIDATION_MISSING;
+    } else if (scope == WorkflowTemplate.Scope.WORKSPACE_BUG_FIX) {
       reason = "回归检查通过，仍需用户核对代码差异、原问题与验收条件；系统不会自动合并或关闭 Bug。";
       cause = StopCause.USER_REVIEW;
     } else if (scope.allowsWrite()) {
@@ -379,6 +411,152 @@ final class WorkflowNodeSettler {
         runId,
         blocked ? EventType.BLOCKED : EventType.RUN_COMPLETED,
         blocked ? reason : "工作流已完成，已保存各步骤的模型结果。");
+    if (legacyReadOnlyBugAnalysis) {
+      // 旧只读契约的两个事实型事件：复现检查确实已经执行；同时明确不会产生可恢复的分析后检查点。
+      evidence.event(runId, EventType.TEST_FINISHED, "只读 Bug 分析的复现检查已完成；实际结果以本次 Bug 检测记录为准。");
+      evidence.checkpointSkipped(runId, dev.workbench.domain.CheckpointSkipReason.BUG_TASK);
+    }
+  }
+
+  /**
+   * 把已完成的只读分析/审查投影为旧客户端读取的版本 2 ANALYSIS_AGENT→REVIEW_AGENT 交接。
+   *
+   * <p>这不是新增执行或授权：发送者和接收者都来自本轮真实完成的 Agent 尝试；测试证据只采用本次运行已落库的 Bug 检测 ID，并继续经过正式 HandoffValidator
+   * 的归属、角色和重复校验。现代动态工作流继续使用自己的交接表，不改写。
+   */
+  private void recordLegacyBugAnalysisTransfer(
+      String runId, List<WorkflowExecutionService.WorkflowInput> outputs) {
+    if (bugChecks == null) return;
+    var analyst =
+        outputs.stream()
+            .filter(
+                item ->
+                    item.kind() == dev.workbench.framework.workflow.plan.PlanNodeKind.AGENT
+                        && "analyze".equals(item.key()))
+            .findFirst()
+            .orElseThrow(() -> new IllegalStateException("只读 Bug 分析缺少已结算的分析节点。"));
+    var reviewer =
+        outputs.stream()
+            .filter(
+                item ->
+                    item.kind() == dev.workbench.framework.workflow.plan.PlanNodeKind.AGENT
+                        && "review".equals(item.key()))
+            .findFirst()
+            .orElseThrow(() -> new IllegalStateException("只读 Bug 分析缺少已结算的独立审查节点。"));
+    var snapshot = runs.runSnapshot(runId);
+    var task = tasks.taskDefinition(snapshot.taskId().toString());
+    var checkIds =
+        bugChecks.checksForRun(runId).stream()
+            .map(row -> UUID.fromString(String.valueOf(row.get("ID"))))
+            .toList();
+    if (checkIds.isEmpty()) throw new IllegalStateException("只读 Bug 分析缺少本次运行的检测证据。");
+    HandoffSource source =
+        switch (task.modelMode()) {
+          case DEEPSEEK -> HandoffSource.DEEPSEEK_FLASH;
+          case USER -> HandoffSource.MODEL_CONNECTION;
+          case MOCK -> HandoffSource.MOCK_MODEL;
+        };
+    var transfer =
+        new Handoff(
+            task.id().toString(),
+            runId,
+            analyst.agentId().toString(),
+            HandoffParty.ANALYSIS_AGENT,
+            HandoffParty.REVIEW_AGENT,
+            task.goal(),
+            List.of("模拟检查结果不能当作真实代码证据", "模型结论需要独立验证", "没有执行本次回归测试"),
+            HandoffStatus.COMPLETED,
+            analyst.result(),
+            runId,
+            evidence.toolEvidence(runId),
+            source,
+            reviewer.agentId().toString(),
+            UUID.randomUUID(),
+            2,
+            checkIds);
+    evidence.handoff(HandoffDirection.AGENT_TRANSFER, transfer);
+  }
+
+  /**
+   * 旧写授权 Bug 客户端只通过十参构造器和旧 handoff 表读取：把已真正完成的只读分析、授权修改、独立审查投影为 版本 2
+   * 的两份交接。仅在旧兼容模板完成分析/修改/审查（或到回归失败前这三步已完成）时调用，仍经过正式校验， 不回写任何 Agent
+   * 结果、不新增工具权限；回归结果本身始终来自真实检查记录，不以此投影宣告成功。
+   */
+  private void recordLegacyBugFixTransfers(String runId) {
+    if (bugChecks == null) return;
+    var rows = records.findAgentResults(runId, null);
+    var analysis = legacyRequiredAgent(rows, "analyze");
+    var fix = legacyRequiredAgent(rows, "fix");
+    var review = legacyRequiredAgent(rows, "review");
+    var snapshot = runs.runSnapshot(runId);
+    var task = tasks.taskDefinition(snapshot.taskId().toString());
+    HandoffSource source =
+        switch (task.modelMode()) {
+          case DEEPSEEK -> HandoffSource.DEEPSEEK_FLASH;
+          case USER -> HandoffSource.MODEL_CONNECTION;
+          case MOCK -> HandoffSource.MOCK_MODEL;
+        };
+    var checks = bugChecks.checksForRun(runId);
+    var reproductionIds =
+        checks.stream()
+            .filter(row -> "REPRODUCE".equals(String.valueOf(row.get("KIND"))))
+            .map(row -> UUID.fromString(String.valueOf(row.get("ID"))))
+            .toList();
+    var reviewIds =
+        checks.stream()
+            .filter(
+                row -> Set.of("REPRODUCE", "REGRESSION").contains(String.valueOf(row.get("KIND"))))
+            .map(row -> UUID.fromString(String.valueOf(row.get("ID"))))
+            .toList();
+    if (reproductionIds.isEmpty() || reviewIds.isEmpty())
+      throw new IllegalStateException("旧 Bug 修复兼容交接缺少本次运行的真实检测证据。");
+    var toolEventIds = evidence.toolEvidence(runId);
+    var codingTransfer =
+        new Handoff(
+            task.id().toString(),
+            runId,
+            analysis.agentId(),
+            HandoffParty.ANALYSIS_AGENT,
+            HandoffParty.CODING_AGENT,
+            task.goal(),
+            List.of("仅可修改用户授权的文件", "分析结论需要结合真实代码与测试验证"),
+            HandoffStatus.COMPLETED,
+            analysis.result(),
+            runId,
+            toolEventIds,
+            source,
+            fix.agentId(),
+            UUID.randomUUID(),
+            2,
+            reproductionIds);
+    var reviewTransfer =
+        new Handoff(
+            task.id().toString(),
+            runId,
+            fix.agentId(),
+            HandoffParty.CODING_AGENT,
+            HandoffParty.REVIEW_AGENT,
+            task.goal(),
+            List.of("模拟检查结果不能当作真实代码证据", "模型结论需要独立验证", "回归结果以本次实际检测记录为准"),
+            HandoffStatus.COMPLETED,
+            "分析结论：\n" + analysis.result() + "\n开发结论：\n" + fix.result(),
+            runId,
+            toolEventIds,
+            source,
+            review.agentId(),
+            UUID.randomUUID(),
+            2,
+            reviewIds);
+    evidence.handoff(HandoffDirection.AGENT_TRANSFER, codingTransfer);
+    evidence.handoff(HandoffDirection.AGENT_TRANSFER, reviewTransfer);
+  }
+
+  private static dev.workbench.persistence.repository.view.AgentResult legacyRequiredAgent(
+      List<dev.workbench.persistence.repository.view.AgentResult> rows, String key) {
+    return rows.stream()
+        .filter(row -> key.equals(row.key()))
+        .findFirst()
+        .orElseThrow(() -> new IllegalStateException("旧 Bug 兼容交接缺少已结算节点：" + key));
   }
 
   /**
